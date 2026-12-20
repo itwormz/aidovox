@@ -6,6 +6,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- Update bundled dependencies with security fixes: certifi 2026.11.20 drops root CAs
+  whose intermediate keys were compromised, PyJWT 2.15.1 and OpenTelemetry API 1.46.2
+  fix token-verification and parsing issues. Pull the new image to get them.
+
 ## [0.0.1] - 2026-12-20
 
 The first public preview.
