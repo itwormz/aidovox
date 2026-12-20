@@ -6,6 +6,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-20
+
+### Security
+
+- Update bundled dependencies with security fixes: certifi 2026.11.20 drops root CAs
+  whose intermediate keys were compromised, PyJWT 2.15.1 and OpenTelemetry API 1.46.2
+  fix token-verification and parsing issues. Pull the new image to get them.
+
 ## [0.0.1] - 2026-12-20
 
 The first public preview.
@@ -31,5 +39,6 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.1...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.2...dev
+[0.0.2]: https://github.com/itwormz/aidovox/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/itwormz/aidovox/releases/tag/v0.0.1
