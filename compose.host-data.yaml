@@ -1,0 +1,11 @@
+# Optional host-path data override. Prefer the default named volume unless you need
+# direct host access. The host directory must be writable by the container `app` user
+# (uid/gid 999 in the image):
+#
+#   mkdir -p ./.local/instance
+#   sudo chown -R 999:999 ./.local/instance
+#   docker compose -f compose.yaml -f compose.host-data.yaml up -d
+services:
+  core:
+    volumes:
+      - ./.local/instance:/data

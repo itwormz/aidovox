@@ -1,0 +1,51 @@
+.env
+.env.*
+!.env.example
+
+# Instance-specific configuration and notes
+.local/
+.private/
+config/local/
+config/*.local.*
+secrets/
+
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Runtime and privacy-sensitive artifacts
+runs/
+recordings/
+transcripts/
+reports/
+artifacts/
+exports/private/
+data/calls/
+data/voices/
+data/identity/
+data/keys/
+data/*.db
+data/*.db-*
+data/*.sqlite
+data/*.sqlite-*
+data/*.sqlite3
+data/*.sqlite3-*
+exports/identity/
+models/
+
+# Generated telephony configuration may contain credentials or topology
+generated/
+asterisk/generated/
+
+.DS_Store
+*.log
+
+# Local databases and integration-test output
+*.sqlite3
+*.sqlite3-*
+
+AGENTS.md

@@ -1,0 +1,414 @@
+"""Wires the real STT/LLM/TTS stack into the AudioSocket call runtime."""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from array import array
+
+from langdetect import DetectorFactory, LangDetectException, detect_langs
+
+from aidovox.results.artifacts import ArtifactManager
+from aidovox.tasks.schema import ISO_DURATION
+from aidovox.tasks.store import (
+    TaskConflictError,
+    TaskNotFoundError,
+    TaskValidationError,
+)
+from aidovox.telephony.audiosocket import MediaSession, resample_pcm16
+from aidovox.telephony.runtime import (
+    DEFAULT_TTS_RATE,
+    MODEL_RATE,
+    SAMPLE_RATE,
+    CallRuntime,
+    Recording,
+    SpokenReply,
+    pcm16_to_wav,
+)
+from aidovox.voice.service import VoiceService
+
+from .dialogue import DisclosureGuard, TaskDialogue, forbidden_values
+from .prompts import load_prompts
+
+LANGUAGE_NAMES = {
+    "ru": "Russian",
+    "en": "English",
+    "uk": "Ukrainian",
+    "es": "Spanish",
+}
+SWITCH_LANGUAGE = re.compile(
+    r"(?:"
+    r"(?:please )?(?:(?:can|could|would) (?:we|you) )?"
+    r"(?:switch to|(?:speak|continue|reply|answer) in) "
+    r"|(?:можно |можете |давайте |давай )?(?:перейд[её]м на |перейдите на |перейти на |"
+    r"(?:говорите|говорить|ответьте|ответить|отвечайте) )"
+    r"|(?:давайте )?(?:перейдімо на |перейдемо на |перейдіть на |"
+    r"(?:говоріть|говорити|відповідайте) )"
+    r"|(?:por favor,? )?(?:podemos |puede |puedes )?"
+    r"(?:cambiar a|cambiemos a|(?:hablar|hable|hablemos|responda|continuar) en) "
+    r")"
+    r"(?P<language>english|russian|ukrainian|spanish|"
+    r"(?:по[- ]|на )?(?:русск(?:и|ий|ом)|английск(?:и|ий|ом)|"
+    r"украинск(?:и|ий|ом)|испанск(?:и|ий|ом))|"
+    r"українськ(?:ою|у)|англійськ(?:ою|у)|російськ(?:ою|у)|іспанськ(?:ою|у)|"
+    r"ingl[eé]s|ruso|ucraniano|espa[nñ]ol)"
+    r"(?:,? (?:please|пожалуйста|будь ласка|por favor))?[.!?]*",
+    re.IGNORECASE,
+)
+SWITCH_TARGETS = {
+    "Russian": ("russian", "русск", "російськ", "ruso"),
+    "English": ("english", "английск", "англійськ", "ingl"),
+    "Ukrainian": ("ukrainian", "украинск", "українськ", "ucraniano"),
+    "Spanish": ("spanish", "испанск", "іспанськ", "espa"),
+}
+CONTACT_PATTERN = re.compile(r"[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}|(?<!\w)\+?\d(?:[ ().-]*\d){6,}(?!\w)")
+DetectorFactory.seed = 0
+
+
+def transcript_language(text: str) -> str | None:
+    try:
+        best = detect_langs(text)[0]
+    except LangDetectException:
+        return None
+    return LANGUAGE_NAMES.get(best.lang) if best.prob >= 0.9 else None
+
+
+def requested_language(text: str) -> str | None:
+    text = re.sub(r"^(?:пожалуйста|будь ласка),?\s+", "", text.strip().lower().lstrip("¿¡"))
+    match = SWITCH_LANGUAGE.fullmatch(text)
+    if match is None:
+        return None
+    target = re.sub(r"^(?:по[- ]|на )", "", match["language"])
+    return next(
+        language for language, prefixes in SWITCH_TARGETS.items() if target.startswith(prefixes)
+    )
+
+
+def samples_from_pcm(payload: bytes) -> array:
+    samples = array("h")
+    samples.frombytes(payload[: len(payload) - (len(payload) % 2)])
+    return samples
+
+
+class VoiceCallRuntime:
+    """Builds a ``CallRuntime`` per AudioSocket session backed by ``VoiceService``."""
+
+    def __init__(
+        self,
+        voice: VoiceService,
+        account_id: str,
+        *,
+        greeting: str | None = None,
+        system_prompt: str | None = None,
+        max_seconds: float = 300.0,
+        history_limit: int = 20,
+        on_turn=None,
+        dialogue: TaskDialogue | None = None,
+        guard=None,
+    ):
+        self.language_policy = dialogue.task.conversation.language if dialogue else None
+        self.voice = voice
+        self.account_id = account_id
+        if dialogue is not None:
+            greeting = dialogue.greeting
+            system_prompt = dialogue.system_prompt
+        self.greeting = greeting
+        self.prompts = (
+            dialogue.prompts if dialogue else load_prompts(getattr(voice, "db", None), account_id)
+        )
+        self.system_prompt = system_prompt or self.prompts.fallback
+        self.max_seconds = max_seconds
+        self.history_limit = history_limit
+        self.on_turn = on_turn
+        self.guard = guard
+
+    def factory(self, _session: MediaSession, **call) -> CallRuntime:
+        """Build the call loop; ``call`` carries extra ``CallRuntime`` options."""
+        history: list[dict[str, str]] = []
+        policy = self.language_policy
+        mode = policy.when_other_language if policy else "ask_and_switch"
+        initial = (
+            LANGUAGE_NAMES.get(policy.primary_locale.lower().split("-")[0]) if policy else None
+        )
+        initial = initial or transcript_language(self.greeting or "") or "English"
+        allowed = {initial}
+        if mode in {"ask_and_switch", "manual"}:
+            if policy:
+                for locale in policy.allowed_fallback_locales:
+                    code = locale.lower().split("-")[0]
+                    if code in LANGUAGE_NAMES:
+                        allowed.add(LANGUAGE_NAMES[code])
+            else:
+                allowed.update(LANGUAGE_NAMES.values())
+
+        def transcribe(samples: array) -> str:
+            model_audio = resample_pcm16(samples, SAMPLE_RATE, MODEL_RATE)
+            wav = pcm16_to_wav(model_audio, MODEL_RATE)
+            return self.voice.transcribe(self.account_id, wav)
+
+        def reply(text: str) -> SpokenReply:
+            requested = requested_language(text)
+            if requested and requested != runtime.language and mode == "end_call":
+                code = next(k for k, v in LANGUAGE_NAMES.items() if v == runtime.language)
+                return SpokenReply(self.prompts.farewell(code), True)
+            if mode == "ask_and_switch" and requested:
+                runtime.switch_language(requested)
+            reply_language = runtime.language
+            history.append({"role": "user", "content": text})
+            del history[: -self.history_limit]
+            prompt = self.prompts.compose(self.system_prompt, reply_language)
+            messages = [{"role": "system", "content": prompt}, *history]
+            for note in runtime.coach_notes:
+                messages.append(
+                    {"role": "system", "content": self.prompts.coach.replace("{note}", note)}
+                )
+            runtime.record_request(messages)
+            answer = self.voice.chat(self.account_id, messages)
+            end_call = False
+            try:
+                decision = json.loads(answer)
+            except ValueError:
+                decision = None
+            if isinstance(decision, dict) and isinstance(decision.get("text"), str):
+                answer = decision["text"].strip()
+                end_call = bool(answer) and decision.get("end_call") is True
+            if self.guard is not None:
+                answer = self.guard.apply(answer)
+            history.append({"role": "assistant", "content": answer})
+            return SpokenReply(answer, end_call)
+
+        def synthesize(text: str) -> array:
+            return samples_from_pcm(self.voice.synthesize(self.account_id, text, "pcm"))
+
+        stream_method = getattr(self.voice, "synthesize_stream", None)
+
+        def synthesize_stream(text: str):
+            carry = b""
+            for chunk in stream_method(self.account_id, text, "pcm"):
+                data = carry + chunk
+                if len(data) % 2:
+                    carry, data = data[-1:], data[:-1]
+                else:
+                    carry = b""
+                if data:
+                    yield samples_from_pcm(data)
+
+        runtime = CallRuntime(
+            transcribe=transcribe,
+            reply=reply,
+            synthesize=synthesize,
+            synthesize_stream=synthesize_stream if stream_method else None,
+            greeting=self.greeting,
+            sample_rate=SAMPLE_RATE,
+            tts_rate=DEFAULT_TTS_RATE,
+            max_seconds=self.max_seconds,
+            on_turn=self.on_turn,
+            language=initial,
+            languages=sorted(allowed),
+            prompt=lambda language: self.prompts.compose(self.system_prompt, language),
+            **call,
+        )
+        return runtime
+
+
+class RuntimeCoordinator:
+    """Builds each call's runtime from a chosen or latest confirmed preflight snapshot."""
+
+    def __init__(
+        self,
+        voice: VoiceService,
+        tasks,
+        vault,
+        account_id: str,
+        *,
+        greeting: str | None = None,
+        max_seconds: float = 300.0,
+        on_turn=None,
+        artifacts: ArtifactManager | None = None,
+    ):
+        self.voice = voice
+        self.tasks = tasks
+        self.vault = vault
+        self.account_id = account_id
+        self.artifacts = artifacts
+        self.greeting = greeting
+        self.max_seconds = max_seconds
+        self.on_turn = on_turn
+        selection = tasks.database.connection.execute(
+            "SELECT snapshot_id FROM runtime_selection WHERE account_id=?", (account_id,)
+        ).fetchone()
+        self.snapshot_id: str | None = selection["snapshot_id"] if selection else None
+
+    def set_snapshot(self, snapshot_id: str | None) -> None:
+        self.snapshot_id = snapshot_id
+
+    def _latest_snapshot_id(self) -> str | None:
+        row = self.tasks.database.connection.execute(
+            "SELECT id FROM preflight_snapshots WHERE account_id = ? AND confirmed_at IS NOT NULL "
+            "ORDER BY created_at DESC LIMIT 1",
+            (self.account_id,),
+        ).fetchone()
+        return row["id"] if row else None
+
+    def current(self) -> dict:
+        return {
+            "snapshot_id": self.snapshot_id or self._latest_snapshot_id(),
+            "explicit": self.snapshot_id is not None,
+        }
+
+    def _resolve(self) -> tuple[TaskDialogue | None, DisclosureGuard | None]:
+        snapshot_id = self.snapshot_id or self._latest_snapshot_id()
+        if snapshot_id is None:
+            return None, None
+        try:
+            policy = self.tasks.get_fresh_preflight(self.account_id, snapshot_id)
+            row = self.tasks.database.connection.execute(
+                "SELECT task_id FROM preflight_snapshots WHERE id = ? AND account_id=? "
+                "AND confirmed_at IS NOT NULL",
+                (snapshot_id, self.account_id),
+            ).fetchone()
+            if not row:
+                return None, None
+            task = self.tasks.get(self.account_id, row["task_id"]).revision.document
+        except (TaskNotFoundError, TaskConflictError, TaskValidationError):
+            return None, None
+        private = [note for note in task.context.private_notes.splitlines() if note.strip()]
+        guard = DisclosureGuard([*forbidden_values(self.vault, self.account_id, policy), *private])
+        return TaskDialogue(task, load_prompts(self.tasks.database, self.account_id)), guard
+
+    def factory(self, session: MediaSession) -> CallRuntime | None:
+        dialogue, guard = self._resolve()
+        # A stale or deleted selection must never silently become a generic call.
+        if dialogue is None and self.current()["snapshot_id"] is not None:
+            return None
+        voice_runtime = VoiceCallRuntime(
+            self.voice,
+            self.account_id,
+            greeting=self.greeting,
+            dialogue=dialogue,
+            guard=guard,
+            max_seconds=min(self.max_seconds, dialogue.task.safety.max_call_duration_seconds)
+            if dialogue
+            else self.max_seconds,
+            on_turn=self.on_turn,
+        )
+        metric_context = {}
+        if isinstance(self.voice, VoiceService):
+            metric_context["profiles"] = {
+                profile.component: {
+                    "model": profile.model_id,
+                    "adapter": profile.adapter,
+                    "voice": profile.voice,
+                    "timeout_s": profile.timeout_seconds,
+                }
+                for profile in self.voice.list_profiles(self.account_id)
+                if profile.active
+            }
+        # The AudioSocket UUID equals the dial id, so agents can find the call artifacts.
+        session_id = getattr(session, "uuid", None) or uuid.uuid4().hex
+        task_id = None
+        consent = False
+        description = None
+        if dialogue:
+            row = self.tasks.database.connection.execute(
+                "SELECT task_id, recording_consent FROM preflight_snapshots WHERE id=?",
+                (self.current()["snapshot_id"],),
+            ).fetchone()
+            task_id = row["task_id"]
+            consent = bool(row["recording_consent"])
+            description = {
+                "title": dialogue.task.metadata.title,
+                "target": dialogue.task.target.organization,
+            }
+        retention = (
+            dialogue.task.retention.explicit
+            if dialogue and dialogue.task.retention.mode == "explicit"
+            else None
+        )
+        defaults = self.artifacts.preferences(self.account_id) if self.artifacts else None
+        transcript = (
+            retention.transcript
+            if retention
+            else defaults.transcript.effective()
+            if defaults
+            else None
+        )
+        save_text = None
+        if self.artifacts and transcript and transcript.policy != "discard_after_call":
+            policy = transcript.policy
+            content = transcript.content
+            ttl = None
+            if policy == "duration":
+                ttl = ISO_DURATION.validate_python(transcript.ttl).total_seconds()
+
+            def save_text(turns: list[dict[str, str]]) -> None:
+                if voice_runtime.greeting:
+                    turns = [{"role": "agent", "text": voice_runtime.greeting}, *turns]
+                if content != "full":
+                    turns = [
+                        {
+                            "role": turn["role"],
+                            "text": CONTACT_PATTERN.sub(
+                                "[…]", guard.apply(turn["text"]) if guard else turn["text"]
+                            ),
+                        }
+                        for turn in turns
+                    ]
+                self.artifacts.store(
+                    self.account_id,
+                    "call_transcript",
+                    json.dumps(turns, ensure_ascii=False).encode(),
+                    policy,
+                    ttl,
+                    content or "redacted",
+                    session_id=session_id,
+                    task_id=task_id,
+                )
+
+        audio = (
+            retention.audio if retention else defaults.audio.effective(True) if defaults else None
+        )
+        if not (
+            self.artifacts
+            and audio
+            and audio.capture
+            and audio.policy != "discard_after_call"
+            and consent
+        ):
+            return voice_runtime.factory(
+                session,
+                description=description,
+                metric_context=metric_context,
+                on_finish=save_text,
+            )
+        recording = Recording(voice_runtime.max_seconds)
+
+        def finish(turns):
+            try:
+                if recording.incoming or recording.outgoing:
+                    seconds = (
+                        ISO_DURATION.validate_python(audio.ttl).total_seconds()
+                        if audio.policy == "duration"
+                        else None
+                    )
+                    self.artifacts.store(
+                        self.account_id,
+                        "call_audio",
+                        recording.wav(),
+                        audio.policy,
+                        seconds,
+                        session_id=session_id,
+                        task_id=task_id,
+                    )
+            finally:
+                if save_text and turns:
+                    save_text(turns)
+
+        return voice_runtime.factory(
+            session,
+            description=description,
+            metric_context=metric_context,
+            recording=recording,
+            on_finish=finish,
+        )

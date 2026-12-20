@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from aidovox.calls.dialogue import (
+    DisclosureGuard,
+    TaskDialogue,
+    build_system_prompt,
+    forbidden_values,
+)
+from aidovox.tasks.policy import PolicySnapshot, ResolvedDisclosure
+from aidovox.tasks.schema import TaskDocument
+
+TEMPLATE = Path("templates/call-task.yaml")
+
+
+def make_snapshot(**overrides) -> PolicySnapshot:
+    defaults = dict(
+        id="s1",
+        task_revision_id="r1",
+        account_id="a1",
+        created_at="2026-09-12T00:00:00+00:00",
+        participants=(),
+        disclosures=(),
+        actions=(),
+        dependencies=(),
+        context_values={},
+        monetary_limit={},
+        safety_limits={},
+        retention={},
+        dialogue_boundary="builtin_llm",
+    )
+    defaults.update(overrides)
+    return PolicySnapshot(**defaults)
+
+
+def test_prompt_derives_from_task_document():
+    task = TaskDocument.from_yaml(TEMPLATE)
+    prompt = build_system_prompt(task)
+    assert task.objective.primary in prompt
+    assert "Success criteria:" in prompt
+    assert "Opening disclosure:" in prompt
+    assert "Never disclose any other personal data" in prompt
+    assert "Never agree to pay more than" in prompt
+
+
+def test_dialogue_greeting_matches_opening():
+    task = TaskDocument.from_yaml(TEMPLATE)
+    dialogue = TaskDialogue(task)
+    assert dialogue.greeting == task.conversation.opening
+    assert dialogue.system_prompt == build_system_prompt(task)
+
+
+def test_prompt_omits_empty_sections():
+    task = TaskDocument.from_yaml(TEMPLATE)
+    prompt = build_system_prompt(task)
+    assert "\n\n" not in prompt
+
+
+def test_disclosure_guard_redacts_forbidden_values():
+    guard = DisclosureGuard(["12345678Z", "SECRET-TOKEN-42"])
+    assert guard.active is True
+    redacted = guard.apply("Your DNI is 12345678Z, token SECRET-TOKEN-42.")
+    assert "12345678Z" not in redacted
+    assert "SECRET-TOKEN-42" not in redacted
+    assert redacted.count("[скрыто]") == 2
+
+
+def test_disclosure_guard_inactive_without_values():
+    assert DisclosureGuard([]).active is False
+
+
+def test_forbidden_values_from_context_only():
+    snapshot = make_snapshot(
+        disclosures=(
+            ResolvedDisclosure(
+                ref="context.secret_code", label="Secret", mode="forbidden", source="context"
+            ),
+            ResolvedDisclosure(
+                ref="context.public_name", label="Name", mode="allowed", source="context"
+            ),
+        ),
+        context_values={"context.secret_code": "ABC-1234", "context.public_name": "Ann"},
+    )
+
+    class Vault:
+        def get_field(self, *_args):  # pragma: no cover - context source never hits the vault
+            raise AssertionError("vault must not be queried for context values")
+
+    assert forbidden_values(Vault(), "a1", snapshot) == ["ABC-1234"]

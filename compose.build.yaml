@@ -1,0 +1,7 @@
+# Build both images from this checkout instead of pulling them.
+# Usage: docker compose -f compose.yaml -f compose.build.yaml up -d --build
+services:
+  core:
+    build: .
+  asterisk:
+    build: ./packaging/asterisk

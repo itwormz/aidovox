@@ -1,0 +1,21 @@
+name: Dev images
+
+on:
+  push:
+    branches: [dev]
+
+permissions: {}
+
+concurrency:
+  group: dev-images
+  cancel-in-progress: true
+
+jobs:
+  images:
+    if: github.repository == 'itwormz/aidovox'
+    uses: ./.github/workflows/image.yml # zizmor: ignore[self-repository] -- actionlint supports the same-commit ./ form
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write

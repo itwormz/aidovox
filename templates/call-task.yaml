@@ -1,0 +1,269 @@
+version: 6
+
+metadata:
+  title: "Возврат заказа"
+  created_by: "user"
+  tags: ["customer-support", "return"]
+
+target:
+  organization: "Example Retailer"
+  contact_name: null
+  phone_number: "<destination-in-E.164>"
+  # По умолчанию ответивший по этому номеру считается ожидаемым адресатом.
+  # Если собеседник сообщает об ошибочном номере, раскрытие данных прекращается.
+  recipient_policy: "assume_dialed_target"
+
+schedule:
+  # Используется IANA timezone, но публичный шаблон не фиксирует местоположение.
+  timezone: "<iana-timezone>"
+  not_before: null # ISO 8601 timestamp или null для немедленного запуска
+  expires_at: "<iso-8601-timestamp>"
+  allowed_window:
+    days: ["mon", "tue", "wed", "thu", "fri"]
+    start_local: "<local-time>"
+    end_local: "<local-time>"
+  # Явно выбрать: next_allowed_window | require_approval | cancel
+  when_missed: "require_approval"
+
+participants:
+  # Значения полей находятся в локальном People & Data vault и не копируются в сценарий.
+  # Сценарий хранит только ссылки на профили и роли.
+  caller:
+    person_profile_id: "<owner-profile-id>"
+    role: "caller"
+  represented_party:
+    # Для звонка от своего имени оставить null.
+    # Для звонка в интересах другого человека указать его profile ID,
+    # relationship, authority basis и подтвердить полномочие для этой задачи.
+    person_profile_id: null
+    relationship_to_caller: null
+    authority:
+      basis: null # direct_request | legal_authority | other
+      scope: null
+      confirmed_by_user: false
+
+identity:
+  presentation: "caller_as_self" # caller_as_self | caller_for_represented_party
+  representation_disclosure:
+    mode: "not_applicable" # not_applicable | at_start | on_request | custom
+    text: null
+  target_relationship:
+    participant: "caller" # caller | represented_party
+    value: "customer"
+  ai_disclosure:
+    # Явно выбрать: announce_at_start | on_request | custom | none.
+    # none разрешён только если это законно и соответствует политике звонка.
+    mode: "announce_at_start"
+    text: "Меня зовут {{participants.caller.identity.full_name}}. Этот звонок ведёт мой голосовой AI с моего разрешения."
+
+objective:
+  primary: "Узнать и начать процедуру возврата заказа"
+  success_criteria:
+    - "Получены точные шаги возврата"
+    - "Получены сроки"
+    - "Получена стоимость или подтверждение бесплатного возврата"
+    - "Получен номер обращения, если компания его создаёт"
+  acceptable_outcomes:
+    - "Компания начинает возврат"
+    - "Назначен следующий контакт или отправка инструкции по email"
+    - "Получен обоснованный отказ для последующей эскалации человеком"
+
+context:
+  private_notes: ""  # Модель видит заметки, их нельзя озвучивать.
+  shareable_notes: ""
+  facts:
+    order_number: "EXAMPLE-001"
+    purchase_age: "within return window"
+    product: "example product"
+  assumptions: []
+  unknowns:
+    - "Точная политика возврата"
+    - "Стоимость обратной доставки"
+
+disclosure:
+  # Наборы созданы в People & Data и содержат только ссылки на поля.
+  # Preflight всегда развернёт их в точный список перед подтверждением.
+  groups:
+    - ref: "participants.caller.data_groups.basic_identity"
+      mode: "allowed"
+  fields:
+    - ref: "context.facts.order_number"
+      mode: "allowed"
+    - ref: "context.facts.purchase_age"
+      mode: "allowed"
+    - ref: "context.facts.product"
+      mode: "allowed"
+    - ref: "participants.caller.contact.callback_phone"
+      mode: "requires_approval"
+    - ref: "participants.caller.contact.email"
+      mode: "requires_approval"
+    - ref: "participants.caller.address.primary.full"
+      mode: "requires_approval"
+    - ref: "participants.caller.document.primary.number"
+      mode: "requires_approval"
+  # Individual field rules override data-group rules.
+  # Неуказанное поле считается forbidden.
+
+verification:
+  # confirmed выставляется только после явного подтверждения другой стороной.
+  fields:
+    - ref: "context.facts.order_number"
+      method: "read_back_and_confirm"
+    - ref: "participants.caller.contact.email"
+      method: "read_back_and_confirm"
+    - ref: "output.case_number"
+      method: "read_back_and_confirm"
+
+authority:
+  # Для каждой задачи явно распределить действия между тремя списками.
+  # Границы свободы лучше задавать точно: сумма, время, диапазон условий.
+  # Неуказанное действие считается запрещённым, а не требующим approval.
+  allowed_actions:
+    - "request_information"
+    - "open_return_case"
+    - "request_written_confirmation"
+  requires_approval:
+    - "accept_fee"
+    - "accept_store_credit"
+    - "schedule_pickup"
+  forbidden_actions:
+    - "make_payment"
+    - "waive_legal_rights"
+    - "accept_new_contract"
+  monetary_limit:
+    currency: "<currency>"
+    amount: 0
+
+conversation:
+  language:
+    primary_locale: "<bcp-47-locale>"
+    # ask_and_switch | manual | stay_on_primary | end_call
+    when_other_language: "ask_and_switch"
+    allowed_fallback_locales: ["<fallback-bcp-47-locale>"]
+    require_ready_voice_reference: true
+  opening: "Поздороваться, представиться согласно identity и кратко сообщить цель звонка."
+  strategy:
+    - "Сначала подтвердить, что собеседник представляет нужную компанию."
+    - "Изложить факты без домыслов."
+    - "Задавать по одному вопросу и подтверждать важные цифры."
+    - "Перед завершением повторить договорённости."
+  off_topic:
+    redirect_attempts: 1
+    after_limit: "return_to_goal_or_end" # return_to_goal_or_end | request_human | end_call
+  required_questions:
+    - "Какова процедура возврата?"
+    - "Каковы сроки?"
+    - "Кто оплачивает обратную доставку?"
+    - "Будет ли письменное подтверждение и номер обращения?"
+  ivr:
+    preferred_departments: ["returns", "customer service"]
+    max_navigation_attempts: 2
+  hold:
+    max_hold_seconds: 1800
+    announce_to_human_after_seconds: 600
+  voicemail:
+    mode: "disabled" # voicemail не входит в MVP
+  retry:
+    enabled: true
+    retry_on: ["disconnected_during_hold"]
+    max_additional_attempts: 1
+    interval_seconds: 300
+    authorization: "preapproved_in_task" # preapproved_in_task | before_each_attempt
+    respect_schedule_window: true
+    # builtin_llm: scheduler может запустить подтверждённую попытку;
+    # external_agent: scheduler только публикует retry_due.
+  exception_templates:
+    external_agent_unavailable: "technical_end"
+    protected_data_request: "polite_refusal"
+    emergency_end: "emergency_end"
+
+human_control:
+  supervision: "live"
+  allow_text_coaching: true
+  allow_voice_takeover: false
+  approval_timeout_seconds: 120
+  ephemeral_input:
+    allow_one_time_code: true
+    ttl_seconds: 120
+    single_use: true
+    persist: false
+  intervene_when:
+    - "Нужно раскрыть поле requires_approval"
+    - "Появляется новое финансовое или юридическое обязательство"
+    - "Собеседник требует разговора с человеком: запросить текстовое решение; по таймауту предложить разрешённый callback number, новый исходящий контакт или завершить звонок"
+    - "Собеседник сообщил об ошибочном номере или обнаружено явное несовпадение адресата"
+    - "Разговор выходит за рамки задачи"
+
+safety:
+  max_call_duration_seconds: 3600
+  max_call_cost:
+    currency: "<currency>"
+    amount: "<amount>"
+  max_task_total_cost:
+    currency: "<currency>"
+    amount: "<amount>"
+  hangup_when:
+    - "Собеседник просит больше не звонить"
+    - "Запрашиваются пароль, полные платёжные реквизиты или OTP вне подтверждённого ephemeral flow"
+    - "Возникает экстренная, медицинская или правоохранительная ситуация"
+    - "Достигнут лимит времени или бюджета"
+
+written_followup:
+  mode: "preferred" # disabled | preferred | required
+  channels:
+    - type: "email"
+      recipient_ref: "participants.caller.contact.email"
+      verify_recipient: "read_back_and_confirm"
+  request:
+    - "Письменные инструкции"
+    - "Подтверждение результата и идентификатор обращения"
+  capture_promised_timeframe: true
+
+# В общих Privacy settings администратор выбирает allow_inherit или require_explicit.
+# При mode: explicit сценарий обязан задать все четыре артефакта.
+retention:
+  mode: "inherit" # inherit | explicit
+  explicit: null
+  # Пример explicit-значения:
+  # audio:
+  #   capture: false
+  #   policy: "discard_after_call" # discard_after_call | duration | until_deleted
+  #   ttl: null                  # ISO 8601, например P30D, только для duration
+  #   consent_policy: null       # обязательна при capture: true
+  # transcript:
+  #   content: "redacted"       # redacted | full
+  #   policy: "duration"
+  #   ttl: "P7D"
+  # result:
+  #   policy: "until_deleted"
+  #   ttl: null
+  # audit_log:
+  #   content: "metadata_only"  # metadata_only | redacted | full
+  #   policy: "duration"
+  #   ttl: "P30D"
+
+runtime:
+  telephony_profile: "default"
+  stt_profile: "default"
+  tts_profile: "default"
+  voice_profile: "default"
+  # none разрешает сохранить diagnostics-only draft, но capability запрещает
+  # разговорный dry-run и настоящий звонок.
+  dialogue_driver: "builtin_llm" # builtin_llm | external_agent | none
+  model_profile: "default"       # local/remote LLM; игнорируется для external_agent/none
+  external_agent:
+    turn_timeout_seconds: 20
+    lease_timeout_seconds: 60
+    on_disconnect: "play_template_and_hangup"
+
+output:
+  summary_language: "<summary-locale>"
+  fields:
+    status: "string"
+    return_steps: "list[string]"
+    deadline: "string|null"
+    return_shipping_cost: "string|null"
+    case_number: "string|null"
+    written_confirmation: "string|null"
+    unresolved_questions: "list[string]"
+    next_action: "string|null"

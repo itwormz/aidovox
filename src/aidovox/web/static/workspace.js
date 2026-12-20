@@ -1,0 +1,1753 @@
+"use strict";
+window.Workspace = (() => {
+  const tr = (ru, en) => (language === "ru" ? ru : en);
+  const words = {
+    syntheticOnly: [
+      "Сверьте цель, доступ к данным, выбранную линию и инструкции помощника.",
+      "Review the objective, data access, outgoing line and assistant instructions.",
+    ],
+    confirmText: [
+      "Я проверил эту версию и разрешаю использовать выбранные параметры.",
+      "I reviewed this version and approve the selected settings.",
+    ],
+    callsHome: ["Звонки", "Calls"],
+    newCall: ["Новый звонок", "New call"],
+    newScenario: ["Новый сценарий", "New scenario"],
+    importScenario: ["Импорт сценария", "Import scenario"],
+    exportScenario: ["Экспорт в YAML", "Export as YAML"],
+    drafts: ["Черновики", "Drafts"],
+    upcoming: ["Предстоящие", "Upcoming"],
+    callHistory: ["История", "History"],
+    diagnostics: ["Диагностика", "Diagnostics"],
+    preferences: ["Настройки", "Settings"],
+    about: ["О программе", "About"],
+    peopleNav: ["Люди и данные", "People and data"],
+    debug: ["Отладка звонка", "Call debugger"],
+    freeze: ["Стоп-кадр", "Freeze view"],
+    follow: ["К последней реплике", "Follow latest"],
+    recorded: ["Запись звонка", "Call recording"],
+    demoTitle: ["Учебный пример", "Sample task"],
+    copyTask: ["Создать копию", "Create copy"],
+    wizard: ["Быстрая настройка", "Quick setup"],
+    dialNow: ["Позвонить", "Call now"],
+    syntheticOnly: [
+      "Проверьте адресата, доступ к данным и полномочия помощника.",
+      "Review the recipient, disclosure rules and assistant permissions.",
+    ],
+    confirmText: [
+      "Я проверил эту версию сценария и разрешённые действия.",
+      "I reviewed this version and the permitted actions.",
+    ],
+    outside_schedule: [
+      "Сейчас звонить нельзя. Проверьте срок действия, дни и время в сценарии.",
+      "Outside the calling window. Check the dates, days and times.",
+    ],
+    attempt_blocked: [
+      "Проверьте сценарий и завершите активный прогон.",
+      "Check the scenario and end any active simulation.",
+    ],
+    already_dialed: [
+      "По этой проверке уже звонили. Для нового звонка проверьте сценарий ещё раз.",
+      "Already dialed. Review the scenario again to place another call.",
+    ],
+    invalid_line: [
+      "Проверьте SIP-идентификатор и исходящий номер линии.",
+      "Check the SIP endpoint name and caller ID.",
+    ],
+    models_not_ready: [
+      "Настройте модели и голос в быстрой настройке.",
+      "Set up models and voice in Quick setup.",
+    ],
+    sip_not_ready: [
+      "Нет регистрации выбранной линии. Проверьте телефонию.",
+      "Selected SIP line is not registered. Check Telephony.",
+    ],
+    cancel_pending: [
+      "Отмена ещё не подтверждена. Проверьте статус набора.",
+      "Cancellation not yet confirmed. Check the dial status.",
+    ],
+    telnyx_unreachable: [
+      "Telnyx недоступен. Проверьте соединение.",
+      "Telnyx unavailable. Check your connection.",
+    ],
+    useScenario: ["Применить для телефонии", "Apply to telephony"],
+    storage: ["Хранение", "Storage"],
+    assistant: ["Помощник", "Assistant"],
+    agents: ["Агенты (MCP)", "Agents (MCP)"],
+    copied: ["Скопировано", "Copied"],
+    line_unavailable: [
+      "Линия недоступна. Проверьте номер и пароль SIP.",
+      "Check the number and SIP password.",
+    ],
+    runtime_disabled: ["Голосовой сервер выключен.", "Voice server is disabled."],
+    call_active: ["Идёт разговор. Повторите после завершения.", "Wait until the call ends."],
+    conversationPolicyWarning: [
+      "Приветствие произносится дословно. Оставьте его пустым для общего приветствия на начальном языке.",
+      "The opening is spoken verbatim. Leave it empty for the default greeting.",
+    ],
+    runtimeWarning: [
+      "Текстовый прогон не набирает номер. Применение сценария подключает его к голосовому серверу. «Позвонить» запускает реальный вызов после подтверждения.",
+      "Simulation does not dial. Applying a scenario prepares the voice server. Call now places a real call after confirmation.",
+    ],
+    retentionDefaultsHelp: [
+      "Правила для новых звонков задаются в настройках хранения.",
+      "Defaults for future calls are set under Storage.",
+    ],
+  };
+  for (const [k, [ru, en]] of Object.entries(words)) {
+    messages.ru[k] = ru;
+    messages.en[k] = en;
+  }
+  const root = "/api/calls/runtime",
+    storagePath = "/api/artifacts/preferences";
+  const node = (tag, text, cls) => {
+    const n = document.createElement(tag);
+    if (text != null) n.textContent = text;
+    if (cls) n.className = cls;
+    return n;
+  };
+  const button = (text, action, cls) => {
+    const n = node("button", text, cls);
+    n.type = "button";
+    n.onclick = () => run(action, n);
+    return n;
+  };
+  const panel = (title, ...children) => {
+    const n = node("div", null, "card pane");
+    n.append(node("h2", title), ...children);
+    return n;
+  };
+  const info = (text) => node("p", text, "muted");
+  const details = (title, ...items) => {
+    const n = node("details");
+    n.append(node("summary", title), ...items);
+    return n;
+  };
+  const row = (...items) => {
+    const n = node("div", null, "spread");
+    n.append(...items);
+    return n;
+  };
+  const langs = { ru: "Русский", en: "English", es: "Español", uk: "Українська" };
+  let savedTasks = [],
+    phoneLines = [],
+    prefs,
+    assistant,
+    tab = "home",
+    active = [],
+    watchKey = "",
+    frozen = false,
+    selected = "",
+    viewId = "",
+    loading = false;
+  const fmt = (seconds) =>
+    [Math.floor(seconds / 60), seconds % 60].map((x) => String(x).padStart(2, "0")).join(":");
+  const options = (control, items, value) => {
+    for (const [v, label] of items) pickerOption(control, v, label);
+    control.value = value;
+  };
+  const wizard = createSetup({ tr, node, button, row, info, panel, options, langs, home, create, lines });
+  let dialingId = "";
+  function reset() {
+    dialingId = "";
+    $("dial-strip").hidden = true;
+    $("dial-strip").replaceChildren();
+    $("setup-panel").replaceChildren();
+    delete $("live-policy").dataset.key;
+    lastCalls = [];
+    lastTurns = [];
+    savedTasks = [];
+    phoneLines = [];
+    prefs = assistant = null;
+    active = [];
+    watchKey = selected = viewId = "";
+    frozen = false;
+    for (const id of [
+      "live-strip",
+      "queue",
+      "hero",
+      "storage-panel",
+      "assistant-panel",
+      "live-header",
+      "live-policy",
+      "live-text",
+      "traces",
+      "phone-lines",
+      "call-metrics-history",
+      "call-metrics-live",
+      "session-selector",
+      "telephony-supervision",
+      "telephony-integrations",
+      "models-components",
+      "voices-list",
+      "status-components",
+      "status-pipeline",
+      "readiness",
+    ])
+      $(id).replaceChildren();
+    $("live-tip").value = "";
+    $("live-strip").hidden = true;
+    callMetricsHistoryKey = null;
+  }
+  function translate() {
+    $("find-call").placeholder = tr("Поиск звонков", "Search calls");
+    $("find-call").setAttribute("aria-label", $("find-call").placeholder);
+  }
+  function view(id) {
+    $("live-tip").value = viewId === id ? $("live-tip").value : "";
+    if (viewId === "setup-panel" && id !== "setup-panel") $("setup-panel").replaceChildren();
+    viewId = id;
+    for (const name of ["home", "live", "storage", "assistant", "agents", "about", "monitor", "setup"])
+      $(name + "-panel").hidden = id !== name + "-panel";
+    const settings = [
+      "setup-panel",
+      "models-panel",
+      "voices-panel",
+      "telephony-panel",
+      "assistant-panel",
+      "agents-panel",
+      "storage-panel",
+      "about-panel",
+    ].includes(id);
+    $("settings-tabs").hidden = $("settings-heading").hidden = !settings;
+    $("calls-heading").hidden = !["home-panel", "history-panel"].includes(id);
+    const section = settings
+      ? "telephony"
+      : id === "task-list"
+        ? "tasks"
+        : id === "library-panel"
+          ? "library"
+          : ["status-panel", "monitor-panel"].includes(id)
+            ? "status"
+            : "home";
+    for (const n of document.querySelectorAll("#rail [data-route],#settings-tabs button,#call-tabs button")) {
+      const current = n.closest("#rail")
+        ? section
+        : n.closest("#call-tabs")
+          ? id === "history-panel"
+            ? "history"
+            : tab
+          : id === "setup-panel"
+            ? "wizard"
+            : id.replace("-panel", "");
+      if (n.dataset.route === current) {
+        n.setAttribute("aria-current", "page");
+        // Narrow screens scroll the tab strip; keep the open tab in sight.
+        if (!n.closest("#rail") && n.offsetParent) n.scrollIntoView({ block: "nearest", inline: "nearest" });
+      } else n.removeAttribute("aria-current");
+    }
+    if (id !== "history-panel") $("call-transcript").replaceChildren();
+    $("find-call").value = "";
+    $("live-strip").hidden = true;
+    if (id === "editor") {
+      $("copy-task").hidden = $("export-task").hidden = !task?.id;
+      if (!task?.id) $("task-title").textContent = task.title;
+    }
+    if (id === "monitor-panel") {
+      frozen = false;
+      selected = "";
+      $("freeze").textContent = t("freeze");
+      refreshCallMetrics();
+    }
+    if (active.length) drawLive();
+    window.scrollTo(0, 0);
+  }
+  function search() {
+    const target = viewId === "history-panel" ? $("history") : $("queue");
+    for (const n of target.children)
+      n.hidden = !n.textContent.toLowerCase().includes($("find-call").value.trim().toLowerCase());
+  }
+  $("find-call").oninput = search;
+  async function home(which = "home") {
+    const [tasksList] = await Promise.all([api("/api/tasks"), lines()]);
+    savedTasks = tasksList;
+    tab = which;
+    const list = $("queue");
+    list.replaceChildren();
+    const upcoming = tasksList
+      .filter((d) => d.confirmed || Date.parse(d.scheduled) > Date.now())
+      .sort((a, b) => (Date.parse(a.scheduled) || Infinity) - (Date.parse(b.scheduled) || Infinity));
+    let rows = which === "drafts" ? tasksList.filter((d) => !upcoming.includes(d)) : upcoming;
+    for (const d of rows) {
+      const n = button(
+        "",
+        async () => {
+          task = await api("/api/tasks/" + d.id);
+          editTask();
+        },
+        "queue-row",
+      );
+      const name = node("div");
+      name.append(node("strong", d.title), node("small", d.recipient));
+      const when = d.scheduled ? new Date(d.scheduled).toLocaleString(language) : tr("Без даты", "No date");
+      n.append(
+        icon("phone-outgoing"),
+        name,
+        node("span", when, "muted"),
+        node(
+          "span",
+          d.confirmed ? tr("Подтверждён", "Confirmed") : tr("Черновик", "Draft"),
+          d.confirmed ? "badge info" : "badge",
+        ),
+        icon("chevron-right"),
+      );
+      list.append(n);
+    }
+    if (!rows.length) {
+      const empty = panel(
+        which === "drafts"
+          ? tr("Нет черновиков", "No drafts")
+          : tr("Пока нет предстоящих звонков", "No upcoming calls"),
+        info(
+          tr(
+            "Начните с нового звонка или выберите сохранённый сценарий.",
+            "Create a call or choose a saved scenario.",
+          ),
+        ),
+        button(t("tasks"), loadTasks),
+      );
+      list.append(empty);
+    }
+    if (which === "home" && tasksList.length > upcoming.length)
+      list.append(
+        button(
+          tr("Черновики", "Drafts") + " · " + (tasksList.length - upcoming.length),
+          () => home("drafts"),
+          "text-action",
+        ),
+      );
+    show("home-panel");
+    loadReadiness().catch(() => {});
+    poll();
+  }
+  $("connection").ontoggle = () => {
+    if ($("connection").open) run(renderSupervision);
+  };
+  async function route(name) {
+    if (name === "wizard") await wizard();
+    else if (name === "home" || name === "drafts") await home(name);
+    else if (name === "monitor") show("monitor-panel");
+    else if (name === "storage") await storage();
+    else if (name === "assistant") await prompts();
+    else if (name === "agents") await agents();
+    else if (name === "about") {
+      await window.About.render($("about-panel"));
+      show("about-panel");
+    }
+    else return false;
+    return true;
+  }
+  async function create(copy = false) {
+    if (dirty || Library.hasChanges()) {
+      note("unsaved");
+      return;
+    }
+    const d = copy ? structuredClone(task.document) : await api("/api/tasks/template");
+    if (copy) d.metadata.title += " · " + tr("Копия", "Copy");
+    else {
+      d.metadata.title = t("newCall");
+      d.metadata.tags = [];
+      d.target.organization = "";
+      d.target.phone_number = "";
+      d.participants.caller.person_profile_id =
+        catalog.people.find((p) => p.kind === "owner")?.id || catalog.people[0]?.id;
+      d.objective = {
+        primary: "",
+        success_criteria: [tr("Получен ответ на вопрос", "Question answered")],
+        acceptable_outcomes: [tr("Уточнён следующий шаг", "Next step agreed")],
+      };
+      d.authority.allowed_actions = ["request_information"];
+      d.authority.requires_approval = ["make_commitment"];
+      d.identity.ai_disclosure.text = null;
+      d.context = { facts: {}, assumptions: [], unknowns: [], private_notes: "", shareable_notes: "" };
+      d.disclosure = { fields: [], groups: [] };
+      d.verification.fields = [];
+      Object.assign(d.schedule, {
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Etc/UTC",
+        expires_at: new Date(Date.now() + 7 * 86400 * 1000).toISOString(),
+      });
+      Object.assign(d.schedule.allowed_window, {
+        days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+        start_local: "00:00",
+        end_local: "23:59",
+      });
+      d.conversation.language.primary_locale = assistant?.settings.initial_language || language;
+      d.conversation.language.allowed_fallback_locales = Object.keys(langs).filter(
+        (k) => k !== d.conversation.language.primary_locale,
+      );
+      Object.assign(d.conversation, { opening: "", strategy: [], required_questions: [] });
+      d.conversation.ivr.preferred_departments = [];
+      d.conversation.retry.enabled = false;
+      d.runtime.telephony_profile = phoneLines.find((l) => l.default)?.id || "default";
+      for (const money of [d.safety.max_call_cost, d.safety.max_task_total_cost, d.authority.monetary_limit])
+        Object.assign(money, { amount: 0, currency: "XXX" });
+      d.safety.max_call_duration_seconds = 300;
+      d.written_followup = { mode: "disabled", channels: [], request: [], capture_promised_timeframe: false };
+      d.output = { summary_language: language, fields: { status: "string" } };
+    }
+    task = { document: d, id: null, revision: 0, title: d.metadata.title };
+    $("scenario-form").replaceChildren();
+    editTask();
+    invalidateDraft();
+  }
+  $("new-call").onclick = $("new-scenario").onclick = () => run(() => create());
+  $("copy-task").onclick = () => run(() => create(true));
+  // Scenario files carry no people's data and no ids from this installation (see tasks/transfer.py).
+  $("export-task").onclick = () =>
+    run(async () => {
+      if (dirty) return note("unsaved");
+      const response = await fetch(`/api/tasks/${encodeURIComponent(task.id)}/export`, { credentials: "same-origin" });
+      if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
+      const anchor = document.createElement("a");
+      anchor.href = URL.createObjectURL(await response.blob());
+      anchor.download = (task.title || "scenario").replace(/[\\/:*?"<>|]+/g, " ").trim() + ".yaml";
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(anchor.href), 10_000);
+    }, $("export-task"));
+  $("import-task").onclick = () => {
+    if (dirty || Library.hasChanges()) return note("unsaved");
+    const picker = document.createElement("input");
+    picker.type = "file";
+    picker.accept = ".yaml,.yml,application/yaml,text/yaml";
+    picker.onchange = () =>
+      run(async () => {
+        const file = picker.files?.[0];
+        if (!file) return;
+        try {
+          task = await api("/api/tasks/import", { yaml: await file.text() });
+        } catch (error) {
+          if (error.status !== 422) throw error;
+          const details = (error.issues || []).slice(0, 3).map((i) => `${i.path}: ${i.message}`);
+          throw new Error(
+            tr("Файл не подходит как сценарий", "The file is not a usable scenario") +
+              (details.length ? ` (${details.join("; ")})` : ""),
+          );
+        }
+        editTask();
+      }, $("import-task"));
+    picker.click();
+  };
+  function lineName(l) {
+    return l ? l.name + " · " + l.caller_id : tr("По умолчанию", "Default");
+  }
+  async function lines() {
+    $("connection").hidden = !administrator;
+    for (const n of document.querySelectorAll(
+      '#settings-tabs [data-route="wizard"],#settings-tabs [data-route="assistant"],#settings-tabs [data-route="agents"],#settings-tabs [data-route="storage"],[data-route="monitor"]',
+    ))
+      n.hidden = !administrator;
+    if (!administrator) return;
+    [phoneLines, prefs, assistant] = await Promise.all([
+      api("/api/telephony/lines"),
+      api(storagePath),
+      api(root + "/prompts"),
+    ]);
+    const box = $("phone-lines");
+    box.replaceChildren();
+    for (const l of phoneLines) {
+      const label = node("div");
+      label.append(
+        node("strong", lineName(l)),
+        node(
+          "small",
+          [l.host, l.active ? tr("Активна", "Active") : "", l.default ? tr("По умолчанию", "Default") : ""]
+            .filter(Boolean)
+            .join(" · "),
+        ),
+      );
+      const use = button(tr("Сделать основной", "Use as default"), async () => {
+        await api("/api/telephony/lines/" + l.id + "/default", {});
+        await loadTelephony();
+      });
+      use.disabled = !l.configured || (l.default && l.active);
+      box.append(row(label, use));
+    }
+  }
+  function ruleText(rule) {
+    if (!rule || rule.policy === "discard_after_call") return tr("Не сохранять", "Discard");
+    return rule.policy === "duration"
+      ? rule.days
+        ? rule.days + tr(" дн.", " days")
+        : rule.ttl
+      : tr("До удаления вручную", "Until deleted");
+  }
+  async function storage() {
+    const values = await api(storagePath),
+      form = node("form", null, "card pane");
+    form.append(
+      info(
+        tr(
+          "Применяется к будущим звонкам без собственных правил. Сроки уже сохранённых файлов не меняются.",
+          "Applies to future calls without overrides. Existing files retain their expiry.",
+        ),
+      ),
+    );
+    const grid = node("div", null, "section-fields");
+    form.append(grid);
+    for (const key of ["audio", "transcript"]) {
+      const r = values[key],
+        name = key === "audio" ? tr("Записи звонков", "Recordings") : tr("Расшифровки", "Transcripts");
+      const select = pickerControl(grid, key + "-policy", name);
+      options(
+        select,
+        [
+          ["duration", tr("Удалять через", "Delete after")],
+          ["until_deleted", tr("До удаления вручную", "Until deleted")],
+          ["discard_after_call", tr("Не сохранять", "Discard")],
+        ],
+        r.policy,
+      );
+      const days = pickerControl(grid, key + "-days", tr("Количество дней", "Days"), "input");
+      Object.assign(days, { type: "number", min: "1", max: "3650", required: true, value: r.days });
+      select.onchange = () => {
+        r.policy = select.value;
+        days.parentElement.hidden = days.disabled = r.policy !== "duration";
+      };
+      select.onchange();
+      days.oninput = () => {
+        if (days.validity.valid) r.days = Number(days.value);
+      };
+    }
+    form.append(
+      info(
+        tr(
+          "Аудио содержит голоса обоих участников без маскирования. Для записи подтвердите согласие при выборе сценария. В тексте скрываются номера и почта.",
+          "Audio contains both voices without masking. Confirm consent when applying a scenario. Phone numbers and emails are masked in text.",
+        ),
+      ),
+    );
+    const save = node("button", t("save"), "primary");
+    form.append(save);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      run(async () => {
+        prefs = await api(storagePath, values, "PUT");
+        note("prefsSaved");
+      }, save);
+    };
+    $("storage-panel").replaceChildren(node("h2", t("storage"), "section-head"), form, window.Backup.card());
+    show("storage-panel");
+  }
+  async function prompts() {
+    assistant = await api(root + "/prompts");
+    const form = node("form", null, "pane card"),
+      values = structuredClone(assistant.settings);
+    const top = node("div", null, "section-fields");
+    form.append(top);
+    const initial = pickerControl(
+      top,
+      "default-language",
+      tr("Начальный язык новых звонков", "Initial language for new calls"),
+    );
+    options(
+      initial,
+      [["", tr("Язык интерфейса", "Interface language")], ...Object.entries(langs)],
+      values.initial_language || "",
+    );
+    initial.onchange = () => (values.initial_language = initial.value || null);
+    function area(parent, key, title, src = values) {
+      const el = pickerControl(
+        parent,
+        "prompt-" + (src === values.farewells ? "bye-" : "") + key,
+        title,
+        "textarea",
+      );
+      el.rows = Math.min(18, Math.max(2, Math.ceil(src[key].length / 75), src[key].split("\n").length));
+      el.value = src[key];
+      el.required = true;
+      el.oninput = () => (src[key] = el.value);
+    }
+    area(
+      top,
+      "base",
+      tr("Базовый промпт · роль, задачи и стиль", "Base prompt · role, objectives and style"),
+    );
+    form.append(
+      node("h2", tr("Как представиться", "How to introduce yourself")),
+      info(
+        tr(
+          "Первая фраза звучит дословно, если сценарий не задаёт свою.",
+          "Spoken verbatim unless the scenario overrides it.",
+        ),
+      ),
+    );
+    const greetings = node("div", null, "section-fields");
+    form.append(greetings);
+    for (const [code, label] of Object.entries(langs)) {
+      area(greetings, code, label, values.greetings);
+      greetings.lastElementChild.classList.add("half");
+    }
+    const extra = details(
+      tr("Шаблоны и протокол ответа", "Templates and response format"),
+      info(
+        tr(
+          "Сохраните переменные в фигурных скобках и поля text и end_call. Строки с пустыми переменными пропускаются.",
+          "Keep the placeholders and text and end_call fields. Lines with empty placeholders are omitted.",
+        ),
+      ),
+    );
+    for (const [key, ru, en] of [
+      ["scenario", "Инструкции сценария", "Scenario instructions"],
+      ["turn", "Формат и завершение", "Format and ending"],
+      ["language", "Язык ответа", "Response language"],
+      ["coach", "Подсказка оператора", "Operator note"],
+      ["fallback", "Без сценария", "Without scenario"],
+      ["loopback", "Проверка голоса", "Voice test"],
+    ])
+      area(extra, key, tr(ru, en));
+    for (const [code, label] of Object.entries(langs))
+      area(
+        extra,
+        code,
+        tr("Прощание при запрете смены языка · ", "Language mismatch closing · ") + label,
+        values.farewells,
+      );
+    const save = node("button", t("save"), "primary");
+    form.append(
+      extra,
+      info(
+        tr(
+          "После изменения инструкций нужно повторно проверить сценарии. Текущий разговор сохраняет прежние инструкции.",
+          "Changes require new preflight reviews. Ongoing calls keep their current instructions.",
+        ),
+      ),
+      row(
+        save,
+        button(tr("Вернуть исходный текст", "Restore original text"), () => {
+          for (const [k, v] of Object.entries(assistant.defaults)) {
+            if (k === "initial_language") {
+              initial.value = v || "";
+              initial.onchange();
+              continue;
+            }
+            for (const [key, text] of ["greetings", "farewells"].includes(k) ? Object.entries(v) : [[k, v]]) {
+              const el = $("prompt-" + (k === "farewells" ? "bye-" : "") + key);
+              el.value = text;
+              el.oninput();
+            }
+          }
+        }),
+      ),
+    );
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      run(async () => {
+        const expected = assistant.defaults.scenario.match(/\{[a-z_]+\}/g);
+        const missing = expected.filter((key) => !values.scenario.includes(key));
+        for (const [key, required] of [
+          ["turn", ["text", "end_call"]],
+          ["language", ["{language}"]],
+          ["coach", ["{note}"]],
+        ])
+          for (const keyName of required) if (!values[key].includes(keyName)) missing.push(keyName);
+        if (missing.length) {
+          extra.open = true;
+          $("message").textContent =
+            tr("Восстановите обязательные поля · ", "Restore the required fields · ") + missing.join(", ");
+          return;
+        }
+        assistant.settings = await api(root + "/prompts", values, "PUT");
+        note("prefsSaved");
+      }, save);
+    };
+    $("assistant-panel").replaceChildren(node("h2", t("assistant"), "section-head"), form);
+    show("assistant-panel");
+  }
+  function hidden(path, d) {
+    const mode = d.conversation.language.when_other_language;
+    return (
+      (path === "schedule.not_before" && !d.schedule.not_before) ||
+      path === "conversation.language.primary_locale" ||
+      path === "conversation.language.allowed_fallback_locales" ||
+      (path.startsWith("conversation.retry.") &&
+        !path.endsWith("enabled") &&
+        !d.conversation.retry.enabled) ||
+      (path.startsWith("written_followup.") &&
+        !path.endsWith(".mode") &&
+        d.written_followup.mode === "disabled") ||
+      path.startsWith("retention.explicit.audio.") ||
+      (path.endsWith("transcript.content") &&
+        d.retention.explicit.transcript.policy === "discard_after_call") ||
+      (path.startsWith("human_control.ephemeral_input.") &&
+        !path.endsWith("allow_one_time_code") &&
+        !d.human_control.ephemeral_input.allow_one_time_code) ||
+      (path === "identity.ai_disclosure.text" && d.identity.ai_disclosure.mode === "none") ||
+      (path === "identity.representation_disclosure.text" &&
+        d.identity.representation_disclosure.mode === "not_applicable") ||
+      (path === "conversation.language.require_ready_voice_reference" &&
+        !["manual", "ask_and_switch"].includes(mode))
+    );
+  }
+  function preview(parent) {
+    if (!administrator) return;
+    const pre = node("pre");
+    const fold = details(
+      tr("Итоговый промпт и приветствие", "Effective prompt and opening"),
+      pre,
+      info(
+        tr(
+          "К системному сообщению добавляются последние 20 сообщений диалога и подсказки оператора. Сервер выбирает язык, проверяет лимит времени и маскирует точные совпадения запрещённых значений. Перефразирование моделью возможно.",
+          "The server adds the last 20 messages and coaching notes, selects language, enforces the time limit and masks exact blocked values. The model may paraphrase.",
+        ),
+      ),
+    );
+    fold.className = "prompt-preview";
+    fold.ontoggle = () => {
+      if (fold.open)
+        run(async () => {
+          const draft = documentDraft();
+          const data = await api(root + "/prompt-preview", draft);
+          if (!fold.open || !fold.isConnected) return;
+          pre.textContent = data.opening + "\n\n" + data.prompt;
+        });
+    };
+    parent.append(fold);
+  }
+  function editor(section, parent, d) {
+    if (section === "target") {
+      if (!task.id && savedTasks.length) {
+        const from = pickerControl(parent, "template-source", tr("Взять за основу", "Use a saved scenario"));
+        options(
+          from,
+          [["", tr("Выбрать сценарий…", "Choose scenario…")], ...savedTasks.map((x) => [x.id, x.title])],
+          "",
+        );
+        from.onchange = () =>
+          run(async () => {
+            if (!from.value) return;
+            if (
+              JSON.stringify(documentDraft()) !== JSON.stringify(task.document) &&
+              !(await askConfirm(tr("Текущие изменения будут заменены данными выбранного сценария.", "Current changes will be replaced by the selected scenario."), { title: tr("Заменить черновик?", "Replace the draft?"), ok: tr("Заменить", "Replace") }))
+            ) {
+              from.value = "";
+              return;
+            }
+            const version = editVersion;
+            const source = await api("/api/tasks/" + from.value);
+            if (version !== editVersion) return;
+            const draft = source.document;
+            draft.schedule.not_before = null;
+            draft.schedule.expires_at = new Date(Date.now() + 7 * 86400 * 1000).toISOString();
+            draft.metadata.title += " · " + tr("Копия", "Copy");
+            task = { id: null, title: draft.metadata.title, revision: 0, document: draft };
+            editTask();
+            invalidateDraft();
+          });
+      }
+      const picker = pickerControl(parent, "line-choice", tr("Откуда звоним", "Outgoing number"));
+      const value = d.runtime.telephony_profile;
+      options(
+        picker,
+        [
+          [
+            "default",
+            tr("По умолчанию", "Default") + " · " + (phoneLines.find((l) => l.default)?.caller_id || "—"),
+          ],
+          ...phoneLines.map((l) => [l.id, lineName(l)]),
+        ],
+        value,
+      );
+      if (!picker.value) {
+        pickerOption(picker, value, tr("Недоступная линия", "Unavailable line"));
+        picker.value = value;
+      }
+      picker.onchange = () => applyDraft(update("runtime", "telephony_profile", picker.value));
+      if (!phoneLines.length)
+        parent.append(
+          info(
+            tr(
+              "Добавьте номер в разделе «Настройки → Телефония».",
+              "Add a number under Settings → Telephony.",
+            ),
+          ),
+        );
+    }
+    if (section === "data")
+      parent.append(
+        info(
+          tr(
+            "Обе заметки отправляются модели. Не вводите секреты. Разрешения на персональные данные задаются отдельно.",
+            "Both notes go to the model. Omit secrets. Personal data permissions are separate.",
+          ),
+        ),
+      );
+    if (section === "conversation") {
+      const l = d.conversation.language;
+      const primary = pickerControl(parent, "primary-language", tr("Начальный язык", "Initial language"));
+      options(primary, Object.entries(langs), l.primary_locale);
+      if (!primary.value) {
+        pickerOption(primary, l.primary_locale, l.primary_locale);
+        primary.value = l.primary_locale;
+      }
+      primary.onchange = () => {
+        const doc = documentDraft();
+        doc.conversation.language.primary_locale = primary.value;
+        applyDraft(doc);
+      };
+      if (["ask_and_switch", "manual"].includes(l.when_other_language)) {
+        const box = node("div", null, "check-row");
+        box.append(info(tr("Разрешить переход на", "Allow switching to")));
+        for (const [code, name] of Object.entries(langs)) {
+          if (code === l.primary_locale) continue;
+          const label = node("label", null, "check"),
+            input = node("input");
+          input.type = "checkbox";
+          input.checked = l.allowed_fallback_locales.includes(code);
+          input.onchange = () => {
+            const doc = documentDraft(),
+              current = doc.conversation.language;
+            current.allowed_fallback_locales = input.checked
+              ? [...current.allowed_fallback_locales, code]
+              : current.allowed_fallback_locales.filter((k) => k !== code);
+            applyDraft(doc);
+          };
+          label.append(input, name);
+          box.append(label);
+        }
+        parent.append(box);
+      }
+      parent.append(
+        info(
+          tr("Общее приветствие · ", "Default opening · ") +
+            (assistant?.settings.greetings[l.primary_locale.split("-")[0]] || "—"),
+        ),
+      );
+    }
+    if (section === "schedule") {
+      const timing = pickerControl(parent, "timing", tr("Когда звонить", "Timing"));
+      options(
+        timing,
+        [
+          ["now", tr("Без отложенного старта", "No delay")],
+          ["later", tr("Не раньше указанной даты", "Not before a date")],
+        ],
+        d.schedule.not_before ? "later" : "now",
+      );
+      timing.onchange = () =>
+        applyDraft(
+          update(
+            "schedule",
+            "not_before",
+            timing.value === "now" ? null : new Date(Date.now() + 3600000).toISOString(),
+          ),
+        );
+    }
+    if (section === "result") {
+      if (d.retention.explicit) {
+        const audio = d.retention.explicit.audio;
+        const policy = pickerControl(parent, "record-policy", tr("Запись звонка", "Call recording"));
+        options(
+          policy,
+          [
+            ["discard_after_call", tr("Не записывать", "Do not record")],
+            ["duration", tr("Хранить указанный срок", "Keep for a duration")],
+            ["until_deleted", tr("До удаления вручную", "Until deleted")],
+          ],
+          audio.capture ? audio.policy : "discard_after_call",
+        );
+        policy.onchange = () => {
+          const doc = documentDraft(),
+            a = doc.retention.explicit.audio;
+          a.policy = policy.value;
+          a.capture = a.policy !== "discard_after_call";
+          a.ttl = a.policy === "duration" ? "P7D" : null;
+          a.consent_policy = a.capture ? "confirmed_before_call" : null;
+          applyDraft(doc);
+        };
+        if (audio.capture && audio.policy === "duration") {
+          const ttl = pickerControl(
+            parent,
+            "record-ttl",
+            tr("Срок записи (ISO 8601, например P7D)", "Recording TTL (ISO 8601, e.g. P7D)"),
+            "input",
+          );
+          ttl.value = audio.ttl || "";
+          ttl.onchange = () => {
+            const doc = documentDraft();
+            doc.retention.explicit.audio.ttl = ttl.value;
+            applyDraft(doc);
+          };
+        }
+      } else if (prefs) parent.append(info(t("recorded") + " · " + ruleText(prefs.audio)));
+    }
+    if (section === "target") preview(parent);
+  }
+  function update(group, key, value) {
+    const d = documentDraft();
+    d[group][key] = value;
+    return d;
+  }
+  function review(parent, d) {
+    const l = d.conversation.language;
+    summaryLine(
+      parent,
+      tr("Исходящая линия", "Outgoing line"),
+      lineName(
+        phoneLines.find(
+          (x) =>
+            x.id === d.runtime.telephony_profile || (d.runtime.telephony_profile === "default" && x.default),
+        ),
+      ),
+    );
+    summaryLine(
+      parent,
+      tr("Начальный язык", "Initial language"),
+      langs[l.primary_locale] || l.primary_locale,
+    );
+    const mode = TaskEditor.fields(d).find((x) => x.path === "conversation.language.when_other_language");
+    summaryLine(
+      parent,
+      mode[language],
+      mode.options.find((o) => o[0] === l.when_other_language)?.[language === "ru" ? 1 : 2],
+    );
+    for (const k of ["private_notes", "shareable_notes"])
+      if (d.context[k])
+        summaryLine(
+          parent,
+          k === "private_notes" ? tr("Только учитывать", "Private notes") : tr("Можно сообщить", "Shareable"),
+          d.context[k],
+        );
+    if (!d.retention.explicit && prefs) {
+      summaryLine(parent, t("recorded"), ruleText(prefs.audio));
+      summaryLine(parent, tr("Расшифровка", "Transcript"), ruleText(prefs.transcript));
+    }
+    preview(parent);
+  }
+  async function applyScenario(id, doc) {
+    const defaults = await api(storagePath);
+    const a = doc?.retention?.explicit?.audio || defaults.audio;
+    const record = a.capture !== false && a.policy !== "discard_after_call";
+    if (
+      record &&
+      !(await askConfirm(
+        tr(
+          "Запись обоих участников включена. Подтверждаете, что согласие на запись получено? Срок хранения — ",
+          "Both voices will be recorded. Confirm recording consent was obtained. Retention — ",
+        ) + ruleText(a),
+        { title: tr("Согласие на запись", "Recording consent"), ok: tr("Согласие получено", "Consent obtained") },
+      ))
+    )
+      return;
+    if (doc && snapshot?.id === id) await api("/api/preflights/" + id + "/confirm", {});
+    await api(root + "/snapshot", { snapshot_id: id, recording_consent: record }, "PUT");
+    note("applied");
+    return true;
+  }
+  $("use-scenario").onclick = () => run(() => applyScenario(snapshot.id, task.document), $("use-scenario"));
+  $("dial-now").onclick = () =>
+    run(async () => {
+      const id = snapshot.id,
+        doc = task.document;
+      await lines();
+      const line = phoneLines.find(
+        (x) =>
+          doc.runtime.telephony_profile === x.id ||
+          (doc.runtime.telephony_profile === "default" && x.default),
+      );
+      if (!line?.configured) throw new Error("line_unavailable");
+      const number = doc.target.phone_number;
+      const message = [
+        doc.target.organization + " · " + number,
+        tr("Откуда · ", "From · ") + lineName(line),
+        tr("До ", "Up to ") +
+          Math.min(doc.safety.max_call_duration_seconds, 300) +
+          tr(
+            " с. Тарифы и денежные ограничения задаёт провайдер.",
+            " s. Provider rates and spending limits apply.",
+          ),
+      ].join("\n");
+      if (snapshot?.id !== id || dirty) return;
+      if (!(await askConfirm(message, { title: tr("Совершить платный звонок?", "Place a billable call?"), ok: tr("Позвонить", "Call") })))
+        return;
+      if (snapshot?.id !== id || dirty) return;
+      if (!(await applyScenario(id, doc))) return;
+      $("message").textContent = tr("Проверяем регистрацию линии…", "Checking SIP registration…");
+      const reply = await api(root + "/dial", {
+        snapshot_id: id,
+        line_id: line.id,
+        destination: number,
+        confirm_paid_call: true,
+      });
+      dialingId = reply.id;
+      clearMessage();
+      drawDial(reply);
+      await home();
+    }, $("dial-now"));
+  function drawDial(dial) {
+    const box = $("dial-strip");
+    if (!dial) return;
+    if (dial.state === "dialing") {
+      if (box.dataset.key !== dial.id || box.hidden) {
+        dialingId = dial.id;
+        box.dataset.key = dial.id;
+        box.hidden = false;
+        box.replaceChildren(
+          row(
+            node("strong", tr("Набираем номер…", "Dialing…")),
+            button(
+              tr("Отменить вызов", "Cancel call"),
+              () => api(root + "/dial/" + dial.id + "/cancel", {}),
+              "danger",
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    if (dialingId !== dial.id) return;
+    box.hidden = true;
+    if (dial.state === "connected" && !active.some((c) => c.key === dial.id)) return;
+    dialingId = "";
+    if (dial.state === "connected" && viewId === "home-panel") liveView(dial.id);
+    else if (["failed", "cancelled", "finished"].includes(dial.state)) {
+      box.hidden = false;
+      const label =
+        dial.state === "failed"
+          ? tr(
+              "Соединение не установлено. Проверьте линию и номер.",
+              "No connection. Check the line and number.",
+            )
+          : dial.state === "cancelled"
+            ? tr("Вызов отменён", "Call cancelled")
+            : tr("Звонок завершён", "Call ended");
+      box.replaceChildren(
+        row(
+          node("strong", label),
+          button(tr("Закрыть", "Dismiss"), () => (box.hidden = true)),
+        ),
+      );
+    }
+  }
+  async function selectSnapshot(id) {
+    const selectedId = id || (await api(root + "/snapshots")).snapshots[0]?.id;
+    const doc = selectedId ? (await api("/api/preflights/" + selectedId)).task.document : null;
+    await applyScenario(id, doc);
+  }
+  function audio(item) {
+    const a = item?.audio;
+    if (!a) {
+      $("call-transcript").append(info(tr("Запись недоступна.", "No recording available.")));
+      return;
+    }
+    const src = root + "/audio/" + encodeURIComponent(a.id);
+    const player = node("audio");
+    player.controls = true;
+    player.preload = "metadata";
+    player.src = src;
+    player.onerror = () => {
+      if (player.isConnected) note("audioError");
+    };
+    const download = node("a", tr("Скачать WAV", "Download WAV"), "download");
+    download.href = src + "?download=true";
+    download.download = "aidovox-" + a.id + ".wav";
+    const remove = button(
+      tr("Удалить запись", "Delete recording"),
+      async () => {
+        if (
+          await askConfirm(
+            tr("Удалить аудиозапись без возможности восстановления?", "Permanently delete this recording?"),
+            { ok: tr("Удалить", "Delete"), danger: true },
+          )
+        ) {
+          player.pause();
+          await api("/api/artifacts/" + a.id, undefined, "DELETE");
+          await loadHistory();
+        }
+      },
+      "danger",
+    );
+    const meta = [
+      item.title,
+      Math.ceil(a.size / 1024) + " KB",
+      a.expires_at
+        ? tr("Хранится до ", "Expires ") + new Date(a.expires_at * 1000).toLocaleString(language)
+        : ruleText(a),
+    ].filter(Boolean);
+    $("call-transcript").append(panel(t("recorded"), info(meta.join(" · ")), player, row(download, remove)));
+  }
+  async function control(c, action, text = "") {
+    await api(root + "/" + encodeURIComponent(c.key) + "/control", { action, text });
+    await poll();
+  }
+  function liveView(key) {
+    if (dirty || Library.hasChanges()) {
+      note("unsaved");
+      return;
+    }
+    watchKey = key;
+    $("live-tip").value = "";
+    show("live-panel");
+    drawLive();
+  }
+  function drawLive() {
+    const c = active.find((x) => x.key === watchKey) || active[0];
+    const live = viewId === "live-panel";
+    $("live-strip").hidden = true;
+    if (!c) {
+      $("hero").replaceChildren();
+      $("live-strip").replaceChildren();
+      if (live && !$("live-header").querySelector("p")) {
+        $("live-header").replaceChildren(
+          info(tr("Звонок завершён", "Call ended")),
+          button(t("callHistory"), loadHistory),
+        );
+        $("live-policy").replaceChildren();
+        delete $("live-policy").dataset.key;
+        $("send-tip").disabled = true;
+      }
+      return;
+    }
+    const state =
+      (c.paused ? tr("На паузе", "Paused") : tr("Идёт разговор", "On a call")) +
+      " · " +
+      fmt(c.elapsed) +
+      (c.recording ? tr(" · Идёт запись", " · Recording") : "");
+    const heading = c.title || tr("Телефонный звонок", "Phone call");
+    if ($("calls-heading").hidden && !live) {
+      $("live-strip").hidden = false;
+      const strip = $("live-strip");
+      if (strip.dataset.key !== c.key || !strip.firstChild) {
+        strip.dataset.key = c.key;
+        strip.replaceChildren(button("", () => liveView(c.key), "return-live"));
+      }
+      strip.firstChild.textContent = state + " · " + heading;
+      return;
+    }
+    const current = live ? $("live-header") : $("hero");
+    const signature = [c.key, c.paused, c.recording, language, live].join();
+    if (current.firstChild?.dataset.signature === signature)
+      current.firstChild.querySelector("strong").textContent = "●  " + state;
+    else {
+      const hero = node("div", null, "live-hero");
+      hero.dataset.signature = signature;
+      const actions = node("div", null, "actions");
+      if (!live) actions.append(button(tr("К разговору →", "Open call →"), () => liveView(c.key)));
+      actions.append(
+        button(t(c.paused ? "supervisionResume" : "supervisionPause"), () =>
+          control(c, c.paused ? "resume" : "pause"),
+        ),
+        button(t("supervisionStop"), () => control(c, "stop"), "danger"),
+      );
+      hero.append(
+        graphic.cloneNode(true),
+        node("strong", "●  " + state),
+        node("h2", heading),
+        node("div", c.target || c.key.slice(0, 8)),
+        actions,
+      );
+      current.replaceChildren(hero);
+    }
+    if (!live) return;
+    $("send-tip").disabled = false;
+    const text = $("live-text");
+    const marker = [c.key, c.messages.length, language].join();
+    if (text.dataset.marker !== marker || !text.children.length) {
+      text.dataset.marker = marker;
+      text.replaceChildren(node("h2", tr("Разговор", "Conversation")));
+      if (c.greeting) summaryLine(text, t("transcriptAgent"), c.greeting);
+      for (const line of c.messages)
+        summaryLine(text, t(line.role === "agent" ? "transcriptAgent" : "transcriptCallee"), line.text);
+    }
+    const policy = $("live-policy");
+    if (policy.dataset.key !== c.key || policy.dataset.lang !== c.language) {
+      policy.dataset.key = c.key;
+      policy.dataset.lang = c.language;
+      policy.replaceChildren();
+      if (c.languages.length <= 1)
+        policy.append(info(tr("Язык ответа · ", "Reply language · ") + (c.language || "—")));
+      else {
+        const select = pickerControl(policy, "live-language", tr("Язык ответа", "Response language"));
+        options(
+          select,
+          c.languages.map((k) => [k, k]),
+          c.language,
+        );
+        select.onchange = () => run(() => control(c, "language", select.value));
+      }
+    }
+    const value = [c.prompt, ...(c.notes || [])].join("\n\n");
+    if (policy.querySelector("pre")?.textContent === value) return;
+    const previouslyOpen = policy.querySelector("details")?.open;
+    policy.querySelector("details")?.remove();
+    const pop = details(
+      tr("Текущий промпт", "Current prompt"),
+      node("pre", [c.prompt, ...(c.notes || [])].join("\n\n")),
+    );
+    pop.open = previouslyOpen;
+    policy.append(pop);
+  }
+  $("send-tip").onclick = () =>
+    run(async () => {
+      const txt = $("live-tip");
+      if (!txt.value.trim()) return;
+      const c = active.find((v) => v.key === watchKey) || active[0];
+      if (c) await control(c, "coach", txt.value);
+      txt.value = "";
+    });
+  async function poll() {
+    if (loading || !csrf || document.hidden || !administrator) return;
+    loading = true;
+    try {
+      const data = await api(root);
+      active = data.calls;
+      drawDial(data.dial);
+      drawLive();
+    } catch (error) {
+      if (error.message !== "stale_session" && active.length) note("lost");
+    } finally {
+      loading = false;
+    }
+  }
+  setInterval(poll, 1000);
+  let lastCalls = [],
+    lastTurns = [];
+  function trace(calls, turns) {
+    lastCalls = calls;
+    lastTurns = turns;
+    const select = $("session-selector"),
+      ids = [...new Set([...calls.map((c) => c.key), ...turns.map((r) => r.session)])];
+    const key = ids.includes(watchKey) ? watchKey : ids[0];
+    if ([...select.options].map((o) => o.value).join() !== ids.join()) {
+      select.replaceChildren();
+      options(
+        select,
+        ids.map((id) => [
+          id,
+          (calls.find((c) => c.key === id)?.title || tr("Сеанс", "Session")) + " · " + id.slice(0, 8),
+        ]),
+        key,
+      );
+    }
+    select.value = key || "";
+    select.onchange = () => {
+      watchKey = select.value;
+      selected = "";
+      trace(calls, turns);
+    };
+    const list = turns.filter((r) => r.session === key),
+      r = list.find((x) => x.turn === selected) || list[0],
+      grid = $("traces");
+    const signature = JSON.stringify([
+      language,
+      key,
+      selected,
+      list.length,
+      list[0]?.timestamp,
+      active.find((c) => c.key === key)?.messages?.length,
+      active.find((c) => c.key === key)?.last_request?.turn,
+    ]);
+    if (grid.dataset.signature === signature && grid.children.length) return;
+    grid.dataset.signature = signature;
+    grid.replaceChildren();
+    if (!r) {
+      grid.append(info(t("callMetricsEmpty")));
+      return;
+    }
+    const ms = tr(" мс", " ms");
+    const stages = (x) => [
+      x.stt_ms,
+      x.llm_ms,
+      x.tts_buffer_ms,
+      Math.max(0, x.segment_to_first_pcm_ms - x.stt_ms - x.llm_ms - x.tts_buffer_ms),
+    ];
+    const track = (x, i, scale) => {
+      const bar = node("div", null, "track");
+      stages(x).forEach((value, j) => {
+        const seg = node("span", null, "seg s" + j);
+        seg.style.width = (100 * value) / Math.max(1, scale) + "%";
+        if (i !== null && i !== j) seg.style.opacity = 0;
+        bar.append(seg);
+      });
+      return bar;
+    };
+    const names = [
+      tr("Распознавание", "Recognition"),
+      tr("Ответ модели", "Model response"),
+      tr("Буфер синтеза", "Speech buffer"),
+      tr("Остаток времени", "Remaining time"),
+    ];
+    const times = stages(r),
+      top = times.indexOf(Math.max(...times)),
+      main = panel(tr("Реплика № ", "Turn #") + r.turn + " · " + r.segment_to_first_pcm_ms + ms);
+    let offset = 0;
+    times.forEach((value, i) => {
+      const label = node("div", names[i]);
+      label.append(
+        node("small", r.profiles?.[["stt", "llm", "tts"][i]]?.model || ["STT", "LLM", "TTS", "PCM"][i]),
+      );
+      const time = node("div", value + ms, "numeric");
+      time.append(node("small", offset + "–" + (offset += value)));
+      const stage = node("div", null, "stage");
+      stage.append(label, track(r, i, r.segment_to_first_pcm_ms), time);
+      main.append(stage);
+    });
+    main.append(
+      node("p", tr("Дольше всего · ", "Longest stage · ") + names[top] + " · " + times[top] + ms, "notice"),
+      info(
+        tr(
+          "От готового сегмента речи до первого кадра PCM на отправку. Остаток рассчитан по разнице. Доставка по сети не входит.",
+          "From completed speech segment to first outgoing PCM frame. Residual time is calculated. Network delivery excluded.",
+        ),
+      ),
+    );
+    const totals = list.map((x) => x.segment_to_first_pcm_ms).sort((a, b) => a - b),
+      mid = totals.length >> 1;
+    const history = panel(tr("Реплики", "Turns")),
+      buttons = node("div", null, "turns");
+    list.forEach((x) => {
+      const b = button(
+        "",
+        () => {
+          watchKey = key;
+          selected = x.turn;
+          trace(calls, turns);
+        },
+        x === r ? "turn chosen" : "turn",
+      );
+      b.append(
+        node("span", "№ " + x.turn),
+        track(x, null, totals.at(-1)),
+        node("strong", x.segment_to_first_pcm_ms + ms),
+      );
+      buttons.append(b);
+    });
+    history.append(
+      buttons,
+      info(tr("Медиана", "Median") + " · " + (totals[mid] + totals[(totals.length - 1) >> 1]) / 2 + ms),
+      info(tr("Максимум", "Maximum") + " · " + totals.at(-1) + ms),
+    );
+    grid.append(main, history);
+    const match = active.find((c) => c.key === key)?.messages;
+    const audio = panel(tr("Аудио и детектор речи", "Audio and VAD"));
+    for (const [name, value] of [
+      ["VAD", r.vad_silence_target_ms + ms + " · " + r.vad_rms_threshold + " RMS"],
+      ["Hz", r.output_rate_hz],
+      [tr("Вход / ответ", "Input / output"), r.utterance_audio_ms + ms + " / " + r.reply_audio_ms + ms],
+    ])
+      summaryLine(audio, name, value);
+    const transcript = panel(
+      tr("Речь и ответ", "Speech and response"),
+      info(new Date(r.timestamp * 1000).toLocaleString(language)),
+    );
+    if (match) {
+      for (const line of match.slice(2 * r.turn - 2, 2 * r.turn))
+        summaryLine(transcript, t(line.role === "agent" ? "transcriptAgent" : "transcriptCallee"), line.text);
+    } else transcript.append(button(t("callHistory"), loadHistory));
+    const last = active.find((c) => c.key === key)?.last_request;
+    if (last?.turn === r.turn)
+      transcript.append(
+        details(
+          tr("Последний запрос модели", "Last model request"),
+          node("pre", JSON.stringify(last.messages, null, 2)),
+        ),
+      );
+    grid.append(transcript, audio);
+  }
+  $("freeze").onclick = () => {
+    frozen = !frozen;
+    $("freeze").textContent = frozen ? t("supervisionResume") : t("freeze");
+    if (!frozen) refreshCallMetrics();
+  };
+  $("follow").onclick = () => {
+    selected = "";
+    trace(lastCalls, lastTurns);
+  };
+  function icon(name) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "19");
+    svg.setAttribute("height", "19");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.8");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.innerHTML = icons[name];
+    return svg;
+  }
+  const icons = {
+    phone:
+      '<path d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384" />',
+    files:
+      '<path d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8" />\n  <path d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z" />\n  <path d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1" />',
+    users:
+      '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />\n  <path d="M16 3.128a4 4 0 0 1 0 7.744" />\n  <path d="M22 21v-2a4 4 0 0 0-3-3.87" />\n  <circle cx="9" cy="7" r="4" />',
+    activity:
+      '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" />',
+    settings:
+      '<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />\n  <circle cx="12" cy="12" r="3" />',
+    plus: '<path d="M5 12h14" />\n  <path d="M12 5v14" />',
+    "phone-outgoing":
+      '<path d="m16 8 6-6" />\n  <path d="M22 8V2h-6" />\n  <path d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384" />',
+    "chevron-right": '<path d="m9 18 6-6-6-6" />',
+  };
+  function wave() {
+    const svg = icon("activity");
+    svg.setAttribute("class", "wave");
+    svg.setAttribute("viewBox", "0 0 600 240");
+    svg.setAttribute("preserveAspectRatio", "none");
+    let paths = "";
+    for (let i = 0; i < 32; i++) {
+      const u = i / 31,
+        coords = [];
+      for (let x = 0; x <= 600; x += 4) {
+        const v = x / 600,
+          a = 14 + 62 * Math.exp(-(((v - 0.63) / 0.255) ** 2)) + 31 * Math.exp(-(((v - 0.97) / 0.14) ** 2));
+        const y =
+          120 +
+          a * (0.76 * Math.sin(13 * v + 2.55 * u - 0.2) + 0.32 * Math.sin(20 * v - 3 * u + 0.6)) +
+          (u - 0.5) * 18;
+        coords.push(x + "," + y.toFixed(1));
+      }
+      paths += `<polyline points="${coords.join(" ")}" stroke="url(#sound)" stroke-width=".95" opacity=".65"/>`;
+    }
+    svg.innerHTML =
+      '<defs><linearGradient id="sound"><stop stop-color="#b6bcff" stop-opacity="0"/><stop offset=".35" stop-color="#a1a1ff"/><stop offset=".74" stop-color="#6df7ff"/><stop offset="1" stop-color="#cdceff"/></linearGradient></defs>' +
+      paths;
+    return svg;
+  }
+  const graphic = wave();
+  document.querySelectorAll("[data-icon]").forEach((b) => b.prepend(icon(b.dataset.icon)));
+  messages.ru.supervisionScenario = "Сценарий для телефонии";
+  messages.ru.supervisionStop = "Завершить";
+  messages.ru.prefsSaved = "Настройки сохранены.";
+  messages.en.prefsSaved = "Settings saved.";
+  messages.ru.applied = "Сценарий выбран. Номер не набран.";
+  messages.en.applied = "Scenario selected. No number dialed.";
+  messages.ru.audioError = "Не удалось воспроизвести запись. Обновите историю.";
+  messages.en.audioError = "Playback failed. Refresh history.";
+  // Agents (MCP): keys, connection snippets, command journal, and dial requests from agents.
+  const AGENT_SCOPES = [
+    ["tasks:read", "Читать сценарии, людей (без значений), линии", "Read tasks, people (no values), lines"],
+    ["tasks:write", "Создавать и менять черновики, проверки", "Create and edit drafts and reviews"],
+    ["calls:start", "Просить человека позвонить", "Ask the human to place a call"],
+    ["calls:control", "Подсказки и экстренная остановка звонка", "Coach and emergency stop"],
+    ["reports:read", "Статус, расшифровка и итог звонка", "Call status, transcript and result"],
+  ];
+  const MCP_PACKAGE = "git+https://github.com/itwormz/aidovox";
+  function coreOrigin() {
+    const loopback = /^(127\.|\[::1\]|localhost)/.test(location.hostname);
+    return loopback ? location.origin.replace("localhost", "127.0.0.1") : "http://127.0.0.1:" + (location.port || "4185");
+  }
+  function snippet(title, text) {
+    const pre = node("pre", text, "snippet");
+    const copy = button(tr("Копировать", "Copy"), async () => {
+      await navigator.clipboard.writeText(text);
+      note("copied");
+    }, "btn-compact");
+    const box = node("div", null, "snippet-box");
+    box.append(node("strong", title), pre, copy);
+    return box;
+  }
+  function connectionSnippets(token) {
+    const url = coreOrigin(),
+      keyFile = "~/.config/aidovox/mcp.key";
+    const save = token
+      ? `mkdir -p ~/.config/aidovox && (umask 077; printf '%s' '${token}' > ${keyFile})`
+      : `mkdir -p ~/.config/aidovox && (umask 077; printf '%s' '<token>' > ${keyFile})`;
+    return [
+      snippet(tr("1. Сохраните токен в приватный файл", "1. Save the token to a private file"), save),
+      snippet(
+        "2. Claude Code",
+        `claude mcp add aidovox \\\n  -e AIDOVOX_MCP_CORE_URL=${url} \\\n  -e AIDOVOX_MCP_KEY_FILE=~/.config/aidovox/mcp.key \\\n  -- uvx --from ${MCP_PACKAGE} aidovox-mcp`,
+      ),
+      snippet(
+        "2. Codex · ~/.codex/config.toml",
+        `[mcp_servers.aidovox]\ncommand = "uvx"\nargs = ["--from", "${MCP_PACKAGE}", "aidovox-mcp"]\nenv = { AIDOVOX_MCP_CORE_URL = "${url}", AIDOVOX_MCP_KEY_FILE = "~/.config/aidovox/mcp.key" }`,
+      ),
+    ];
+  }
+  const when = (value) => (value ? new Date(typeof value === "number" ? value * 1000 : value).toLocaleString(language, { dateStyle: "medium", timeStyle: "short" }) : "—");
+  const DAY = 86400000;
+  function keyState(key) {
+    if (key.revoked_at) return ["revoked", tr("Отозван", "Revoked"), "idle"];
+    const left = key.expires_at ? Date.parse(key.expires_at) - Date.now() : Infinity;
+    if (left <= 0) return ["expired", tr("Истёк", "Expired"), "idle"];
+    if (left < 7 * DAY) return ["soon", tr("Скоро истечёт", "Expires soon"), "warn"];
+    return ["active", tr("Активен", "Active"), "ok"];
+  }
+  function keyDays(key) {
+    if (!key.expires_at) return null;
+    return Math.max(1, Math.round((Date.parse(key.expires_at) - Date.parse(key.created_at)) / DAY));
+  }
+  function keyCard(key, actions) {
+    const [, label, tone] = keyState(key);
+    const card = node("div", null, "key-card");
+    const meta = node("div");
+    const head = node("div", null, "key-head");
+    head.append(node("strong", key.name), node("span", label, "pill " + tone));
+    meta.append(
+      head,
+      node(
+        "small",
+        [
+          `av_${key.prefix}_…`,
+          tr("создан ", "created ") + when(key.created_at),
+          key.last_used_at ? tr("использован ", "used ") + when(key.last_used_at) : tr("не использовался", "never used"),
+          key.revoked_at
+            ? tr("отозван ", "revoked ") + when(key.revoked_at)
+            : key.expires_at
+              ? tr("до ", "until ") + when(key.expires_at)
+              : tr("бессрочно", "no expiry"),
+        ].join(" · "),
+      ),
+    );
+    const scopes = node("div", null, "key-scopes");
+    for (const scope of key.scopes) scopes.append(node("span", scope, "badge"));
+    meta.append(scopes);
+    card.append(meta);
+    if (actions.length) {
+      const box = node("div", null, "key-actions");
+      box.append(...actions);
+      card.append(box);
+    }
+    return card;
+  }
+  async function agents(created, showForm = false) {
+    const [keys, journal] = await Promise.all([api("/auth/admin/api-keys"), api("/api/agents/commands")]);
+    const usable = keys.filter((k) => ["active", "soon"].includes(keyState(k)[0]));
+    const stale = keys.filter((k) => !usable.includes(k));
+    const createButton = button(tr("Создать ключ", "Create key"), () => {
+      form.hidden = false;
+      name.focus();
+    }, "primary");
+    const header = node("div", null, "spread");
+    header.append(node("h2", t("agents"), "section-head"), createButton);
+    const intro = node(
+      "p",
+      tr(
+        "Ключи доступа для AI-агентов (Claude Code, Codex и других MCP-клиентов). Агент готовит сценарий и просит позвонить, а звонок подтверждаете вы: набрать номер, подтвердить запись или одобрить действие сам он не может.",
+        "Access keys for AI agents (Claude Code, Codex and other MCP clients). The agent prepares the scenario and asks to call; you confirm the call. It cannot dial, confirm recording or approve actions by itself.",
+      ),
+      "muted",
+    );
+    const parts = [header, intro];
+    if (created) {
+      parts.push(
+        panel(
+          tr("Ключ создан · ", "Key created · ") + created.name,
+          node(
+            "p",
+            tr(
+              "Токен показывается один раз. Скопируйте его сейчас, после обновления страницы он будет недоступен.",
+              "The token is shown once. Copy it now; it is not available after you leave this page.",
+            ),
+            "notice",
+          ),
+          snippet(tr("Токен", "Token"), created.token),
+          ...connectionSnippets(created.token),
+        ),
+      );
+    }
+    const form = node("form", null, "card pane");
+    form.hidden = !showForm && usable.length > 0;
+    form.append(node("h2", tr("Новый ключ", "New key")));
+    const grid = node("div", null, "section-fields");
+    const name = pickerControl(grid, "agent-key-name", tr("Название", "Name"), "input");
+    name.value = "Claude Code";
+    name.required = true;
+    const expiry = pickerControl(grid, "agent-key-expiry", tr("Срок действия", "Expires"));
+    options(
+      expiry,
+      [
+        ["30", tr("30 дней", "30 days")],
+        ["90", tr("90 дней", "90 days")],
+        ["365", tr("1 год", "1 year")],
+        ["", tr("Бессрочно", "Never")],
+      ],
+      "90",
+    );
+    const scopes = node("div", null, "check-row scope-list");
+    scopes.append(info(tr("Права", "Scopes")));
+    for (const [scope, ru, en] of AGENT_SCOPES) {
+      const label = node("label", null, "check"),
+        input = node("input");
+      input.type = "checkbox";
+      input.value = scope;
+      input.checked = true;
+      label.append(input, `${tr(ru, en)} · ${scope}`);
+      scopes.append(label);
+    }
+    grid.append(scopes);
+    const save = node("button", tr("Создать ключ", "Create key"), "primary");
+    const actions = [save];
+    if (usable.length) actions.push(button(tr("Отмена", "Cancel"), () => (form.hidden = true)));
+    form.append(grid, row(...actions));
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      run(async () => {
+        const chosen = [...scopes.querySelectorAll("input:checked")].map((x) => x.value);
+        if (!chosen.length) throw new Error("invalid_request");
+        const payload = { name: name.value.trim(), scopes: chosen };
+        if (expiry.value) payload.expires_in_days = Number(expiry.value);
+        await agents(await api("/auth/admin/api-keys", payload));
+      }, save);
+    };
+    parts.push(form);
+    const list = panel(tr("Ключи", "Keys") + (usable.length ? " · " + usable.length : ""));
+    if (!usable.length) list.append(info(tr("Активных ключей нет. Создайте ключ, чтобы подключить агента.", "No active keys. Create one to connect an agent.")));
+    for (const key of usable)
+      list.append(
+        keyCard(key, [
+          button(
+            tr("Перевыпустить", "Rotate"),
+            async () => {
+              const ask = tr("Для «", "A new token for “") + key.name + tr("» будет выпущен новый токен. Старый сразу перестанет работать — обновите его у агента.", "” will be issued. The old one stops working at once; update it in the agent.");
+              if (!(await askConfirm(ask, { title: tr("Перевыпустить ключ?", "Rotate key?"), ok: tr("Перевыпустить", "Rotate") }))) return;
+              const payload = { name: key.name, scopes: key.scopes };
+              const days = keyDays(key);
+              if (days) payload.expires_in_days = days;
+              const fresh = await api("/auth/admin/api-keys", payload);
+              await api("/auth/admin/api-keys/" + key.id, null, "DELETE");
+              await agents(fresh);
+            },
+            "btn-compact",
+          ),
+          button(
+            tr("Отозвать", "Revoke"),
+            async () => {
+              const ask = tr("Агент с ключом «", "The agent using “") + key.name + tr("» сразу потеряет доступ.", "” loses access immediately.");
+              if (!(await askConfirm(ask, { title: tr("Отозвать ключ?", "Revoke key?"), ok: tr("Отозвать", "Revoke"), danger: true }))) return;
+              await api("/auth/admin/api-keys/" + key.id, null, "DELETE");
+              await agents();
+            },
+            "btn-compact danger",
+          ),
+        ]),
+      );
+    if (stale.length) {
+      const old = details(tr("Отозванные и истёкшие · ", "Revoked and expired · ") + stale.length);
+      old.classList.add("more");
+      for (const key of stale) old.append(keyCard(key, []));
+      list.append(old);
+    }
+    parts.push(list);
+    if (!created) {
+      const how = details(tr("Как подключить агента", "How to connect an agent"), ...connectionSnippets());
+      how.classList.add("card", "pane", "how-to");
+      how.open = !usable.length;
+      parts.push(how);
+    }
+    const log = panel(tr("Журнал команд агентов", "Agent command log"));
+    if (!journal.commands.length) log.append(info(tr("Команд пока не было.", "No commands yet.")));
+    for (const c of journal.commands) {
+      const line = node("div", null, "status-line");
+      line.append(
+        node("span", `${when(c.created_at)} · ${c.key_name || "—"} · ${c.tool}`),
+        node("span", c.outcome, "pill " + (c.outcome === "ok" ? "ok" : "warn")),
+      );
+      log.append(line);
+    }
+    parts.push(log);
+    $("agents-panel").replaceChildren(...parts);
+    show("agents-panel");
+  }
+  let agentPoll = 0;
+  async function agentRequests(force = false) {
+    if (!administrator || !csrf || document.hidden) return;
+    if (!force && agentPoll++ % 5) return;
+    const box = $("agent-requests");
+    const { requests } = await api("/api/agents/dial-requests");
+    box.hidden = !requests.length;
+    box.replaceChildren(
+      ...requests.map((r) => {
+        const card = node("div", null, "card agent-request");
+        const text = node("div");
+        text.append(
+          node("strong", tr("Агент просит позвонить", "Agent asks to place a call") + (r.agent ? " · " + r.agent : "")),
+          node("small", [r.title, r.organization, r.phone_number].filter(Boolean).join(" · ")),
+        );
+        if (r.reason) text.append(node("small", r.reason));
+        card.append(
+          text,
+          row(
+            button(tr("Проверить и позвонить", "Review and call"), () => {
+              location.hash = "#preflight-" + r.snapshot_id;
+            }, "primary"),
+            button(tr("Отклонить", "Reject"), async () => {
+              await api("/api/agents/dial-requests/" + r.request_id + "/reject", {});
+              await agentRequests(true);
+            }),
+          ),
+        );
+        return card;
+      }),
+    );
+  }
+  setInterval(() => agentRequests().catch(() => {}), 1000);
+  translate();
+  document.querySelectorAll("[data-i18n]").forEach((e) => (e.textContent = t(e.dataset.i18n)));
+  function routeName(id) {
+    if (id === "home-panel") return tab === "drafts" ? "drafts" : "calls";
+    if (id === "live-panel") return "calls";
+    if (id === "setup-panel") return "wizard";
+    if (["storage-panel", "assistant-panel", "agents-panel", "about-panel", "monitor-panel"].includes(id)) return id.replace("-panel", "");
+    return null;
+  }
+  return {
+    home,
+    wizard,
+    routeName,
+    view,
+    reset,
+    route,
+    lines,
+    editor,
+    hidden,
+    review,
+    trace,
+    translate,
+    audio,
+    selectSnapshot,
+    get frozen() {
+      return frozen;
+    },
+  };
+})();
+
+/* 
+
+ISC License
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+  */

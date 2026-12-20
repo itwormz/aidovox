@@ -1,0 +1,308 @@
+from __future__ import annotations
+
+import json
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict
+
+from ..auth import AuthService, Principal, get_auth_service, get_web_administrator
+from ..calls.dialogue import TaskDialogue
+from ..calls.prompts import DEFAULTS, Prompts, load_prompts
+from ..calls.voice_runtime import LANGUAGE_NAMES, transcript_language
+from ..tasks.schema import TaskDocument
+from ..tasks.store import TaskConflictError, TaskNotFoundError, TaskValidationError
+
+
+class ControlBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["pause", "resume", "stop", "coach", "language"]
+    text: str = ""
+
+
+class SnapshotBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    snapshot_id: str | None = None
+    recording_consent: bool = False
+
+
+def build_calls_router() -> APIRouter:
+    router = APIRouter(prefix="/api/calls/runtime", tags=["calls"])
+
+    @router.get("/prompts")
+    async def prompts(
+        request: Request, principal: Annotated[Principal, Depends(get_web_administrator)]
+    ):
+        return {
+            "settings": load_prompts(request.app.state.database, principal.account_id),
+            "defaults": DEFAULTS,
+        }
+
+    @router.put("/prompts")
+    async def update_prompts(
+        body: Prompts,
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+        auth: Annotated[AuthService, Depends(get_auth_service)],
+        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ):
+        auth.require_csrf(principal, csrf_token)
+        if body == load_prompts(request.app.state.database, principal.account_id):
+            return body
+        with request.app.state.database.transaction() as con:
+            con.execute(
+                "INSERT OR REPLACE INTO assistant_preferences VALUES(?,?)",
+                (principal.account_id, body.model_dump_json()),
+            )
+            con.execute(
+                "UPDATE preflight_snapshots SET invalidated_at=CURRENT_TIMESTAMP WHERE "
+                "account_id=? AND invalidated_at IS NULL",
+                (principal.account_id,),
+            )
+        return body
+
+    @router.post("/prompt-preview")
+    async def preview(
+        body: TaskDocument,
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+        auth: Annotated[AuthService, Depends(get_auth_service)],
+        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ):
+        auth.require_csrf(principal, csrf_token)
+        dialogue = TaskDialogue(
+            body, load_prompts(request.app.state.database, principal.account_id)
+        )
+        code = body.conversation.language.primary_locale.lower().split("-")[0]
+        lang = LANGUAGE_NAMES.get(code) or transcript_language(dialogue.greeting) or "English"
+        return {
+            "opening": dialogue.greeting,
+            "prompt": dialogue.prompts.compose(dialogue.system_prompt, lang),
+        }
+
+    @router.get("/history")
+    async def call_history(
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+    ) -> list[dict]:
+        artifacts = request.app.state.artifacts
+        grouped = {}
+        titles = {
+            r["id"]: r["title"]
+            for r in request.app.state.database.connection.execute(
+                "SELECT id,title FROM call_tasks WHERE account_id=?", (principal.account_id,)
+            )
+        }
+        for item in artifacts.list(principal.account_id):
+            if item["kind"] not in ("call_audio", "call_transcript") or (
+                item["expires_at"] is not None and item["expires_at"] <= artifacts.clock()
+            ):
+                continue
+            group = grouped.setdefault(
+                item["session_id"] or item["id"],
+                {
+                    **item,
+                    "title": titles.get(item["task_id"]),
+                    "audio": None,
+                    "transcript_id": None,
+                },
+            )
+            if item["kind"] == "call_audio":
+                group["audio"] = item
+            else:
+                group.update(item)
+                group["transcript_id"] = item["id"]
+        return list(grouped.values())
+
+    @router.get("/audio/{artifact_id}")
+    async def recording(
+        artifact_id: str,
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+        download: bool = False,
+    ):
+        path = request.app.state.artifacts.readable_path(
+            principal.account_id, artifact_id, kind="call_audio"
+        )
+        disposition = "attachment" if download else "inline"
+        return FileResponse(
+            path,
+            media_type="audio/wav",
+            headers={
+                "Cache-Control": "private, no-store",
+                "Content-Disposition": f'{disposition}; filename="aidovox-{artifact_id}.wav"',
+            },
+        )
+
+    @router.get("/history/{artifact_id}")
+    async def call_transcript(
+        artifact_id: str,
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+    ) -> list[dict]:
+        return json.loads(
+            request.app.state.artifacts.read(
+                principal.account_id, artifact_id, kind="call_transcript"
+            )
+        )
+
+    @router.get("")
+    async def active_calls(
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+    ) -> dict:
+        registry = request.app.state.runtime_registry
+        coordinator = request.app.state.runtime_coordinator
+        if coordinator and coordinator.account_id != principal.account_id:
+            return {"calls": []}
+        calls = []
+        for key in registry.active_keys():
+            runtime = registry.get(key)
+            if runtime:
+                calls.append(
+                    {
+                        "key": key,
+                        "greeting": runtime.greeting,
+                        **runtime.status(),
+                        "messages": list(runtime.turns),
+                        "prompt": runtime.view_prompt(),
+                        "last_request": runtime.last_request,
+                        "notes": runtime.coach_notes,
+                    }
+                )
+        result = {"calls": calls}
+        if registry.dial:
+            result["dial"] = {
+                "id": registry.dial.key,
+                "state": "connected" if registry.dial.connected else "dialing",
+            }
+        elif registry.last_dial:
+            result["dial"] = registry.last_dial
+        return result
+
+    @router.get("/metrics")
+    async def call_metrics(
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+    ) -> dict:
+        coordinator = request.app.state.runtime_coordinator
+        if coordinator and coordinator.account_id != principal.account_id:
+            return {"calls": [], "turns": []}
+        return request.app.state.runtime_registry.metrics()
+
+    @router.get("/snapshot")
+    async def get_snapshot(
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+    ) -> dict:
+        coordinator = request.app.state.runtime_coordinator
+        if coordinator is None:
+            return {"snapshot_id": None, "explicit": False}
+        return coordinator.current()
+
+    @router.get("/snapshots")
+    async def list_snapshots(
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+    ) -> dict:
+        rows = request.app.state.database.connection.execute(
+            "SELECT p.id, p.task_id, t.title, p.created_at, p.invalidated_at "
+            "FROM preflight_snapshots p JOIN call_tasks t ON t.id = p.task_id "
+            "WHERE p.account_id = ? AND p.confirmed_at IS NOT NULL "
+            "ORDER BY p.created_at DESC LIMIT 50",
+            (principal.account_id,),
+        ).fetchall()
+        return {
+            "snapshots": [
+                {
+                    "id": row["id"],
+                    "task_id": row["task_id"],
+                    "title": row["title"],
+                    "created_at": row["created_at"],
+                    "invalidated": row["invalidated_at"] is not None,
+                }
+                for row in rows
+            ]
+        }
+
+    @router.put("/snapshot")
+    async def set_snapshot(
+        body: SnapshotBody,
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+        auth: Annotated[AuthService, Depends(get_auth_service)],
+        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> dict:
+        auth.require_csrf(principal, csrf_token)
+        coordinator = request.app.state.runtime_coordinator
+        if coordinator is None:
+            raise HTTPException(status_code=400, detail={"code": "runtime_disabled"})
+        if coordinator.account_id != principal.account_id:
+            raise HTTPException(403)
+        chosen = body.snapshot_id or coordinator._latest_snapshot_id()
+        if chosen is not None:
+            try:
+                request.app.state.tasks.get_fresh_preflight(principal.account_id, chosen)
+            except (TaskNotFoundError, TaskConflictError, TaskValidationError) as error:
+                raise HTTPException(
+                    status_code=409, detail={"code": "snapshot_not_fresh"}
+                ) from error
+        if request.app.state.runtime_registry.busy:
+            raise HTTPException(409, detail={"code": "call_active"})
+        if chosen:
+            row = request.app.state.database.connection.execute(
+                "SELECT task_id FROM preflight_snapshots WHERE id=? AND account_id=? "
+                "AND confirmed_at IS NOT NULL AND invalidated_at IS NULL",
+                (chosen, principal.account_id),
+            ).fetchone()
+            if not row:
+                raise HTTPException(409, detail={"code": "snapshot_not_fresh"})
+            doc = request.app.state.tasks.get(
+                principal.account_id, row["task_id"]
+            ).revision.document
+            tel = request.app.state.telephony
+            if (
+                doc.runtime.telephony_profile != "default" or tel.lines(principal.account_id)
+            ) and not tel.activate(principal.account_id, doc.runtime.telephony_profile):
+                raise HTTPException(409, detail={"code": "line_unavailable"})
+        with request.app.state.database.transaction() as connection:
+            connection.execute(
+                "DELETE FROM runtime_selection WHERE account_id=?", (principal.account_id,)
+            )
+            if body.snapshot_id:
+                connection.execute(
+                    "INSERT INTO runtime_selection(account_id,snapshot_id) VALUES(?,?)",
+                    (principal.account_id, body.snapshot_id),
+                )
+            if chosen:
+                connection.execute(
+                    "UPDATE preflight_snapshots SET recording_consent=? WHERE id=? AND "
+                    "account_id=?",
+                    (body.recording_consent, chosen, principal.account_id),
+                )
+        coordinator.set_snapshot(body.snapshot_id)
+        return coordinator.current()
+
+    @router.post("/{key}/control")
+    async def control(
+        key: str,
+        body: ControlBody,
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+        auth: Annotated[AuthService, Depends(get_auth_service)],
+        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> dict:
+        auth.require_csrf(principal, csrf_token)
+        coordinator = request.app.state.runtime_coordinator
+        if coordinator and coordinator.account_id != principal.account_id:
+            raise HTTPException(403)
+        if body.action == "coach" and not body.text.strip():
+            raise HTTPException(status_code=422, detail={"code": "text_required"})
+        if not request.app.state.runtime_registry.control(key, body.action, body.text):
+            raise HTTPException(status_code=404, detail={"code": "call_not_found"})
+        return {"key": key, "action": body.action}
+
+    return router

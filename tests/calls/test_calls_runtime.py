@@ -1,0 +1,411 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from array import array
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from aidovox.app import create_app
+from aidovox.calls.voice_runtime import (
+    RuntimeCoordinator,
+    VoiceCallRuntime,
+    requested_language,
+)
+from aidovox.config import Settings
+from aidovox.tasks.store import TaskNotFoundError
+from aidovox.telephony.audiosocket import (
+    TYPE_PCM_8K,
+    TYPE_TERMINATE,
+    TYPE_UUID,
+    FrameBuffer,
+    MediaSession,
+    encode_frame,
+)
+from aidovox.telephony.runtime import AudioSocketServer, CallRuntime
+
+CREDENTIALS = {"username": "synthetic-admin", "password": "synthetic-admin-password"}
+
+
+@pytest.fixture
+def calls(tmp_path):
+    settings = Settings(
+        data_dir=tmp_path, secret_dir=tmp_path / "secrets", artifact_dir=tmp_path / "artifacts"
+    )
+    app = create_app(settings)
+    with TestClient(app, client=("127.0.0.1", 9000)) as client:
+        setup_token = app.state.auth.bootstrap_path.read_text()
+        assert (
+            client.post(
+                "/auth/bootstrap", json={**CREDENTIALS, "setup_token": setup_token}
+            ).status_code
+            == 201
+        )
+        login = client.post("/auth/login", json=CREDENTIALS).json()
+        client.headers["X-CSRF-Token"] = login["csrf_token"]
+        yield app, client
+
+
+def make_runtime() -> CallRuntime:
+    return CallRuntime(
+        transcribe=lambda _: "x",
+        reply=lambda _: "y",
+        synthesize=lambda _: array("h", [1] * 800),
+    )
+
+
+def test_runtime_supervision_api(calls):
+    app, client = calls
+    runtime = make_runtime()
+    app.state.runtime_registry.register("call-1", runtime)
+
+    listing = client.get("/api/calls/runtime").json()
+    assert [call["key"] for call in listing["calls"]] == ["call-1"]
+    assert listing["calls"][0]["paused"] is False
+
+    paused = client.post("/api/calls/runtime/call-1/control", json={"action": "pause"})
+    assert paused.status_code == 200 and runtime.paused is True
+
+    coached = client.post(
+        "/api/calls/runtime/call-1/control", json={"action": "coach", "text": "be brief"}
+    )
+    assert coached.status_code == 200 and runtime.coach_notes == ["be brief"]
+
+    empty = client.post(
+        "/api/calls/runtime/call-1/control", json={"action": "coach", "text": "   "}
+    )
+    assert empty.status_code == 422
+
+    missing = client.post("/api/calls/runtime/other/control", json={"action": "pause"})
+    assert missing.status_code == 404
+
+    stopped = client.post("/api/calls/runtime/call-1/control", json={"action": "stop"})
+    assert stopped.status_code == 200 and runtime.finished is True
+
+
+class NoTasks:
+    def __init__(self) -> None:
+        self.database = SimpleNamespace(connection=SimpleNamespace(execute=self._execute))
+
+    @staticmethod
+    def _execute(*_args, **_kwargs):
+        return SimpleNamespace(fetchone=lambda: None)
+
+    @staticmethod
+    def get_fresh_preflight(*_args, **_kwargs):
+        raise TaskNotFoundError("none")
+
+
+def test_runtime_snapshot_endpoints_disabled(calls):
+    _app, client = calls
+    assert client.get("/api/calls/runtime/snapshot").json() == {
+        "snapshot_id": None,
+        "explicit": False,
+    }
+    denied = client.put("/api/calls/runtime/snapshot", json={"snapshot_id": "x"})
+    assert denied.status_code == 400
+
+
+def test_runtime_coordinator_snapshot_selection():
+    coordinator = RuntimeCoordinator(None, NoTasks(), None, "a1")
+    assert coordinator.current() == {"snapshot_id": None, "explicit": False}
+    coordinator.set_snapshot("s1")
+    assert coordinator.current() == {"snapshot_id": "s1", "explicit": True}
+    assert coordinator._resolve() == (None, None)
+
+
+def test_call_language_changes_only_on_explicit_requests():
+    turns = [
+        ("Could you repeat the appointment time, please?", "Russian"),
+        ("El viernes por la tarde tenemos dos horarios disponibles.", "Russian"),
+        ("We could switch to English later.", "Russian"),
+        ("Please switch to French.", "Russian"),
+        ("Мені сказали: «Говоріть українською».", "Russian"),
+        ("Can we switch to English?", "English"),
+        ("Sí", "English"),
+        ("Hablemos en español, por favor.", "Spanish"),
+        ("Давайте перейдемо на українську.", "Ukrainian"),
+        ("Пожалуйста, перейдём на русский.", "Russian"),
+    ]
+    prompts = []
+    voice = SimpleNamespace(
+        chat=lambda _account, messages: prompts.append(messages[0]["content"]) or "Test reply",
+        synthesize=lambda *_: bytes(960),
+    )
+    transcripts = iter(text for text, _language in [*turns[:-1], turns[0]])
+    voice.transcribe = lambda *_: next(transcripts)
+    runtime = VoiceCallRuntime(
+        voice, "a1", greeting="Здравствуйте! Я голосовой помощник и звоню по поводу записи."
+    )
+    call = runtime.factory(MediaSession())
+    for _, language in turns[:-1]:
+        call._turn(array("h", [2000] * 800))
+        assert f"Write the entire next spoken reply in {language}." in prompts[-1]
+
+    # A new call starts in the greeting language even after the last call switched.
+    runtime.factory(MediaSession())._turn(array("h", [2000] * 800))
+    assert "Write the entire next spoken reply in Russian." in prompts[-1]
+
+
+@pytest.mark.parametrize(
+    ("text", "language"),
+    [
+        ("Please switch to English.", "English"),
+        ("Пожалуйста, перейдём на русский.", "Russian"),
+        ("Перейдём на русский, пожалуйста.", "Russian"),
+        ("Говоріть українською, будь ласка.", "Ukrainian"),
+        ("¿Podemos hablar en español?", "Spanish"),
+    ],
+)
+def test_explicit_language_request(text, language):
+    assert requested_language(text) == language
+
+
+@pytest.mark.parametrize("agent_hangs_up", [False, True])
+def test_real_audio_session_saves_redacted_transcript_to_history(calls, agent_hangs_up, caplog):
+    caplog.set_level("INFO", logger="uvicorn.error")
+    app, client = calls
+    account_id = client.post("/auth/login", json=CREDENTIALS).json()["account"]["id"]
+    session = client.get("/auth/me").json()
+    client.headers["X-CSRF-Token"] = session["csrf_token"]
+    voice = SimpleNamespace(
+        transcribe=lambda *_: "Call 202 555 0123",
+        chat=lambda *_: (
+            '{"text":"I heard you.","end_call":true}' if agent_hangs_up else "I heard you."
+        ),
+        synthesize=lambda *_: array("h", [1000] * 480).tobytes(),
+    )
+    coordinator = RuntimeCoordinator(
+        voice, NoTasks(), None, account_id, artifacts=app.state.artifacts
+    )
+
+    async def call():
+        server = AudioSocketServer(
+            "127.0.0.1", 0, coordinator.factory, registry=app.state.runtime_registry
+        )
+        await server.start()
+        try:
+            reader, writer = await asyncio.open_connection(
+                "127.0.0.1", server.sockets[0].getsockname()[1]
+            )
+            speech = array("h", [2000] * 160).tobytes()
+            silence = bytes(320)
+            writer.write(encode_frame(TYPE_UUID, bytes(16)))
+            for frame in [speech] * 20 + [silence] * 31:
+                writer.write(encode_frame(TYPE_PCM_8K, frame))
+            if not agent_hangs_up:
+                writer.write(encode_frame(TYPE_TERMINATE))
+            await writer.drain()
+            data = await asyncio.wait_for(reader.read(), timeout=3)
+            if agent_hangs_up:
+                spoken = [payload for _, payload in FrameBuffer().feed(data) if any(payload)]
+                assert len(spoken) == 1
+            writer.close()
+            await writer.wait_closed()
+        finally:
+            await server.stop()
+
+    asyncio.run(call())
+    if agent_hangs_up:
+        [record] = [
+            json.loads(message.removeprefix("call_turn_metrics "))
+            for message in caplog.messages
+            if message.startswith("call_turn_metrics ")
+        ]
+        assert record["end_call"] is True
+        assert record["vad_silence_target_ms"] == 600
+        assert record["reply_audio_ms"] == 20
+        assert record["segment_to_first_pcm_ms"] >= record["tts_buffer_ms"]
+        assert "202 555 0123" not in caplog.text
+        metrics = client.get("/api/calls/runtime/metrics").json()
+        assert metrics == {"calls": [], "turns": [record]}
+    history = client.get("/api/calls/runtime/history").json()
+    assert len(history) == 1
+    artifact_id = history[0]["id"]
+    path = f"/api/calls/runtime/history/{artifact_id}"
+    assert client.get(path).json() == [
+        {"role": "user", "text": "Call […]"},
+        {"role": "agent", "text": "I heard you."},
+    ]
+    assert client.delete(f"/api/artifacts/{artifact_id}").status_code == 204
+    assert client.get(path).status_code == 404
+
+
+def test_recording_and_prompt_from_confirmed_scenario(calls):
+    import io
+    import wave
+
+    app, client = calls
+    account = client.get("/auth/me").json()["account"]["id"]
+    root = "/api/calls/runtime"
+    prefs = client.get("/api/artifacts/preferences").json()
+    assert prefs["audio"] == {"policy": "duration", "days": 7}
+    prompts = client.get(root + "/prompts").json()["settings"]
+    prompts["base"] = "Be brief and clear."
+    prompts["greetings"]["en"] = "Good morning."
+    assert client.put(root + "/prompts", json=prompts).status_code == 200
+    task = client.post("/api/simulation-demo").json()
+    doc = task["document"]
+    doc["conversation"]["opening"] = ""
+    doc["conversation"]["language"].update(
+        allowed_fallback_locales=["es"], when_other_language="manual"
+    )
+    doc["context"]["private_notes"] = "Keep this note private."
+    doc["context"]["shareable_notes"] = "The visit can be on Friday."
+    saved = client.put(
+        "/api/tasks/" + task["id"], json={"document": doc, "expected_revision": task["revision"]}
+    )
+    assert saved.status_code == 200, saved.text
+    preview = client.post(root + "/prompt-preview", json=doc).json()
+    assert preview["opening"] == "Good morning."
+    assert prompts["base"] in preview["prompt"] and "Friday" in preview["prompt"]
+    data = client.post("/api/tasks/" + task["id"] + "/preflight")
+    assert data.status_code == 201, data.text
+    snapshot = data.json()["snapshot"]["id"]
+    assert client.post("/api/preflights/" + snapshot + "/confirm").status_code == 200
+    requests = []
+    voice = SimpleNamespace(
+        chat=lambda _, msgs: requests.append(msgs) or "Keep this note private.",
+        synthesize=lambda *_: array("h", [1600] * 480).tobytes(),
+        transcribe=lambda *_: "Hablemos en español.",
+    )
+    coordinator = RuntimeCoordinator(
+        voice, app.state.tasks, app.state.identity_vault, account, artifacts=app.state.artifacts
+    )
+    app.state.runtime_coordinator = coordinator
+    assert coordinator.factory(MediaSession()).recording is None
+    response = client.put(
+        root + "/snapshot", json={"snapshot_id": snapshot, "recording_consent": True}
+    )
+    assert response.status_code == 200, response.text
+    runtime = coordinator.factory(MediaSession())
+    assert runtime.recording is not None
+    assert runtime.reply("Hablemos en español.").text == "[скрыто]"
+    assert requests[0][0]["content"] == preview["prompt"]
+    app.state.runtime_registry.register("language", runtime)
+    assert (
+        client.post(
+            root + "/language/control", json={"action": "language", "text": "Russian"}
+        ).status_code
+        != 200
+    )
+    assert (
+        client.post(
+            root + "/language/control", json={"action": "language", "text": "Spanish"}
+        ).status_code
+        == 200
+    )
+    runtime.reply("Okay")
+    assert "in Spanish" in requests[-1][0]["content"]
+    app.state.runtime_registry.drop("language")
+
+    async def record():
+        server = AudioSocketServer("127.0.0.1", 0, coordinator.factory)
+        await server.start()
+        try:
+            reader, writer = await asyncio.open_connection(
+                "127.0.0.1", server.sockets[0].getsockname()[1]
+            )
+            writer.write(encode_frame(TYPE_UUID, bytes(16)))
+            writer.write(encode_frame(TYPE_PCM_8K, array("h", [1100] * 160).tobytes()))
+            await writer.drain()
+            await asyncio.sleep(0.09)
+            writer.write(encode_frame(TYPE_TERMINATE))
+            await writer.drain()
+            await asyncio.wait_for(reader.read(), 2)
+            writer.close()
+            await writer.wait_closed()
+        finally:
+            await server.stop()
+
+    asyncio.run(record())
+    [item] = client.get(root + "/history").json()
+    assert item["transcript_id"] is None
+    audio = item["audio"]
+    assert audio["expires_at"] - audio["created_at"] == 604800
+    path = root + "/audio/" + audio["id"]
+    response = client.get(path)
+    assert response.headers["content-type"] == "audio/wav"
+    with wave.open(io.BytesIO(response.content)) as stream:
+        assert stream.getframerate() == 8000 and stream.getnchannels() == 2
+        samples = array("h", stream.readframes(stream.getnframes()))
+        assert 1100 in samples[::2] and any(samples[1::2])
+    assert (
+        client.get(path + "?download=true").headers["content-disposition"].startswith("attachment")
+    )
+    assert client.get(root + "/history/" + audio["id"]).status_code == 404
+    prefs["audio"]["policy"] = "discard_after_call"
+    assert client.put("/api/artifacts/preferences", json=prefs).status_code == 200
+    assert coordinator.factory(MediaSession()).recording is None
+    assert client.get(path).status_code == 200
+    app.state.artifacts.clock = lambda: audio["expires_at"] + 1
+    assert client.get(path).status_code == 410
+    assert client.get(root + "/history").json() == []
+    assert app.state.artifacts.sweep_expired() == 1
+
+
+def test_selected_scenario_survives_restart_and_stale_prompt_blocks_voice(calls):
+    app, client = calls
+    account = client.get("/auth/me").json()["account"]["id"]
+    root = "/api/calls/runtime"
+    task = client.post("/api/simulation-demo").json()
+    path = "/api/tasks/" + task["id"] + "/preflight"
+    sid = client.post(path).json()["snapshot"]["id"]
+    assert client.post("/api/preflights/" + sid + "/confirm").status_code == 200
+
+    def restart():
+        coordinator = RuntimeCoordinator(None, app.state.tasks, app.state.identity_vault, account)
+        app.state.runtime_coordinator = coordinator
+        return coordinator
+
+    restart()
+    assert client.put(root + "/snapshot", json={"snapshot_id": sid}).status_code == 200
+    coordinator = restart()
+    assert coordinator.current() == {"snapshot_id": sid, "explicit": True}
+    live = coordinator.factory(MediaSession())
+    old_prompt = live.view_prompt()
+    prompts = client.get(root + "/prompts").json()["settings"]
+    prompts["base"] = "New instructions for the next call."
+    assert client.put(root + "/prompts", json=prompts).status_code == 200
+    assert live.view_prompt() == old_prompt
+    assert coordinator.factory(MediaSession()) is None
+    assert client.put(root + "/snapshot", json={"snapshot_id": sid}).status_code == 409
+    assert client.put(root + "/snapshot", json={"snapshot_id": None}).status_code == 409
+
+    async def rejected_connection():
+        server = AudioSocketServer("127.0.0.1", 0, coordinator.factory)
+        await server.start()
+        try:
+            reader, writer = await asyncio.open_connection(
+                "127.0.0.1", server.sockets[0].getsockname()[1]
+            )
+            assert await asyncio.wait_for(reader.read(), 2) == b""
+            writer.close()
+            await writer.wait_closed()
+        finally:
+            await server.stop()
+
+    asyncio.run(rejected_connection())
+    fresh = client.post(path).json()["snapshot"]["id"]
+    assert client.post("/api/preflights/" + fresh + "/confirm").status_code == 200
+    assert client.put(root + "/snapshot", json={"snapshot_id": fresh}).status_code == 200
+    assert prompts["base"] in coordinator.factory(MediaSession()).view_prompt()
+
+
+def test_recording_history_groups_independent_artifacts(calls):
+    app, client = calls
+    account = client.get("/auth/me").json()["account"]["id"]
+
+    def store(kind, data):
+        return app.state.artifacts.store(account, kind, data, "until_deleted", session_id="call")
+
+    text = store("call_transcript", b"[]")
+    audio = store("call_audio", b"test")
+    path = "/api/calls/runtime/history"
+    [item] = client.get(path).json()
+    assert item["audio"]["id"] == audio and item["transcript_id"] == text
+    assert client.delete("/api/artifacts/" + audio).status_code == 204
+    assert client.get(path).json()[0]["audio"] is None
+    assert client.get(path + "/" + text).status_code == 200

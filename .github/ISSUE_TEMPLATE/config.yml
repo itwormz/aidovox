@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: How to use AidoVox
+    url: https://github.com/itwormz/aidovox#readme
+    about: Installation, setup, updates and backups, with a link to the Russian guide.
+  - name: Security and confidential reports
+    url: https://github.com/itwormz/aidovox/security/advisories/new
+    about: Report a suspected vulnerability privately.

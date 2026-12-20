@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest a new capability or a change in behaviour.
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: English and Russian are welcome. This issue is public; use synthetic examples.
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to do?
+      description: Describe the task or the call you want AidoVox to handle, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+      description: Optional. Sketch the behaviour you have in mind.

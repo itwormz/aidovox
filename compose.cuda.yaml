@@ -1,0 +1,13 @@
+# Linux CUDA overlay. Not executed during M10 preparation; validates with `docker compose config`.
+# Usage: docker compose -f compose.yaml -f compose.build.yaml -f compose.cuda.yaml up -d --build
+services:
+  core:
+    environment:
+      AIDOVOX_DEPLOYMENT_PROFILE: linux-cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

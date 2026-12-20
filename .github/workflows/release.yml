@@ -1,0 +1,90 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  validate:
+    if: github.repository == 'itwormz/aidovox'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the tag, the package version and the notes
+        id: release
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
+            { echo "::error::Release tags look like v1.2.3"; exit 1; }
+          git merge-base --is-ancestor HEAD origin/main ||
+            { echo "::error::Tag a commit on main"; exit 1; }
+          package=$(python3 scripts/release.py version)
+          [[ "$package" == "$version" ]] ||
+            { echo "::error::pyproject.toml has version $package"; exit 1; }
+          python3 scripts/release.py notes "$version" > /dev/null
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  images:
+    needs: validate
+    uses: ./.github/workflows/image.yml # zizmor: ignore[self-repository] -- actionlint supports the same-commit ./ form
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+      version: ${{ needs.validate.outputs.version }}
+
+  github:
+    name: GitHub release
+    needs: [validate, images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          CORE_DIGEST: ${{ needs.images.outputs.core-digest }}
+          ASTERISK_DIGEST: ${{ needs.images.outputs.asterisk-digest }}
+        run: |
+          notes="$RUNNER_TEMP/release-notes.md"
+          {
+            python3 scripts/release.py notes "$VERSION"
+            echo
+            echo "## Container images"
+            echo
+            echo "Both images are built for linux/amd64 and linux/arm64 and carry build provenance attestations."
+            echo
+            echo "| Image | Tags | Index digest |"
+            echo "| --- | --- | --- |"
+            echo "| \`ghcr.io/itwormz/aidovox\` | \`$VERSION\`, \`latest\` | \`$CORE_DIGEST\` |"
+            echo "| \`ghcr.io/itwormz/aidovox-asterisk\` | \`$VERSION\`, \`latest\` | \`$ASTERISK_DIGEST\` |"
+            echo
+            echo "Install or update with Docker Compose: see the [README](https://github.com/itwormz/aidovox#readme)."
+          } > "$notes"
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "AidoVox $VERSION" --notes-file "$notes"

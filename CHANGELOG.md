@@ -1,0 +1,35 @@
+# Changelog
+
+All notable changes to AidoVox are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plus a Refactored section,
+and versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.0.1] - 2026-12-20
+
+The first public preview.
+
+### Added
+
+- Call scenarios: who to call, the goal, what the assistant may share or promise, and
+  what it must confirm. Scenarios can be copied, exported to YAML and imported without
+  personal data.
+- A review before every call: the final plan and the details to be shared, confirmed by
+  the administrator for each call.
+- Live calls over Asterisk AudioSocket with speech recognition, an OpenRouter-hosted
+  model and speech synthesis; hints, pause, resume and hang-up during the call.
+- Outgoing lines over generic SIP and Telnyx, set up from the web interface.
+- People and data: personal details stored on the server and shared only where a
+  scenario allows it.
+- A local MCP server, `aidovox-mcp`, so Claude Code, Codex and other agents can prepare
+  and run calls with scoped API keys.
+- Call history with recordings and transcripts, kept or discarded by retention rules.
+- Encrypted full backups from Settings → Storage and the `aidovox backup` and
+  `aidovox restore` commands.
+- Docker images for the core and for Asterisk built from the official source, for
+  amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
+- Russian and English interface with light and dark themes.
+
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.1...dev
+[0.0.1]: https://github.com/itwormz/aidovox/releases/tag/v0.0.1
