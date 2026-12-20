@@ -82,12 +82,12 @@ def main() -> int:
     if openrouter:
         check_openrouter(openrouter)
     else:
-        print(f"openrouter: missing {OPENROUTER_KEY.name}")
+        print("openrouter: no API key in the secret directory")
     telnyx = read_secret(TELNYX_KEY)
     if telnyx:
         check_telnyx(telnyx)
     else:
-        print(f"telnyx: missing {TELNYX_KEY.name}")
+        print("telnyx: no API key in the secret directory")
     return 0
 
 

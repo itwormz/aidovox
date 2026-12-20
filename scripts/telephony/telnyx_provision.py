@@ -67,9 +67,11 @@ def main() -> int:
             "ani_override_type": "always",
             "channel_limit": 1,
         }
+        # The caller ID is the account's own verified number; keep it out of the output.
+        action = "update" if existing else "create"
         print(
-            f"plan: connection={CONNECTION_NAME} exists={bool(existing)} "
-            f"profile={profile_id} ani={ani} channel_limit=1"
+            f"plan: {action} connection {CONNECTION_NAME} with the first outbound voice profile, "
+            "the first verified number as caller ID and channel_limit=1"
         )
         if not args.confirm:
             print("dry-run; re-run with --confirm to apply")
