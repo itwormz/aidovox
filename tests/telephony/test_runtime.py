@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+import time
 from array import array
 from types import SimpleNamespace
 
@@ -612,6 +614,39 @@ def test_operator_takeover_speaks_records_and_hands_back():
     assert runtime.coach_notes == [
         "The operator spoke with the other side directly; continue from there."
     ]
+
+
+def test_a_late_hand_back_never_ends_the_next_takeover():
+    runtime = make_runtime()
+    runtime.start()
+    first, second = object(), object()
+    assert runtime.set_takeover(True, owner=first)
+    releases = [threading.Event(), threading.Event()]
+    flushes: list[threading.Event] = []
+
+    class SlowSegmenter:
+        def flush(self):
+            # The operator's last phrase takes a while to close; each hand-back waits
+            # for its own release.
+            release = releases[len(flushes)]
+            flushes.append(release)
+            release.wait(2)
+
+    runtime._operator_segmenter = SlowSegmenter()
+    # The owner's "takeover:off" and its close each start a hand-back.
+    hand_backs = [threading.Thread(target=runtime.set_takeover, args=(False,)) for _ in range(2)]
+    for thread in hand_backs:
+        thread.start()
+    wait_for(lambda: flushes)
+    time.sleep(0.1)  # the other hand-back reaches the takeover it would end
+    releases[0].set()
+    wait_for(lambda: not runtime.takeover)
+    assert runtime.set_takeover(True, owner=second)  # another tab takes over
+    releases[1].set()  # the delayed hand-back finishes only now
+    for thread in hand_backs:
+        thread.join(2)
+    assert runtime.takeover is True
+    assert runtime.mic_owner is second
 
 
 def test_hand_back_keeps_the_operators_last_phrase():

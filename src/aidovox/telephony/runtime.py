@@ -385,6 +385,7 @@ class CallRuntime:
         self._started: float | None = None
         self._echo_until = 0.0
         self._lock = threading.Lock()
+        self._hand_back_lock = threading.Lock()  # one hand-back at a time
         self._pending_metrics: dict | None = None
         self.metric_context = metric_context or {}
         self._turn_index = 0
@@ -600,20 +601,27 @@ class CallRuntime:
                 if self._keypad_job is not None:
                     self._keypad_job.stop()
             return True
-        if not self.takeover:
-            return True
-        # The operator's last phrase belongs to the dialogue before the assistant resumes.
-        for thread in self._operator_notes:
-            thread.join(OPERATOR_NOTE_SECONDS)
-        self._operator_notes.clear()
-        rest = self._operator_segmenter.flush()
-        if rest is not None:
-            self._note_operator(rest)
         with self._lock:
-            self.takeover = False
-            self.mic_owner = None
-            self._outgoing.clear()
-            self._pending_metrics = None
+            if not self.takeover:
+                return True
+            epoch = self._epoch  # the takeover this hand-back ends
+        with self._hand_back_lock:
+            # A hand-back that waited here must not end a takeover started after it.
+            with self._lock:
+                if not self.takeover or self._epoch != epoch:
+                    return True
+            # The operator's last phrase belongs to the dialogue before the assistant resumes.
+            for thread in self._operator_notes:
+                thread.join(OPERATOR_NOTE_SECONDS)
+            self._operator_notes.clear()
+            rest = self._operator_segmenter.flush()
+            if rest is not None:
+                self._note_operator(rest)
+            with self._lock:
+                self.takeover = False
+                self.mic_owner = None
+                self._outgoing.clear()
+                self._pending_metrics = None
         if any(turn["role"] == "operator" for turn in self.turns):
             self.coach("The operator spoke with the other side directly; continue from there.")
         return True
