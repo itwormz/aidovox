@@ -6,7 +6,7 @@ import vm from "node:vm";
 const source = readFileSync(new URL("../../src/aidovox/web/static/live-audio.js", import.meta.url), "utf8");
 
 // Just enough of the browser audio stack to drive LiveAudio.
-function browser({ failModule = false, holdModule = false, connecting = false, ackOwner = true } = {}) {
+function browser({ failModule = false, holdModule = false, connecting = false, ackOwner = true, ownerWait = null } = {}) {
   const sockets = [];
   const tracks = [];
   const pending = [];
@@ -28,6 +28,9 @@ function browser({ failModule = false, holdModule = false, connecting = false, a
     }
     addEventListener(type, listener) {
       if (type === "open") this.listeners.push(listener);
+    }
+    removeEventListener(type, listener) {
+      this.listeners = this.listeners.filter((item) => item !== listener);
     }
     open() {
       this.readyState = 1;
@@ -66,7 +69,8 @@ function browser({ failModule = false, holdModule = false, connecting = false, a
       port = {};
     },
     location: { protocol: "http:", host: "example.test" },
-    setTimeout,
+    // `ownerWait` shortens the wait for the server to confirm the takeover.
+    setTimeout: ownerWait === null ? setTimeout : (fn) => setTimeout(fn, ownerWait),
     clearTimeout,
     queueMicrotask,
     URL,
@@ -194,4 +198,27 @@ test("a failed microphone never asks to take over", async () => {
   await grant();
   await failed;
   assert.equal(sockets[0].sent.includes("takeover:on"), false);
+});
+
+test("a socket that opens after the owner wait never starts a takeover", async () => {
+  const { audio, sockets, tracks, grant } = browser({ connecting: true, ownerWait: 0 });
+  await audio.listen("call-1");
+  const starting = assert.rejects(audio.talk(true), /not_listening/);
+  await grant();
+  await starting; // the wait ran out while the socket was still connecting
+  assert.equal(tracks[0].stopped, true);
+  sockets[0].open();
+  assert.deepEqual(sockets[0].sent, []);
+  assert.equal(audio.talking, false);
+});
+
+test("an unconfirmed takeover request is handed back after the owner wait", async () => {
+  const { audio, sockets, tracks, grant } = browser({ ackOwner: false, ownerWait: 0 });
+  await audio.listen("call-1");
+  const starting = assert.rejects(audio.talk(true), /not_listening/);
+  await grant();
+  await starting;
+  assert.equal(tracks[0].stopped, true);
+  assert.deepEqual(sockets[0].sent, ["takeover:on", "takeover:off"]);
+  assert.equal(audio.talking, false);
 });

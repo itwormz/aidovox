@@ -151,11 +151,24 @@ const LiveAudio = (() => {
     });
   }
 
-  // A socket still connecting sends the message once it opens.
-  function announce(text) {
-    const own = socket;
-    if (own?.readyState === WebSocket.OPEN) own.send(text);
-    else if (own?.readyState === WebSocket.CONNECTING) own.addEventListener("open", () => own.send(text), { once: true });
+  // A socket still connecting sends the message once it opens. The returned function
+  // withdraws a message still waiting and tells whether it was sent.
+  function announce(text, own = socket) {
+    if (own?.readyState === WebSocket.OPEN) {
+      own.send(text);
+      return () => true;
+    }
+    if (own?.readyState !== WebSocket.CONNECTING) return () => false;
+    let sent = false;
+    const send = () => {
+      sent = true;
+      own.send(text);
+    };
+    own.addEventListener("open", send, { once: true });
+    return () => {
+      own.removeEventListener("open", send);
+      return sent;
+    };
   }
 
   async function talk(on) {
@@ -178,13 +191,13 @@ const LiveAudio = (() => {
     if (starting) return starting.promise;
     if (!socket || !context) throw new Error("not_listening");
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("microphone_unavailable");
-    const attempt = { promise: null, parts: {}, cancelled: false };
+    const attempt = { promise: null, parts: {}, cancelled: false, withdraw: null };
     const own = socket;
     attempt.promise = capture(own, context, attempt)
       .then(async (parts) => {
         if (starting !== attempt) throw cancelled(); // handed back while it started
         const owned = confirmOwner(own);
-        announce("takeover:on"); // only a running microphone asks to take over
+        attempt.withdraw = announce("takeover:on", own); // only a running microphone asks to take over
         await owned;
         if (starting !== attempt) throw cancelled();
         mic = parts;
@@ -192,6 +205,9 @@ const LiveAudio = (() => {
       })
       .catch((error) => {
         release(attempt.parts); // no takeover or no microphone: nothing stays open
+        // Not confirmed in time: never let the request start a takeover without a
+        // microphone later. A hand-back has already sent its own "takeover:off".
+        if (!attempt.cancelled && attempt.withdraw?.()) announce("takeover:off", own);
         throw error;
       })
       .finally(() => {
