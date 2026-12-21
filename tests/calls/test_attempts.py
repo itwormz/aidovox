@@ -97,3 +97,50 @@ def test_dispatch_due_blocked_while_call_active(attempts):
     )
     dispatched = client.post("/api/attempts/dispatch").json()
     assert len(dispatched) == 1 and dispatched[0]["state"] == "blocked_busy"
+
+
+def test_retry_advice_follows_the_outcome_and_the_attempt_budget(attempts):
+    app, client, account = attempts
+    scheduler = app.state.scheduler
+    task = client.post("/api/simulation-demo").json()
+    retry = app.state.tasks.get(account, task["id"]).revision.document.conversation.retry
+    assert retry.enabled and "closed" in retry.retry_on and retry.max_additional_attempts == 1
+    assert scheduler.retry_advice(account, task["id"]) is None  # no call yet
+
+    def call(reason: str, call_id: str) -> None:
+        attempt = scheduler.begin_attempt(account, task["id"])
+        scheduler.finish_attempt(
+            account, attempt.id, state="finished", call_id=call_id, reason=reason
+        )
+
+    call("resolved", "call-1")
+    assert scheduler.retry_advice(account, task["id"]) is None
+    call("outbound_failed", "call-2")
+    # Two calls already used the one allowed repeat.
+    assert scheduler.retry_advice(account, task["id"]) is None
+
+    fresh = client.post("/api/simulation-demo").json()
+    attempt = scheduler.begin_attempt(account, fresh["id"])
+    scheduler.finish_attempt(
+        account, attempt.id, state="failed", call_id="call-3", reason="outbound_failed"
+    )
+    assert scheduler.retry_advice(account, fresh["id"])["reason"] == "no_connection"
+
+
+def test_retry_advice_suggests_a_time_inside_the_schedule(attempts):
+    app, client, account = attempts
+    scheduler = app.state.scheduler
+    task = client.post("/api/simulation-demo").json()
+    attempt = scheduler.begin_attempt(account, task["id"])
+    scheduler.finish_attempt(
+        account, attempt.id, state="finished", call_id="call-1", reason="closed"
+    )
+    advice = scheduler.retry_advice(account, task["id"])
+    assert advice["reason"] == "closed" and advice["call_id"] == "call-1"
+    assert advice["left"] == 1 and advice["task_id"] == task["id"]
+    assert datetime.fromisoformat(advice["after"]) >= datetime(2026, 1, 5, 10, 5, tzinfo=UTC)
+    failed = scheduler.begin_attempt(account, task["id"])
+    scheduler.finish_attempt(
+        account, failed.id, state="failed", call_id="call-2", reason="outbound_failed"
+    )
+    assert scheduler.retry_advice(account, task["id"]) is None  # budget spent

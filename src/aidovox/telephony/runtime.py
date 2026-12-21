@@ -66,6 +66,24 @@ def _rms(samples: array) -> float:
     return math.sqrt(sum(sample * sample for sample in samples) / len(samples))
 
 
+# Hold music: speech has quiet gaps between syllables and words, music hardly any.
+MUSIC_MIN_MS = 1500
+MUSIC_QUIET_SHARE = 0.12
+# A music-like sound on hold is still transcribed this often, to catch announcements.
+MUSIC_CHECK_SECONDS = 60.0
+
+
+def quiet_share(samples: array, frame: int, speech_rms: float) -> float:
+    """Share of 20 ms frames far below the sound's median level, trailing silence aside."""
+    levels = [_rms(samples[i : i + frame]) for i in range(0, len(samples) - frame + 1, frame)]
+    while levels and levels[-1] < speech_rms:
+        levels.pop()
+    if not levels:
+        return 1.0
+    median = sorted(levels)[len(levels) // 2]
+    return sum(level < median / 4 for level in levels) / len(levels)
+
+
 def pcm16_to_wav(samples: array, rate: int) -> bytes:
     """Wrap raw 16-bit mono PCM in a minimal WAV container for STT upload."""
     import wave
@@ -308,6 +326,9 @@ class CallRuntime:
         self.last_utterance_ms = 0
         self.line = ""
         self.hold_since: float | None = None
+        # Music-like sounds on hold skipped before speech recognition.
+        self.music_skipped = 0
+        self._music_checked = -math.inf
         self.max_hold_seconds = max_hold_seconds
         self.hold_alert_seconds = hold_alert_seconds
         self.end_reason = ""
@@ -575,6 +596,7 @@ class CallRuntime:
             "translation": self.translate_to,
             "line": self.line,
             "hold_seconds": self.hold_seconds,
+            "music_skipped": self.music_skipped,
             "hold_alert": bool(
                 self.hold_alert_seconds
                 and self.hold_since is not None
@@ -609,8 +631,11 @@ class CallRuntime:
     def summary(self) -> dict[str, object]:
         """The call's outcome; a call that ends without one gets the runtime's reason."""
         reason = self.end_reason or "hangup"
+        dropped = reason == "hangup" and self.line == "hold"
         outcome = (
-            self.outcome or RUNTIME_OUTCOMES.get(reason) or ("hung_up" if self.turns else "silent")
+            self.outcome
+            or RUNTIME_OUTCOMES.get(reason)
+            or ("dropped" if dropped else "hung_up" if self.turns else "silent")
         )
         return {
             "outcome": outcome,
@@ -692,6 +717,19 @@ class CallRuntime:
             logging.getLogger("uvicorn.error").info("call_turn_metrics %s", json.dumps(record))
         return frame
 
+    def _hold_music(self, utterance: array) -> bool:
+        """True for hold music, which needs neither speech recognition nor a reply."""
+        if self.line != "hold" or len(utterance) * 1000 < MUSIC_MIN_MS * self.sample_rate:
+            return False
+        frame = self.segmenter.frame
+        if quiet_share(utterance, frame, self.segmenter.speech_rms) >= MUSIC_QUIET_SHARE:
+            return False
+        now = self.clock()
+        if now - self._music_checked >= MUSIC_CHECK_SECONDS:
+            self._music_checked = now
+            return False
+        return True
+
     def _turn(self, utterance: array) -> None:
         if self.finished or self._ending or (self.paused and not self.takeover):
             return
@@ -700,6 +738,9 @@ class CallRuntime:
             text = (self.transcribe(utterance) or "").strip()
             if text:
                 self._hidden_turn("user", text)
+            return
+        if self._hold_music(utterance):
+            self.music_skipped += 1
             return
         if self.barge_in:
             with self._lock:

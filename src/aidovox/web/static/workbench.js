@@ -97,6 +97,9 @@ const messages = {
     outcome_hold_limit: "Слишком долгое ожидание", outcome_time_limit: "Лимит длительности",
     outcome_stopped: "Остановлен оператором", outcome_ended: "Завершён без итога",
     outcome_hung_up: "Собеседник положил трубку", outcome_silent: "Никто не ответил",
+    outcome_dropped: "Связь оборвалась на ожидании", outcome_no_connection: "Не дозвонились",
+    retryCall: "↻ Повторить звонок", retryAfter: "повторить не раньше", retrySoon: "повторить можно сейчас",
+    retryLeft: "попыток осталось:",
     end_assistant: "помощник", end_operator: "оператор", end_hangup: "другая сторона",
     end_hold_limit: "лимит ожидания", end_time_limit: "лимит длительности",
     result_case_number: "Номер обращения", result_staff_name: "Сотрудник", result_next_step: "Следующий шаг",
@@ -281,6 +284,9 @@ const messages = {
     outcome_hold_limit: "Hold took too long", outcome_time_limit: "Call length limit",
     outcome_stopped: "Stopped by the operator", outcome_ended: "Ended without a result",
     outcome_hung_up: "The other side hung up", outcome_silent: "Nobody answered",
+    outcome_dropped: "The line dropped on hold", outcome_no_connection: "No connection",
+    retryCall: "↻ Call again", retryAfter: "call again from", retrySoon: "you can call again now",
+    retryLeft: "attempts left:",
     end_assistant: "assistant", end_operator: "operator", end_hangup: "other side",
     end_hold_limit: "hold limit", end_time_limit: "length limit",
     result_case_number: "Case number", result_staff_name: "Staff member", result_next_step: "Next step",
@@ -1077,6 +1083,7 @@ const OUTCOME_TONES = {
   resolved: "ok", partially_resolved: "warn", callback_promised: "warn", channel_required: "warn",
   holder_required: "warn", closed: "warn", not_resolved: "bad", ai_refused: "bad", voicemail: "bad",
   ivr_failed: "bad", wrong_number: "bad", hold_limit: "bad", hung_up: "bad", silent: "bad",
+  dropped: "bad", no_connection: "bad",
 };
 
 // What a finished call achieved: outcome, how it ended and the values it reported.
@@ -1098,6 +1105,27 @@ function resultView(summary) {
     const label = t(`result_${key}`);
     summaryLine(box, label === `result_${key}` ? key : label, typeof value === "boolean" ? (value ? "✓" : "✗") : value);
   }
+  return box;
+}
+
+// A repeat is a new review of the task; the user still places the call.
+function retryText(advice, now = Date.now()) {
+  const when = new Date(advice.after);
+  const at = when - now < 120_000 ? t("retrySoon") : `${t("retryAfter")} ${when.toLocaleString(language === "ru" ? "ru-RU" : "en-GB", {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})}`;
+  return `${outcomeText(advice.reason)} · ${at} · ${t("retryLeft")} ${advice.left}`;
+}
+
+function retryView(advice) {
+  const box = document.createElement("div"), text = document.createElement("span"), button = document.createElement("button");
+  box.className = "retry-offer";
+  text.textContent = retryText(advice);
+  button.className = "primary";
+  button.textContent = t("retryCall");
+  button.onclick = () => run(async () => {
+    const result = await api(`/api/tasks/${encodeURIComponent(advice.task_id)}/preflight`, {});
+    await openPreflight(result.snapshot.id);
+  }, button);
+  box.append(text, button);
   return box;
 }
 
@@ -2545,6 +2573,7 @@ async function openCallTranscript(id,item) {
   }, remove);
   $("call-transcript").replaceChildren();
   if (item?.outcome) $("call-transcript").append(resultView(item.outcome));
+  if (item?.retry) $("call-transcript").append(retryView(item.retry));
   window.Workspace?.audio(item);
   if(id) $("call-transcript").append(heading,list,remove);
   $("call-transcript").scrollIntoView?.({block:"start"});
