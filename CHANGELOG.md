@@ -20,6 +20,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
   the operator after the scenario's notice time and ends the call at the
   scenario's maximum hold.
 - Live translation of the call for the operator, with an editable instruction.
+- Live listening in the browser and operator takeover through the microphone;
+  the assistant keeps what was said and continues after the hand-back.
+- Text while speaking: the other side's words before they finish (opt-in).
+- The live call and the history show the conversation like a messenger.
 
 ### Changed
 

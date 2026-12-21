@@ -544,3 +544,77 @@ def test_voice_call_runtime_walks_a_menu_then_greets_the_person():
         "ivr",
         "person",
     ]
+
+
+def test_call_runtime_feeds_listeners_without_blocking_the_call():
+    runtime = make_runtime()
+
+    async def scenario() -> list[bytes | None]:
+        listener = runtime.listen()
+        runtime.broadcast(0, b"\x01\x00" * FRAME_SAMPLES)
+        runtime.broadcast(1, b"\x02\x00" * FRAME_SAMPLES)
+        first = [listener.get_nowait(), listener.get_nowait()]
+        for _ in range(600):  # an absent reader only loses frames
+            runtime.broadcast(0, bytes(FRAME_SAMPLES * 2))
+        assert runtime.status()["listeners"] == 1 and listener.full()
+        runtime.end_listeners()
+        rest = []
+        while not listener.empty():
+            rest.append(listener.get_nowait())
+        return first, rest
+
+    (callee, agent), rest = asyncio.run(scenario())
+    assert callee[0] == 0 and agent[0] == 1 and len(callee) == FRAME_SAMPLES * 2 + 1
+    assert rest[-1] is None and runtime.listeners == set()
+
+
+def test_operator_takeover_speaks_records_and_hands_back():
+    remembered: list[tuple[str, str]] = []
+    texts = iter(["Can I help you?", "Yes, I am calling about the refund."])
+    runtime = make_runtime(
+        transcribe=lambda _: next(texts),
+        reply=lambda _: pytest.fail("the assistant must not answer during a takeover"),
+        remember=lambda role, text: remembered.append((role, text)),
+    )
+    runtime.start()
+    runtime.set_takeover(True)
+    assert runtime.status()["takeover"] is True
+    # The other side is transcribed but not answered.
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    # The operator's microphone goes to the line and is transcribed in the background.
+    runtime.speak_operator(to_bytes(speech(20) + silence(30)) + b"\x00")
+    assert len(runtime.poll()) == 50
+    wait_for(lambda: len(runtime.turns) == 2)
+    assert [(t["role"], t["text"]) for t in runtime.turns] == [
+        ("user", "Can I help you?"),
+        ("operator", "Yes, I am calling about the refund."),
+    ]
+    assert remembered == [(t["role"], t["text"]) for t in runtime.turns]
+    runtime.set_takeover(False)
+    runtime.speak_operator(to_bytes(speech(5)))
+    assert runtime.poll() == []
+    assert runtime.coach_notes == [
+        "The operator spoke with the other side directly; continue from there."
+    ]
+
+
+def test_operator_audio_backlog_stays_short():
+    runtime = make_runtime()
+    runtime.set_takeover(True)
+    runtime.speak_operator(to_bytes(silence(200)))
+    assert len(runtime.poll()) == 50
+
+
+def test_live_text_shows_speech_in_progress():
+    runtime = make_runtime(transcribe=lambda audio: f"{len(audio)} samples")
+    registry = RuntimeRegistry()
+    registry.register("call-1", runtime)
+    runtime.push(to_bytes(speech(70)))
+    assert runtime.partial == ""  # off by default: no extra recognition requests
+    assert registry.control("call-1", "live_text", "on") is True
+    runtime.push(to_bytes(speech(5)))
+    wait_for(lambda: runtime.partial != "")
+    assert runtime.status()["partial"].endswith("samples")
+    # The finished utterance replaces the text in progress.
+    runtime.push(to_bytes(silence(40)))
+    assert runtime.partial == "" and runtime.turns[0]["role"] == "user"

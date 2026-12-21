@@ -2039,10 +2039,39 @@ button.ui-select.ui-invalid {
 
 /* Live call → operator translation under the original line */
 #live-translate { display: grid; gap: var(--s-2); }
-#live-text p small.translation {
-  display: block;
+
+/* Conversation as a messenger: the other side left, our side right */
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: var(--s-1);
+}
+.chat-bubble {
+  max-width: 78%;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.chat-bubble.them { align-self: flex-start; border-bottom-left-radius: var(--s-1); }
+.chat-bubble.us { align-self: flex-end; background: var(--accent-soft); border-bottom-right-radius: var(--s-1); }
+.chat-bubble.operator { align-self: flex-end; background: var(--success-soft); border-bottom-right-radius: var(--s-1); }
+.chat-bubble.chat-ivr,
+.chat-bubble.chat-hold {
+  background: transparent;
+  border: 1px dashed var(--border-strong);
+  color: var(--muted);
+}
+.chat-bubble.chat-partial { opacity: 0.7; font-style: italic; }
+.chat-who { display: block; margin-bottom: 2px; color: var(--muted); font-size: var(--text-xs); }
+.chat-translation {
   margin-top: var(--s-1);
-  padding-left: var(--s-2);
-  border-left: 2px solid var(--accent);
+  padding-top: var(--s-1);
+  border-top: 1px solid var(--border);
   font-size: var(--text-sm);
 }
+.chat-event { align-self: center; color: var(--muted); font-size: var(--text-xs); text-align: center; }

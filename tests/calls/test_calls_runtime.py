@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from array import array
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from aidovox.app import create_app
 from aidovox.calls.voice_runtime import (
@@ -94,6 +96,31 @@ def test_runtime_supervision_api(calls):
     runtime.translate = lambda text, _language: text.upper()
     assert client.post(keypad, json={"action": "translate", "text": "ru"}).status_code == 200
     assert client.get("/api/calls/runtime").json()["calls"][0]["translation"] == "ru"
+    assert client.post(keypad, json={"action": "takeover", "text": "yes"}).status_code == 422
+    assert client.post(keypad, json={"action": "takeover", "text": "on"}).status_code == 200
+    assert runtime.takeover is True
+
+    origin = {"origin": "http://testserver"}
+    with client.websocket_connect("/api/calls/runtime/call-1/live", headers=origin) as socket:
+        app.state.runtime_registry.get("call-1").broadcast(0, bytes(320))
+        assert socket.receive_bytes() == bytes(321)
+        socket.send_bytes(b"\x01\x00" * 160)
+        for _ in range(100):
+            if runtime.poll():
+                break
+            time.sleep(0.01)
+        else:
+            pytest.fail("microphone audio did not reach the call")
+    for url, headers in [
+        ("/api/calls/runtime/call-1/live", {"origin": "http://elsewhere.example"}),
+        ("/api/calls/runtime/call-1/live", {}),
+        ("/api/calls/runtime/other/live", origin),
+    ]:
+        with (
+            pytest.raises(WebSocketDisconnect),
+            client.websocket_connect(url, headers=headers) as socket,
+        ):
+            socket.receive_bytes()
 
     stopped = client.post("/api/calls/runtime/call-1/control", json={"action": "stop"})
     assert stopped.status_code == 200 and runtime.finished is True
