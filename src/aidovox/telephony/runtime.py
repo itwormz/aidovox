@@ -567,21 +567,32 @@ class CallRuntime:
             listener.put_nowait(None)
         self.listeners.clear()
 
-    def disconnect(self, connection: object) -> bool:
-        """A live connection closed; True when the takeover it held must be handed back."""
+    def owned_takeover(self, connection: object) -> int | None:
+        """The takeover ``connection`` holds, as a token for ``set_takeover(False, epoch=)``."""
+        with self._lock:
+            return self._epoch if self.takeover and self.mic_owner is connection else None
+
+    def disconnect(self, connection: object) -> int | None:
+        """A live connection closed; the takeover it held and must hand back, if any."""
         with self._lock:
             owner = self.mic_owner
             if owner is connection:
                 self.mic_owner = None
-            return self.takeover and (owner is connection or (owner is None and not self.listeners))
+            if self.takeover and (owner is connection or (owner is None and not self.listeners)):
+                return self._epoch
+            return None
 
-    def set_takeover(self, active: bool, *, owner: object | None = None) -> bool:
+    def set_takeover(
+        self, active: bool, *, owner: object | None = None, epoch: int | None = None
+    ) -> bool:
         """Hand the call to the operator's microphone, or back to the assistant.
 
         ``owner`` is the live connection taking over: it becomes the only one heard and
         its close hands the call back. A takeover held by another connection is never
-        taken; returns whether the call is now in the requested state. Starting never
-        blocks; handing back may wait for speech recognition, so call it off the loop.
+        taken; returns whether the call is now in the requested state. ``epoch`` (from
+        ``owned_takeover`` or ``disconnect``) limits a hand-back to that takeover, so a
+        late one never ends the next. Starting never blocks; handing back may wait for
+        speech recognition, so call it off the loop.
         """
         if active:
             with self._lock:
@@ -604,7 +615,8 @@ class CallRuntime:
         with self._lock:
             if not self.takeover:
                 return True
-            epoch = self._epoch  # the takeover this hand-back ends
+            if epoch is None:
+                epoch = self._epoch  # the takeover this hand-back ends
         with self._hand_back_lock:
             # A hand-back that waited here must not end a takeover started after it.
             with self._lock:

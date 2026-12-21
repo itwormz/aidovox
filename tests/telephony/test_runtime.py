@@ -649,6 +649,27 @@ def test_a_late_hand_back_never_ends_the_next_takeover():
     assert runtime.mic_owner is second
 
 
+def test_a_hand_back_scheduled_for_one_takeover_never_ends_the_next():
+    runtime = make_runtime()
+    runtime.start()
+    first, second = object(), object()
+    assert runtime.set_takeover(True, owner=first)
+    # The owner's "takeover:off" fixes its takeover; its worker starts late.
+    late = runtime.owned_takeover(first)
+    assert late is not None
+    assert runtime.owned_takeover(second) is None
+    # The owner's close hands the call back first.
+    closed = runtime.disconnect(first)
+    assert closed == late
+    runtime.set_takeover(False, epoch=closed)
+    assert runtime.set_takeover(True, owner=second)  # another tab takes over
+    runtime.set_takeover(False, epoch=late)  # the delayed worker finally runs
+    assert runtime.takeover is True
+    assert runtime.mic_owner is second
+    runtime.set_takeover(False, epoch=runtime.owned_takeover(second))
+    assert runtime.takeover is False
+
+
 def test_hand_back_keeps_the_operators_last_phrase():
     remembered: list[tuple[str, str]] = []
     runtime = make_runtime(

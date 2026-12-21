@@ -401,10 +401,14 @@ def build_calls_router() -> APIRouter:
 
         connection = object()  # this page's token as the takeover owner
 
-        def hand_back() -> None:
+        def hand_back(epoch: int | None) -> None:
             # Not awaited: a closing socket may cancel this handler, the release must
-            # still happen. Hand-back may wait for transcription, so off the loop.
-            threading.Thread(target=runtime.set_takeover, args=(False,), daemon=True).start()
+            # still happen. Hand-back may wait for transcription, so off the loop. The
+            # takeover to end is fixed now, so a late thread never ends the next one.
+            if epoch is not None:
+                threading.Thread(
+                    target=runtime.set_takeover, args=(False,), kwargs={"epoch": epoch}, daemon=True
+                ).start()
 
         async def receive() -> None:
             while True:
@@ -416,8 +420,8 @@ def build_calls_router() -> APIRouter:
                 if message.get("text") == "takeover:on":
                     started = runtime.set_takeover(True, owner=connection)
                     await websocket.send_text("takeover:on" if started else "takeover:busy")
-                elif message.get("text") == "takeover:off" and runtime.mic_owner is connection:
-                    hand_back()
+                elif message.get("text") == "takeover:off":
+                    hand_back(runtime.owned_takeover(connection))
                 data = message.get("bytes")
                 if data and len(data) <= MAX_MICROPHONE_CHUNK and runtime.mic_owner is connection:
                     runtime.speak_operator(data)
@@ -431,8 +435,7 @@ def build_calls_router() -> APIRouter:
             runtime.unlisten(listener)
             # A closed tab cannot hand back: release the takeover it held, or the call
             # would stay silent with nobody left to speak. Another operator's stays.
-            if runtime.disconnect(connection):
-                hand_back()
+            hand_back(runtime.disconnect(connection))
             with suppress(RuntimeError, WebSocketDisconnect):
                 await websocket.close()
 
