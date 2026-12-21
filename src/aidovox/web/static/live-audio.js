@@ -55,6 +55,11 @@ const LiveAudio = (() => {
         owners.splice(0).forEach((waiter) => waiter.resolve());
         return;
       }
+      if (data === "mic:busy") {
+        // Another operator is already speaking into this call.
+        owners.splice(0).forEach((waiter) => waiter.reject(new Error("microphone_busy")));
+        return;
+      }
       if (!(data instanceof ArrayBuffer) || data.byteLength < 3) return;
       const bytes = new Uint8Array(data);
       play(bytes[0] ? 1 : 0, bytes.subarray(1));

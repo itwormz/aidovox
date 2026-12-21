@@ -1378,6 +1378,7 @@ window.Workspace = (() => {
     } catch (error) {
       if (error.name === "AbortError") return; // handed back before the microphone started
       if (error.message === "not_listening") throw new Error("microphone_not_connected");
+      if (error.message === "microphone_busy") throw error;
       throw new Error(["NotAllowedError", "SecurityError"].includes(error.name) ? "microphone_denied" : "microphone_unavailable");
     }
     try {

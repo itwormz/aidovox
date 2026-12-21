@@ -174,6 +174,17 @@ def test_runtime_supervision_api(calls):
         time.sleep(0.1)
         assert runtime.takeover is True  # the first tab closed; the second still speaks
     until(lambda: not runtime.takeover)
+    # A second tab cannot take the microphone from an operator who is speaking.
+    with client.websocket_connect(live, headers=origin) as first:
+        first.send_text("mic:on")
+        assert first.receive_text() == "mic:owner"
+        assert client.post(keypad, json={"action": "takeover", "text": "on"}).status_code == 200
+        with client.websocket_connect(live, headers=origin) as second:
+            second.send_text("mic:on")
+            assert second.receive_text() == "mic:busy"
+            # The first tab disconnects; the second stays open but never owned the call.
+            first.close()
+            until(lambda: not runtime.takeover)
     # The page's socket goes away before it takes over: the request is refused.
     with client.websocket_connect(live, headers=origin) as listener:
         with client.websocket_connect(live, headers=origin) as operator:

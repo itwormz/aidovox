@@ -567,10 +567,16 @@ class CallRuntime:
         self.listeners.clear()
 
     # A live connection owns the operator's microphone; the web layer passes an opaque token.
-    def claim_microphone(self, connection: object, *, only_unowned: bool = False) -> None:
+    def claim_microphone(self, connection: object, *, only_unowned: bool = False) -> bool:
+        """Make ``connection`` the owner; False while another one holds an active takeover."""
         with self._lock:
-            if not only_unowned or self.mic_owner is None:
-                self.mic_owner = connection
+            if self.mic_owner is connection:
+                return True
+            busy = self.takeover and self.mic_owner is not None
+            if busy or (only_unowned and self.mic_owner is not None):
+                return False
+            self.mic_owner = connection
+            return True
 
     def drop_microphone(self, connection: object) -> None:
         """The page stopped its microphone; during a takeover the hand-back clears it."""

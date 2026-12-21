@@ -409,8 +409,9 @@ def build_calls_router() -> APIRouter:
                 # The page says when its microphone starts and stops for a takeover; the
                 # page waits for "mic:owner" before it asks to take over.
                 if message.get("text") == "mic:on":
-                    runtime.claim_microphone(connection)
-                    await websocket.send_text("mic:owner")
+                    # Another operator's active takeover is never taken away.
+                    owned = runtime.claim_microphone(connection)
+                    await websocket.send_text("mic:owner" if owned else "mic:busy")
                 elif message.get("text") == "mic:off":
                     runtime.drop_microphone(connection)
                 data = message.get("bytes")

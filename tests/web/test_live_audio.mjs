@@ -36,7 +36,7 @@ function browser({ failModule = false, holdModule = false, connecting = false, a
     send(data) {
       this.sent.push(data);
       // The server confirms the microphone owner.
-      if (data === "mic:on" && ackOwner) queueMicrotask(() => this.onmessage({ data: "mic:owner" }));
+      if (data === "mic:on" && ackOwner) queueMicrotask(() => this.onmessage({ data: ackOwner === "busy" ? "mic:busy" : "mic:owner" }));
     }
     close() {
       this.readyState = 3;
@@ -172,6 +172,16 @@ test("a socket that fails before opening never confirms a takeover", async () =>
   const starting = assert.rejects(audio.talk(true), /not_listening/);
   await grant();
   sockets[0].onclose(); // the connection fails before it opens
+  await starting;
+  assert.equal(tracks[0].stopped, true);
+  assert.equal(audio.talking, false);
+});
+
+test("another operator's takeover makes the start fail and release the microphone", async () => {
+  const { audio, tracks, grant } = browser({ ackOwner: "busy" });
+  await audio.listen("call-1");
+  const starting = assert.rejects(audio.talk(true), /microphone_busy/);
+  await grant();
   await starting;
   assert.equal(tracks[0].stopped, true);
   assert.equal(audio.talking, false);
