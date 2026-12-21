@@ -370,7 +370,8 @@ directory. [Installation and data](docs/operations/install.md)
 AidoVox can be a tool for Claude Code, Codex or another MCP client. The agent
 asks you about the call: whom to call, what to achieve, on whose behalf, which
 facts and personal details may be shared, what may be promised and when to
-call. Then it drafts the scenario and asks for the call. A banner in the web
+call. For common calls it starts from the same ready-made cases as **New call**
+and asks only their questions. Then it drafts the scenario and asks for the call. A banner in the web
 interface opens the review; you confirm the billable call and recording
 consent and press **Call**. The agent then follows the call, can send a text
 hint or stop it, and reads the outcome. It cannot dial, approve an action or

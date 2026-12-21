@@ -59,6 +59,12 @@ Keys expire, can be revoked at any time, and every command is logged under
 1. `get_readiness`, `list_phone_lines` and `list_people_and_data` tell the agent what the
    instance can do. People and data come back as labels and references only; stored values
    are never returned.
+   `list_call_cases` lists ready-made cases (appointment, price, order, parcel tracking,
+   fault, cancellation, lower bill) with their questions. If one fits, the agent asks
+   those questions and `draft_call_from_case` saves the draft: the case sets the goal,
+   strategy and permissions, numbers you give become facts said only when asked, and a
+   price ceiling stays private. Missing or invalid answers come back per question. The
+   agent then continues from step 5.
 2. `get_call_brief` returns the interview guide: topics, questions, which answers are
    required, which apply only in some cases (for example acting for another person), and
    which defaults the agent should confirm with you.

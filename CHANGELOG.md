@@ -35,6 +35,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
   and turns the answers into a scenario draft through `GET /api/cases` and
   `POST /api/cases/{id}/draft`; entered identifiers become shareable facts and
   private answers stay in private notes.
+- MCP tools `list_call_cases` and `draft_call_from_case`: agents offer the same
+  ready-made cases, ask their questions and save the draft; invalid answers come
+  back per question.
 - New call starts with a case wizard: pick a case, answer its questions and the
   draft opens in the editor; required answers and wrong numbers are marked next
   to the question. Starting from scratch is still one click away.
