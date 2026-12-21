@@ -87,7 +87,7 @@ const messages = {
     field: "Поле", amount: "Сумма для проверки лимита", currency: "Валюта", sendTurn: "Отправить реплику и проверить решение",
     result: "Результат прогона", resultHelp: "Это отчёт о проверенных ветках. Он не доказывает достижение цели настоящего звонка. У каждого важного значения есть собственный статус и ссылки на доказательства, если они собраны.",
     backTasks: "К сценариям", open: "Открыть", noTasks: "Сценариев пока нет.", taskRevision: "версия", taskConfirmed: "Готов к звонку", taskDraft: "Черновик", taskNoTarget: "Получатель не указан", noRuns: "История пока пуста.",
-    realCallTranscript: "Расшифровка звонка", transcriptCallee: "Собеседник", transcriptAgent: "AidoVox", keypadPressed: "Нажаты кнопки", keypad: "Кнопки телефона", agentNote: "Заметка помощника", lineIvr: "автоответчик", lineHold: "ожидание на линии", holdAlert: "Долго ждём на линии — проверьте звонок.",
+    realCallTranscript: "Расшифровка звонка", transcriptCallee: "Собеседник", transcriptAgent: "AidoVox", keypadPressed: "Нажаты кнопки", keypad: "Кнопки телефона", agentNote: "Заметка помощника", transcriptOperator: "Вы (оператор)", microphone_denied: "Браузер не дал доступ к микрофону.", microphone_unavailable: "Микрофон недоступен в этом браузере.", lineIvr: "автоответчик", lineHold: "ожидание на линии", holdAlert: "Долго ждём на линии — проверьте звонок.",
     deleteTranscript: "Удалить расшифровку", confirmDeleteTranscript: "Удалить расшифровку этого звонка?",
     saved: "Версия сохранена. Выполните проверку заново.", valid: "Сценарий проверен. Можно открыть preflight.", invalid: "Исправьте указанные поля.",
     unsaved: "Есть несохранённые изменения. Сначала сохраните их.", error: "Действие не выполнено", lost: "Соединение потеряно. Автоматическая повторная проверка состояния…",
@@ -256,7 +256,7 @@ const messages = {
     field: "Field", amount: "Amount to check against limit", currency: "Currency", sendTurn: "Submit message and check decision",
     result: "Simulation result", resultHelp: "This reports tested branches, not success in a real call. Each important value has its own status and links to evidence when collected.",
     backTasks: "Back to scenarios", open: "Open", noTasks: "No scenarios yet.", taskRevision: "revision", taskConfirmed: "Ready to call", taskDraft: "Draft", taskNoTarget: "No recipient yet", noRuns: "No calls or simulations yet.",
-    realCallTranscript: "Call transcript", transcriptCallee: "Callee", transcriptAgent: "AidoVox", keypadPressed: "Pressed keys", keypad: "Phone keypad", agentNote: "Assistant note", lineIvr: "automated menu", lineHold: "on hold", holdAlert: "A long hold — check the call.",
+    realCallTranscript: "Call transcript", transcriptCallee: "Callee", transcriptAgent: "AidoVox", keypadPressed: "Pressed keys", keypad: "Phone keypad", agentNote: "Assistant note", transcriptOperator: "You (operator)", microphone_denied: "The browser denied microphone access.", microphone_unavailable: "No microphone is available in this browser.", lineIvr: "automated menu", lineHold: "on hold", holdAlert: "A long hold — check the call.",
     deleteTranscript: "Delete transcript", confirmDeleteTranscript: "Delete this call transcript?",
     saved: "Revision saved. Validate it again.", valid: "Scenario validated. Preflight review is available.", invalid: "Fix the listed fields.",
     unsaved: "There are unsaved changes. Save them first.", error: "Action failed", lost: "Connection lost. Retrying state refresh…",
@@ -989,8 +989,41 @@ function turnText(turn) {
 // Who spoke; the other side may be a menu or a hold queue rather than a person.
 function speakerLabel(turn) {
   if (turn.role === "agent") return t("transcriptAgent");
+  if (turn.role === "operator") return t("transcriptOperator");
   const kind = {ivr: "lineIvr", hold: "lineHold"}[turn.line];
   return kind ? `${t("transcriptCallee")} · ${t(kind)}` : t("transcriptCallee");
+}
+
+// A conversation as a messenger: the other side on the left, our side on the right,
+// key presses and notes in the middle.
+function chatView(turns, { translation = "", partial = "" } = {}) {
+  const log = document.createElement("div");
+  log.className = "chat";
+  const add = (cls, ...parts) => {
+    const item = document.createElement("div");
+    item.className = cls;
+    for (const [tag, partCls, text] of parts) {
+      const part = document.createElement(tag);
+      if (partCls) part.className = partCls;
+      part.textContent = text;
+      item.append(part);
+    }
+    log.append(item);
+  };
+  for (const turn of turns) {
+    if (turn.text) {
+      const side = {user: "them", operator: "operator"}[turn.role] || "us";
+      const kind = ["ivr", "hold"].includes(turn.line) ? ` chat-${turn.line}` : "";
+      const parts = [["small", "chat-who", speakerLabel(turn)], ["div", null, turn.text]];
+      const version = turn.translation;
+      if (translation && version?.language === translation && version.text !== turn.text) parts.push(["div", "chat-translation", version.text]);
+      add(`chat-bubble ${side}${kind}`, ...parts);
+    }
+    if (turn.dtmf) add("chat-event", ["span", null, `⌨ ${t("keypadPressed")} ${turn.dtmf}`]);
+    if (turn.note) add("chat-event", ["span", null, `📝 ${t("agentNote")}: ${turn.note}`]);
+  }
+  if (partial) add("chat-bubble them chat-partial", ["small", "chat-who", t("transcriptCallee")], ["div", null, `${partial}…`]);
+  return log;
 }
 
 function summaryLine(parent, label, value) {
@@ -2427,14 +2460,7 @@ async function openCallTranscript(id,item) {
   if (account !== currentAccount || $("history-panel").hidden) return;
   const heading = document.createElement("h2");
   heading.textContent = t("realCallTranscript");
-  const list = document.createElement("ol");
-  for (const turn of turns) {
-    const row = document.createElement("li");
-    const speaker = document.createElement("strong");
-    speaker.textContent = speakerLabel(turn);
-    row.append(speaker, ` · ${turnText(turn)}`);
-    list.append(row);
-  }
+  const list = chatView(turns);
   const remove = document.createElement("button");
   remove.textContent = t("deleteTranscript");
   remove.onclick = () => run(async () => {

@@ -1128,7 +1128,7 @@ window.Workspace = (() => {
       return;
     }
     const current = live ? $("live-header") : $("hero");
-    const signature = [c.key, c.paused, c.recording, language, live].join();
+    const signature = [c.key, c.paused, c.recording, c.takeover, LiveAudio.listening, LiveAudio.talking, language, live].join();
     if (current.firstChild?.dataset.signature === signature)
       current.firstChild.querySelector("strong").textContent = "●  " + state;
     else {
@@ -1136,7 +1136,16 @@ window.Workspace = (() => {
       hero.dataset.signature = signature;
       const actions = node("div", null, "actions");
       if (!live) actions.append(button(tr("К разговору →", "Open call →"), () => liveView(c.key)));
+      const mine = LiveAudio.listening && LiveAudio.key === c.key;
       actions.append(
+        button(mine ? tr("🎧 Не слушать", "🎧 Stop listening") : tr("🎧 Слушать", "🎧 Listen"), () =>
+          mine ? stopListening(c) : LiveAudio.listen(c.key, drawLive),
+        ),
+        button(
+          c.takeover ? tr("🤖 Вернуть боту", "🤖 Hand back to the assistant") : tr("🎙 Говорить самому", "🎙 Speak yourself"),
+          () => (c.takeover ? handBack(c) : takeOver(c)),
+          c.takeover ? "primary" : "",
+        ),
         button(t(c.paused ? "supervisionResume" : "supervisionPause"), () =>
           control(c, c.paused ? "resume" : "pause"),
         ),
@@ -1155,14 +1164,17 @@ window.Workspace = (() => {
     $("send-tip").disabled = false;
     const text = $("live-text");
     const translated = c.messages.filter((m) => m.translation).length + !!c.greeting_translation;
-    const marker = [c.key, c.messages.length, translated, c.translation, language].join();
+    const marker = [c.key, c.messages.length, translated, c.translation, c.partial, language].join();
     if (text.dataset.marker !== marker || !text.children.length) {
       text.dataset.marker = marker;
-      text.replaceChildren(node("h2", tr("Разговор", "Conversation")));
-      if (c.greeting)
-        transcriptLine(text, t("transcriptAgent"), { text: c.greeting, translation: c.greeting_translation }, c);
-      for (const line of c.messages)
-        transcriptLine(text, speakerLabel(line), line, c);
+      const previous = text.querySelector(".chat");
+      const atEnd = !previous || previous.scrollHeight - previous.scrollTop - previous.clientHeight < 40;
+      const turns = c.greeting
+        ? [{ role: "agent", text: c.greeting, translation: c.greeting_translation }, ...c.messages]
+        : c.messages;
+      const chat = chatView(turns, { translation: c.translation, partial: c.partial });
+      text.replaceChildren(node("h2", tr("Разговор", "Conversation")), chat);
+      chat.scrollTop = atEnd ? chat.scrollHeight : previous.scrollTop;
     }
     const policy = $("live-policy");
     if (policy.dataset.key !== c.key || policy.dataset.lang !== c.language) {
@@ -1194,13 +1206,6 @@ window.Workspace = (() => {
     pop.open = previouslyOpen;
     policy.append(pop);
   }
-  // The operator's own reading aid; the other side never hears it.
-  function transcriptLine(parent, label, line, c) {
-    summaryLine(parent, label, turnText(line));
-    const version = line.translation;
-    if (c.translation && version?.language === c.translation && version.text !== line.text)
-      parent.lastChild.append(node("small", version.text, "translation"));
-  }
   const translationAsked = new Set();
   function drawTranslation(c) {
     const box = $("live-translate");
@@ -1211,10 +1216,16 @@ window.Workspace = (() => {
       translationAsked.add(c.key);
       run(() => control(c, "translate", wanted));
     }
-    const signature = [c.key, c.translation, language].join();
+    const signature = [c.key, c.translation, c.live_text, language].join();
     if (box.dataset.signature === signature) return;
     box.dataset.signature = signature;
     box.replaceChildren();
+    box.append(
+      button(
+        c.live_text ? tr("Выключить текст по ходу речи", "Turn off text while speaking") : tr("Текст по ходу речи", "Text while speaking"),
+        () => control(c, "live_text", c.live_text ? "off" : "on"),
+      ),
+    );
     const select = pickerControl(box, "live-translation", tr("Перевод для вас", "Translation for you"));
     options(select, [["", tr("Выключен", "Off")], ...Object.entries(langs)], c.translation);
     select.onchange = () =>
@@ -1225,11 +1236,40 @@ window.Workspace = (() => {
     box.append(
       info(
         tr(
-          "Видите только вы. Реплики на другом языке переводятся отдельными запросами к модели.",
-          "Only you see it. Lines in another language are translated with separate model requests.",
+          "Видите только вы. Перевод и текст по ходу речи — отдельные платные запросы к моделям.",
+          "Only you see it. Translation and text while speaking are separate billable model requests.",
         ),
       ),
     );
+  }
+  async function takeOver(c) {
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      $("message").textContent = tr(
+        "Микрофон доступен только по HTTPS или на localhost.",
+        "The microphone needs HTTPS or localhost.",
+      );
+      return;
+    }
+    if (!(LiveAudio.listening && LiveAudio.key === c.key)) await LiveAudio.listen(c.key, drawLive);
+    try {
+      await LiveAudio.talk(true);
+    } catch (error) {
+      throw new Error(["NotAllowedError", "SecurityError"].includes(error.name) ? "microphone_denied" : "microphone_unavailable");
+    }
+    try {
+      await control(c, "takeover", "on");
+    } catch (error) {
+      await LiveAudio.talk(false);
+      throw error;
+    }
+  }
+  async function handBack(c) {
+    await LiveAudio.talk(false);
+    await control(c, "takeover", "off");
+  }
+  async function stopListening(c) {
+    if (c.takeover) await handBack(c);
+    LiveAudio.stop();
   }
   function drawKeypad(c) {
     const pad = $("live-keypad");

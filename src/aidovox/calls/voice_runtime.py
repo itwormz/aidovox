@@ -221,6 +221,11 @@ class VoiceCallRuntime:
         def synthesize(text: str) -> array:
             return samples_from_pcm(self.voice.synthesize(self.account_id, text, "pcm"))
 
+        def remember(role: str, text: str) -> None:
+            # The operator speaks for our side; the assistant continues from there.
+            history.append({"role": "assistant" if role == "operator" else "user", "content": text})
+            del history[: -self.history_limit]
+
         def translate(text: str, code: str) -> str:
             language = LANGUAGE_NAMES[code]
             if transcript_language(text) == language:
@@ -260,6 +265,7 @@ class VoiceCallRuntime:
             prompt=lambda language: self.prompts.compose(self.system_prompt, language),
             translate=translate,
             greet_on_answer=False,
+            remember=remember,
             max_hold_seconds=self.hold.max_hold_seconds if self.hold else 0,
             hold_alert_seconds=self.hold.announce_to_human_after_seconds if self.hold else 0,
             **call,

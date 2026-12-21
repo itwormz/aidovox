@@ -1,9 +1,20 @@
 from __future__ import annotations
 
+import asyncio
 import json
+from contextlib import suppress
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
@@ -15,11 +26,16 @@ from ..tasks.schema import TaskDocument
 from ..tasks.store import TaskConflictError, TaskNotFoundError, TaskValidationError
 from ..telephony.runtime import DTMF_KEYS
 
+# One second of 8 kHz PCM16 per microphone message is plenty.
+MAX_MICROPHONE_CHUNK = 16_000
+
 
 class ControlBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["pause", "resume", "stop", "coach", "language", "dtmf", "translate"]
+    action: Literal[
+        "pause", "resume", "stop", "coach", "language", "dtmf", "translate", "takeover", "live_text"
+    ]
     text: str = ""
 
 
@@ -304,6 +320,8 @@ def build_calls_router() -> APIRouter:
             raise HTTPException(403)
         if body.action == "coach" and not body.text.strip():
             raise HTTPException(status_code=422, detail={"code": "text_required"})
+        if body.action in {"takeover", "live_text"} and body.text not in {"on", "off"}:
+            raise HTTPException(status_code=422, detail={"code": "invalid_switch"})
         if body.action == "translate" and body.text and body.text not in LANGUAGE_NAMES:
             raise HTTPException(status_code=422, detail={"code": "invalid_language"})
         if body.action == "dtmf":
@@ -316,4 +334,54 @@ def build_calls_router() -> APIRouter:
             raise HTTPException(status_code=404, detail={"code": "call_not_found"})
         return {"key": key, "action": body.action}
 
+    @router.websocket("/{key}/live")
+    async def live(websocket: WebSocket, key: str) -> None:
+        """Call audio for the operator; while taking over, the operator's microphone goes back."""
+        app = websocket.app
+        try:
+            principal = app.state.auth.require_web_administrator(websocket)
+        except HTTPException:
+            await websocket.close(code=1008)
+            return
+        coordinator = app.state.runtime_coordinator
+        runtime = app.state.runtime_registry.get(key)
+        if (
+            not same_origin(websocket)
+            or (coordinator and coordinator.account_id != principal.account_id)
+            or runtime is None
+        ):
+            await websocket.close(code=1008)
+            return
+        await websocket.accept()
+        listener = runtime.listen()
+
+        async def send() -> None:
+            while (frame := await listener.get()) is not None:
+                await websocket.send_bytes(frame)
+
+        async def receive() -> None:
+            while True:
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    return
+                data = message.get("bytes")
+                if data and len(data) <= MAX_MICROPHONE_CHUNK:
+                    runtime.speak_operator(data)
+
+        tasks = [asyncio.create_task(send()), asyncio.create_task(receive())]
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks:
+                task.cancel()
+            runtime.unlisten(listener)
+            with suppress(RuntimeError, WebSocketDisconnect):
+                await websocket.close()
+
     return router
+
+
+def same_origin(websocket: WebSocket) -> bool:
+    """Browsers always send Origin on WebSockets; a foreign page must not open one."""
+    origin = websocket.headers.get("origin", "")
+    return bool(origin) and urlsplit(origin).netloc == websocket.headers.get("host")

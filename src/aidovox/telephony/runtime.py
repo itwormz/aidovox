@@ -52,6 +52,12 @@ DEFAULT_TTS_RATE = 24_000
 SPEECH_RMS = 400.0
 SILENCE_FRAME = b"\x00" * (FRAME_SAMPLES * 2)
 DTMF_KEYS = re.compile(r"[0-9*#]{1,32}")
+# About five seconds of tagged frames per listener before frames are dropped.
+LISTEN_BACKLOG = 500
+# At most one second of operator audio waits for playback.
+OPERATOR_BACKLOG = 50
+# Speech in progress is transcribed again after this much new audio.
+PARTIAL_STEP_MS = 1200
 
 
 def _rms(samples: array) -> float:
@@ -112,6 +118,10 @@ class SpeechSegmenter:
     def active(self) -> bool:
         """True while an utterance is being collected."""
         return self._active
+
+    def snapshot(self) -> array:
+        """A copy of the utterance collected so far."""
+        return array("h", self._buffer) if self._active else array("h")
 
     def flush(self) -> array | None:
         if not self._active:
@@ -217,6 +227,7 @@ class CallRuntime:
         greeting_wait: float = 2.0,
         max_hold_seconds: float = 0,
         hold_alert_seconds: float = 0,
+        remember: Callable[[str, str], None] | None = None,
     ):
         self.transcribe = transcribe
         self.reply = reply
@@ -267,6 +278,20 @@ class CallRuntime:
         self.max_hold_seconds = max_hold_seconds
         self.hold_alert_seconds = hold_alert_seconds
         self.end_reason = ""
+        # Live supervision: listeners get tagged 20 ms frames, 0 = other side, 1 = our side.
+        self.listeners: set[asyncio.Queue[bytes | None]] = set()
+        # While the operator speaks, the assistant only transcribes; ``remember`` keeps
+        # those lines in the dialogue so the assistant can continue afterwards.
+        self.takeover = False
+        self.remember = remember
+        self._operator_segmenter = SpeechSegmenter(rate=sample_rate)
+        self._operator_carry = b""
+        # Optional text while the other side is still speaking (extra STT requests).
+        self.live_text = False
+        self.partial = ""
+        self._partial_ms = 0
+        self._partial_busy = False
+        self._utterance = 0
 
     def start(self, *, drain: bool = True) -> list[bytes]:
         self._started = self.clock()
@@ -376,6 +401,99 @@ class CallRuntime:
         finally:
             self._stage = "listening"
 
+    def listen(self) -> asyncio.Queue[bytes | None]:
+        """Subscribe to the call audio; a slow listener loses frames, never the call."""
+        listener: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=LISTEN_BACKLOG)
+        self.listeners.add(listener)
+        return listener
+
+    def unlisten(self, listener: asyncio.Queue[bytes | None]) -> None:
+        self.listeners.discard(listener)
+
+    def broadcast(self, side: int, frame: bytes) -> None:
+        for listener in list(self.listeners):
+            with suppress(asyncio.QueueFull):
+                listener.put_nowait(bytes([side]) + frame)
+
+    def end_listeners(self) -> None:
+        for listener in list(self.listeners):
+            while listener.full():
+                listener.get_nowait()
+            listener.put_nowait(None)
+        self.listeners.clear()
+
+    def set_takeover(self, active: bool) -> None:
+        """Hand the call to the operator's microphone, or back to the assistant."""
+        if active == self.takeover:
+            return
+        self.takeover = active
+        with self._lock:
+            self._outgoing.clear()
+            self._pending_metrics = None
+        if active:
+            self.greeting_pending = False
+            self._operator_segmenter = SpeechSegmenter(rate=self.sample_rate)
+            self._operator_carry = b""
+        elif any(turn["role"] == "operator" for turn in self.turns):
+            self.coach("The operator spoke with the other side directly; continue from there.")
+
+    def speak_operator(self, pcm_8k: bytes) -> None:
+        """Queue operator microphone audio (8 kHz PCM16) for the other side."""
+        if not self.takeover or self.finished:
+            return
+        data = self._operator_carry + pcm_8k
+        cut = len(data) - len(data) % (FRAME_SAMPLES * 2)
+        self._operator_carry = data[cut:]
+        frames = [data[i : i + FRAME_SAMPLES * 2] for i in range(0, cut, FRAME_SAMPLES * 2)]
+        with self._lock:
+            self._outgoing.extend(frames)
+            while len(self._outgoing) > OPERATOR_BACKLOG:
+                self._outgoing.popleft()  # keep the operator's delay short
+        samples = array("h")
+        samples.frombytes(data[:cut])
+        for utterance in self._operator_segmenter.feed(samples):
+            threading.Thread(target=self._note_operator, args=(utterance,), daemon=True).start()
+
+    def _note_operator(self, utterance: array) -> None:
+        try:
+            text = (self.transcribe(utterance) or "").strip()
+        except Exception as error:
+            logger.warning("Could not transcribe the operator: %s", type(error).__name__)
+            return
+        if text:
+            self._hidden_turn("operator", text)
+
+    def _hidden_turn(self, role: str, text: str) -> None:
+        """A line the assistant did not answer; it still belongs to the dialogue."""
+        self.turns.append({"role": role, "text": text, "turn": self._turn_index})
+        self._queue_translation(len(self.turns) - 1)
+        if self.remember is not None:
+            self.remember(role, text)
+
+    def _live_partial(self) -> None:
+        """Transcribe the utterance in progress for the operator, one request at a time."""
+        if not self.live_text or self._partial_busy or not self.segmenter.active:
+            return
+        audio = self.segmenter.snapshot()
+        duration = len(audio) * 1000 // self.sample_rate
+        if duration - self._partial_ms < PARTIAL_STEP_MS:
+            return
+        self._partial_ms, self._partial_busy = duration, True
+        utterance = self._utterance
+
+        def run() -> None:
+            try:
+                text = (self.transcribe(audio) or "").strip()
+            except Exception as error:
+                logger.warning("Could not transcribe speech in progress: %s", type(error).__name__)
+                text = ""
+            finally:
+                self._partial_busy = False
+            if text and utterance == self._utterance:
+                self.partial = text
+
+        threading.Thread(target=run, daemon=True).start()
+
     def set_line(self, line: str) -> None:
         """Track what answers the call; hold time counts from the first hold reply."""
         if line not in LINE_KINDS:
@@ -425,6 +543,10 @@ class CallRuntime:
             ),
             "greeting_pending": self.greeting_pending,
             "end_reason": self.end_reason,
+            "listeners": len(self.listeners),
+            "takeover": self.takeover,
+            "live_text": self.live_text,
+            "partial": self.partial,
             "translation_available": self.translate is not None,
             "paused": self.paused,
             "finished": self.finished,
@@ -460,15 +582,19 @@ class CallRuntime:
             and elapsed >= self.greeting_wait
         ):
             self.greet()  # nobody spoke after answering: open the conversation
-        if not self.barge_in and (self._outgoing or self.clock() < self._echo_until):
+        speaking = self._outgoing or self.clock() < self._echo_until
+        if not self.barge_in and not self.takeover and speaking:
             return  # speaking: drop incoming so the agent's own audio cannot interrupt it
         samples = array("h")
         samples.frombytes(pcm_8k[: len(pcm_8k) - (len(pcm_8k) % 2)])
         for utterance in self.segmenter.feed(samples):
+            self._utterance += 1
+            self._partial_ms, self.partial = 0, ""
             try:
                 self._turn(utterance)
             finally:
                 self._stage = "listening"
+        self._live_partial()
 
     def poll(self) -> list[bytes]:
         with self._lock:
@@ -509,7 +635,13 @@ class CallRuntime:
         return frame
 
     def _turn(self, utterance: array) -> None:
-        if self.paused or self.finished or self._ending:
+        if self.finished or self._ending or (self.paused and not self.takeover):
+            return
+        if self.takeover:
+            # The operator is talking: record what the other side says, do not answer.
+            text = (self.transcribe(utterance) or "").strip()
+            if text:
+                self._hidden_turn("user", text)
             return
         if self.barge_in:
             with self._lock:
@@ -649,6 +781,11 @@ class RuntimeRegistry:
             runtime.coach(text)
         elif action == "translate":
             return runtime.set_translation(text)
+        elif action == "takeover":
+            runtime.set_takeover(text == "on")
+        elif action == "live_text":
+            runtime.live_text = text == "on"
+            runtime.partial = "" if text != "on" else runtime.partial
         elif action == "dtmf":
             if not runtime.press(text):
                 return False
@@ -769,6 +906,8 @@ class AudioSocketServer:
                         return
                     writer.write(encode_frame(TYPE_PCM_8K, frame or SILENCE_FRAME))
                     await writer.drain()
+                    if runtime.listeners:
+                        runtime.broadcast(1, frame or SILENCE_FRAME)
                     if runtime.recording:
                         runtime.recording.append(runtime.recording.outgoing, frame or SILENCE_FRAME)
                     now = time.monotonic()
@@ -799,6 +938,8 @@ class AudioSocketServer:
                         continue
                     if frame_type == TYPE_PCM_8K:
                         session.heartbeat()
+                        if runtime.listeners:
+                            runtime.broadcast(0, payload)
                         if runtime.recording:
                             runtime.recording.append(runtime.recording.incoming, payload)
                         await asyncio.to_thread(runtime.push, payload)
@@ -812,6 +953,7 @@ class AudioSocketServer:
             if self.registry is not None:
                 self.registry.drop(key)
             runtime.close()
+            runtime.end_listeners()
             if runtime.on_finish is not None and (runtime.turns or runtime.recording):
                 try:
                     runtime.on_finish(runtime.turns)

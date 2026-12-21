@@ -938,3 +938,26 @@ test("loopback renders transcript, reply, latency and audio", () => {
   assert.ok(audio);
   assert.match(audio.src, /^data:audio\/mpeg;base64,QUJD/);
 });
+
+test("the conversation reads like a messenger with sides, events and translations", () => {
+  const ui = workbench();
+  ui.execute("language = 'en'");
+  const turns = [
+    {role: "user", text: "For support press 2.", line: "ivr", turn: 1},
+    {role: "agent", text: "", dtmf: "2", note: "Support fits the goal.", turn: 1},
+    {role: "user", text: "Hola, soy Ana.", line: "person", turn: 2, translation: {language: "en", text: "Hi, I am Ana."}},
+    {role: "agent", text: "Good morning.", turn: 2},
+    {role: "operator", text: "I will take it from here.", turn: 2},
+  ];
+  const chat = ui.context.chatView(turns, {translation: "en", partial: "I need"});
+  const items = chat.children.map(item => [item.className, item.children.map(part => part.textContent)]);
+  assert.deepEqual(items, [
+    ["chat-bubble them chat-ivr", ["Callee · automated menu", "For support press 2."]],
+    ["chat-event", ["⌨ Pressed keys 2"]],
+    ["chat-event", ["📝 Assistant note: Support fits the goal."]],
+    ["chat-bubble them", ["Callee", "Hola, soy Ana.", "Hi, I am Ana."]],
+    ["chat-bubble us", ["AidoVox", "Good morning."]],
+    ["chat-bubble operator", ["You (operator)", "I will take it from here."]],
+    ["chat-bubble them chat-partial", ["Callee", "I need…"]],
+  ]);
+});

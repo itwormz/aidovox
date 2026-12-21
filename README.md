@@ -28,6 +28,7 @@ send a hint, pause the call, resume it or end it.
 - 🕹️ **Control during the call**: hint, pause, resume, press phone keys and end the call.
 - 🔢 **Phone menus and holds**: the assistant recognises a menu, presses keys (DTMF) and waits through holds and transfers.
 - 🌐 **Live translation**: read every line of the call in your language.
+- 🎧 **Live listening and takeover**: hear the call in the browser and speak into it yourself.
 - 🔒 **Your data stays with you**: accounts, keys and recordings remain on your server.
 - 🤖 **AI agent workflow**: Claude Code, Codex and other MCP clients prepare the call for you.
 
@@ -230,6 +231,18 @@ Text simulation never dials.
   a call, and each line appears translated under the original. Only you see it.
   Lines already in that language are not sent; every other line is a separate
   model request. The choice is remembered for the next calls.
+- 💬 **Conversation view.** The live call and the history show the conversation
+  like a messenger: the other side on the left, AidoVox and you on the right,
+  key presses and assistant notes in the middle. **Text while speaking**
+  shows what the other side is saying before they finish; it sends extra speech
+  recognition requests, so it is off by default.
+- 🎧 **Listen and speak yourself.** **Listen** plays the call in the browser: the
+  other side slightly to the left, AidoVox to the right. **Speak yourself** pauses
+  the assistant and sends your microphone into the call. What you and the other
+  side say is transcribed. **Hand back to the assistant** lets AidoVox continue
+  from there. The browser allows the microphone only over HTTPS or on
+  `localhost`, for example through an SSH tunnel. Listening stores nothing; the
+  recording rules stay the same.
 - 📝 **Templates.** Menu, hold and translation rules are in **Settings → Assistant
   → Templates and response format**.
 - ⏱️ **Limits.** A conversation lasts no longer than the smaller of two values:
