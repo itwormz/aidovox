@@ -2061,7 +2061,8 @@ button.ui-select.ui-invalid {
 .chat-bubble.us { align-self: flex-end; background: var(--accent-soft); border-bottom-right-radius: var(--s-1); }
 .chat-bubble.operator { align-self: flex-end; background: var(--success-soft); border-bottom-right-radius: var(--s-1); }
 .chat-bubble.chat-ivr,
-.chat-bubble.chat-hold {
+.chat-bubble.chat-hold,
+.chat-bubble.chat-survey {
   background: transparent;
   border: 1px dashed var(--border-strong);
   color: var(--muted);
@@ -2075,3 +2076,7 @@ button.ui-select.ui-invalid {
   font-size: var(--text-sm);
 }
 .chat-event { align-self: center; color: var(--muted); font-size: var(--text-xs); text-align: center; }
+.chat-event.chat-outcome { color: var(--text); font-weight: 600; }
+.call-result { margin-bottom: var(--s-4); }
+.call-result h3 { display: flex; align-items: center; gap: var(--s-2); margin: 0 0 var(--s-2); }
+.call-result p { margin: 2px 0; }

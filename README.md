@@ -243,8 +243,20 @@ Text simulation never dials.
   from there. The browser allows the microphone only over HTTPS or on
   `localhost`, for example through an SSH tunnel. Listening stores nothing; the
   recording rules stay the same.
-- 📝 **Templates.** Menu, hold and translation rules are in **Settings → Assistant
-  → Templates and response format**.
+- 🏁 **Outcome.** The assistant reports how the call ended: resolved, partly
+  resolved, callback promised, another channel or the account holder required,
+  refused to talk to AI, voicemail, closed, wrong number and so on. It also
+  records what it learned: case number, staff name, next step, deadline, offers
+  and the scenario's **Expected output** fields. If the call ends without an outcome, the
+  reason it stopped is used instead. The live call header and **Calls → History**
+  show the outcome; the result follows the scenario's result retention or, by
+  default, the transcript rule. It is filtered by the disclosure rules, but case
+  and phone numbers stay readable.
+- ⭐ **Satisfaction surveys.** A request to rate the call is recognised. The
+  scenario setting **Request to rate the call** declines it and hangs up (the
+  default) or rates honestly by the outcome, with a few key presses of its own.
+- 📝 **Templates.** Menu, hold, outcome, survey and translation rules are in
+  **Settings → Assistant → Templates and response format**.
 - ⏱️ **Limits.** A conversation lasts no longer than the smaller of two values:
   the scenario's and the server's (300 seconds by default). Scenario money
   limits do not stop billing, so set limits with your providers.

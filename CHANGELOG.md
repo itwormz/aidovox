@@ -24,6 +24,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
   the assistant keeps what was said and continues after the hand-back.
 - Text while speaking: the other side's words before they finish (opt-in).
 - The live call and the history show the conversation like a messenger.
+- Call outcome: the assistant reports how the call ended (resolved, callback
+  promised, account holder required, refused to talk to AI, voicemail and
+  others) and what it learned, such as the case number, staff name, next step,
+  deadline, offers and the scenario's result fields. A call that ends without
+  one gets the reason it stopped: the other side hung up, the operator stopped
+  it, or a hold or length limit. History shows the outcome and a result card.
+- Satisfaction surveys after the call are recognised; the scenario chooses
+  whether to decline them (the default) or rate honestly by the outcome.
 
 ### Changed
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from array import array
+from types import SimpleNamespace
 
 import pytest
 
@@ -618,3 +619,158 @@ def test_live_text_shows_speech_in_progress():
     # The finished utterance replaces the text in progress.
     runtime.push(to_bytes(silence(40)))
     assert runtime.partial == "" and runtime.turns[0]["role"] == "user"
+
+
+def test_call_runtime_reports_the_assistants_outcome_and_result():
+    replies = iter(
+        [
+            SpokenReply("One moment.", result={"case_number": "A-100"}),
+            SpokenReply(
+                "Thank you, goodbye.",
+                end_call=True,
+                outcome="callback_promised",
+                result={"deadline": "Friday"},
+            ),
+        ]
+    )
+    runtime = make_runtime(reply=lambda _: next(replies))
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.status()["outcome"] == "" and runtime.status()["result"] == {
+        "case_number": "A-100"
+    }
+    runtime.poll()
+    runtime._echo_until = 0
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.turns[-1]["outcome"] == "callback_promised"
+    summary = runtime.summary()
+    assert summary["outcome"] == "callback_promised" and summary["end_reason"] == "assistant"
+    assert summary["result"] == {"case_number": "A-100", "deadline": "Friday"}
+    assert summary["turns"] == 2
+
+
+def test_call_runtime_outcome_falls_back_to_how_the_call_ended():
+    silent = make_runtime()
+    silent.start()
+    assert silent.summary()["outcome"] == "silent"
+    assert silent.summary()["end_reason"] == "hangup"
+
+    talked = make_runtime()
+    talked.start()
+    talked.push(to_bytes(speech(20) + silence(40)))
+    assert talked.summary()["outcome"] == "hung_up"
+    talked.stop()
+    assert talked.summary()["outcome"] == "stopped"
+    assert talked.summary()["end_reason"] == "operator"
+
+    clock = Clock()
+    limited = make_runtime(clock=clock, max_seconds=10)
+    limited.start()
+    clock.now = 11
+    limited.push(to_bytes(silence(1)))
+    assert limited.finished and limited.summary()["outcome"] == "time_limit"
+
+    held = make_runtime(
+        clock=clock, reply=lambda _: SpokenReply("", line="hold"), max_hold_seconds=5
+    )
+    held.start()
+    held.push(to_bytes(speech(20) + silence(40)))
+    clock.now = 30
+    held.push(to_bytes(silence(1)))
+    assert held.summary()["outcome"] == "hold_limit"
+
+    # An unknown code from the assistant never becomes the outcome.
+    odd = make_runtime(reply=lambda _: SpokenReply("ok", outcome="made_up"))
+    odd.start()
+    odd.push(to_bytes(speech(20) + silence(40)))
+    assert odd.outcome == "" and "outcome" not in odd.turns[-1]
+
+
+def test_call_runtime_hangs_up_on_a_survey_without_a_goodbye():
+    runtime = make_runtime(
+        reply=lambda _: SpokenReply(
+            "", end_call=True, line="survey", outcome="resolved", result={"survey": "declined"}
+        )
+    )
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.turns[0]["line"] == "survey" and runtime.status()["line"] == "survey"
+    assert runtime.take_frame() is None and runtime.finished
+    assert runtime.summary()["outcome"] == "resolved"
+    assert runtime.summary()["result"] == {"survey": "declined"}
+
+
+def test_runtime_registry_passes_the_outcome_to_the_dial():
+    ended: list[tuple] = []
+
+    class Dial:
+        key = "call-1"
+        connected = False
+
+        def end(self, *args):
+            ended.append(args)
+
+    registry = RuntimeRegistry()
+    registry.dial = Dial()
+    registry.register("call-1", make_runtime())
+    registry.drop("call-1", "resolved")
+    assert ended == [("finished", "resolved")]
+
+
+def test_voice_call_runtime_reads_outcome_and_result_from_the_model():
+    voice = KeypadVoice(
+        [
+            json.dumps(
+                {
+                    "text": "Thanks, goodbye.",
+                    "end_call": True,
+                    "outcome": "resolved",
+                    "result": {
+                        "case_number": 4417,
+                        "staff_name": "Anna",
+                        "offers": ["10% off", {"bad": 1}, ""],
+                        "confirmed": True,
+                        "Bad Key": "x",
+                        "empty": "  ",
+                        "secret": "code 555-0100",
+                    },
+                }
+            )
+        ]
+    )
+    guard = SimpleNamespace(apply=lambda text: text.replace("555-0100", "[скрыто]"))
+    reply = VoiceCallRuntime(voice, "account", guard=guard).factory(None).reply("Done.")
+    assert reply.outcome == "resolved" and reply.end_call
+    assert reply.result == {
+        "case_number": "4417",
+        "staff_name": "Anna",
+        "offers": ["10% off"],
+        "confirmed": True,
+        "secret": "code [скрыто]",
+    }
+    prompt = voice.messages[0][0]["content"]
+    assert '"outcome"' in prompt and '"survey"' in prompt
+
+
+def test_voice_call_runtime_rates_a_survey_beyond_the_menu_limit():
+    replies = [json.dumps({"text": "", "dtmf": "1"})] * 3 + [
+        json.dumps({"text": "", "dtmf": "5", "line": "survey"}),
+        json.dumps({"text": "", "dtmf": "4"}),
+    ]
+    runtime = VoiceCallRuntime(KeypadVoice(replies), "account").factory(None)
+    sent: list[str] = []
+    runtime.send_dtmf = sent.append
+    for _ in replies:
+        runtime.push(to_bytes(speech(20) + silence(40)))
+    # The menu budget is spent; a rating survey has its own few presses.
+    assert sent == ["1", "1", "1", "5"]
+
+
+def test_voice_call_runtime_only_hangs_up_silently_on_a_survey():
+    replies = [
+        json.dumps({"text": "", "end_call": True, "line": "person"}),
+        json.dumps({"text": "", "end_call": True, "line": "survey"}),
+    ]
+    runtime = VoiceCallRuntime(KeypadVoice(replies), "account").factory(None)
+    assert runtime.reply("Anything else?").end_call is False
+    assert runtime.reply("Please rate us from 1 to 5.").end_call is True

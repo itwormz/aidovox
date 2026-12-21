@@ -110,3 +110,20 @@ def test_keypad_rules_skip_the_menu_line_without_preferences():
     raw["conversation"]["ivr"]["preferred_departments"] = []
     prompt = build_system_prompt(TaskDocument.model_validate(raw))
     assert '"dtmf"' in prompt and "Prefer these menu options" not in prompt
+
+
+def test_prompt_asks_for_the_outcome_and_the_scenario_fields():
+    prompt = build_system_prompt(TaskDocument.from_yaml(TEMPLATE))
+    assert '"outcome"' in prompt and '"callback_promised"' in prompt
+    assert '"return_steps" (list[string])' in prompt
+    assert '"survey": "declined"' in prompt
+
+
+def test_survey_rule_follows_the_scenario():
+    raw = TaskDocument.from_yaml(TEMPLATE).model_dump(mode="json")
+    raw["conversation"]["survey"] = {"mode": "rate"}
+    prompt = build_system_prompt(TaskDocument.model_validate(raw))
+    assert "Answer it honestly" in prompt and '"survey": "declined"' not in prompt
+    # Documents saved before the survey setting existed decline by default.
+    del raw["conversation"]["survey"]
+    assert TaskDocument.model_validate(raw).conversation.survey.mode == "decline"

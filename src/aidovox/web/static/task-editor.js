@@ -46,6 +46,7 @@ const TaskEditor = (() => {
       ["conversation.hold.max_hold_seconds", "Максимальное ожидание на линии, с", "Maximum hold, seconds", "integer"],
       ["conversation.hold.announce_to_human_after_seconds", "Сообщить человеку об ожидании через, с", "Notify human about hold after, seconds", "integer"],
       ["conversation.voicemail.mode", "Голосовая почта", "Voicemail", "fixed", [["disabled","Отключена · зафиксировано для MVP","Disabled · fixed in MVP"]]],
+      ["conversation.survey.mode", "Просьба оценить разговор", "Request to rate the call", "select", [["decline","Отказаться и завершить","Decline and hang up"],["rate","Оценить честно по итогу","Rate honestly by the outcome"]]],
       ["conversation.exception_templates.external_agent_unavailable", "Шаблон: внешний агент недоступен", "Template: external agent unavailable"],
       ["conversation.exception_templates.protected_data_request", "Шаблон: запрос защищённых данных", "Template: protected data request"],
       ["conversation.exception_templates.emergency_end", "Шаблон: экстренное завершение", "Template: emergency end"],
@@ -101,7 +102,7 @@ const TaskEditor = (() => {
   const advanced = new Set([
     "conversation.language.require_ready_voice_reference", "conversation.off_topic.redirect_attempts",
     "conversation.off_topic.after_limit", "conversation.ivr.preferred_departments", "conversation.ivr.max_navigation_attempts",
-    "conversation.hold.max_hold_seconds", "conversation.hold.announce_to_human_after_seconds",
+    "conversation.hold.max_hold_seconds", "conversation.hold.announce_to_human_after_seconds", "conversation.survey.mode",
     "conversation.exception_templates.external_agent_unavailable", "conversation.exception_templates.protected_data_request",
     "conversation.exception_templates.emergency_end", "schedule.when_missed",
     "conversation.retry.retry_on", "conversation.retry.authorization", "conversation.retry.respect_schedule_window",
@@ -153,7 +154,8 @@ const TaskEditor = (() => {
     if (path.startsWith("retention.explicit.") && path.endsWith(".content") && value === "") value = null;
     if (field.kind === "nullable" && value === "") value = null;
     const copy = JSON.parse(JSON.stringify(doc)), keys = path.split("."), last = keys.pop();
-    keys.reduce((parent, key) => parent[key], copy)[last] = value;
+    // Sections added in later versions may be missing from older documents.
+    keys.reduce((parent, key) => (parent[key] ??= {}), copy)[last] = value;
     if(path.startsWith("retention.explicit.") && last === "policy" && value !== "duration") copy.retention.explicit[keys[2]].ttl=null;
     return copy;
   }

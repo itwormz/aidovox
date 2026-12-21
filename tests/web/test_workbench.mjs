@@ -961,3 +961,27 @@ test("the conversation reads like a messenger with sides, events and translation
     ["chat-bubble them chat-partial", ["Callee", "I need…"]],
   ]);
 });
+
+test("a finished call shows its outcome in the chat and as a result card", () => {
+  const ui = workbench();
+  ui.execute("language = 'en'");
+  const chat = ui.context.chatView([
+    {role: "user", text: "Please rate us from 1 to 5.", turn: 1, line: "survey"},
+    {role: "agent", text: "", turn: 1, outcome: "resolved"},
+  ]);
+  assert.deepEqual(chat.children.map(item => [item.className, item.children.map(part => part.textContent)]), [
+    ["chat-bubble them chat-survey", ["Callee · satisfaction survey", "Please rate us from 1 to 5."]],
+    ["chat-event chat-outcome", ["🏁 Outcome: Resolved"]],
+  ]);
+  const card = ui.context.resultView({
+    outcome: "callback_promised", end_reason: "hangup", seconds: 95,
+    result: {case_number: "A-7", offers: ["10% off", "free month"], confirmed: true, custom_field: "x"},
+  });
+  const [heading, ...lines] = card.children;
+  assert.equal(heading.children.at(-1).className, "badge warn");
+  assert.deepEqual(lines.map(line => line.children.map(part => part.textContent).join("")), [
+    "Ended by: other side", "Duration: 1:35", "Case number: A-7", "Offers: 10% off · free month",
+    "confirmed: ✓", "custom_field: x",
+  ]);
+  assert.equal(ui.context.outcomeText("something_new"), "something_new");
+});
