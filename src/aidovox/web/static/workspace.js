@@ -1411,7 +1411,7 @@ window.Workspace = (() => {
   const holdAlerted = new Set();
   async function poll() {
     // A background tab keeps polling during a call so alerts can still reach the operator.
-    if (loading || !csrf || (document.hidden && !active.length) || !administrator) return;
+    if (loading || !csrf || (document.hidden && !active.length && !dialingId) || !administrator) return;
     loading = true;
     try {
       const data = await api(root);

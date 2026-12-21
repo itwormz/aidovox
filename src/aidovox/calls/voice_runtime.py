@@ -102,6 +102,11 @@ def requested_language(text: str) -> str | None:
     )
 
 
+def _pick(value: object, known: set[str]) -> str:
+    """A known code from the model's reply; anything else, lists included, is ignored."""
+    return value if isinstance(value, str) and value in known else ""
+
+
 def clean_result(value, redact=lambda text: text) -> dict[str, object]:
     """Keep the short named values a model reports about the call; drop anything else."""
     if not isinstance(value, dict):
@@ -234,7 +239,7 @@ class VoiceCallRuntime:
             if isinstance(decision, dict) and ({"text", "dtmf", "line"} & decision.keys()):
                 text_value = decision.get("text")
                 answer = text_value.strip() if isinstance(text_value, str) else ""
-                line = decision.get("line") if decision.get("line") in LINE_KINDS else ""
+                line = _pick(decision.get("line"), LINE_KINDS)
                 # Only a survey or a recording may be left without a goodbye.
                 end_call = decision.get("end_call") is True and (bool(answer) or line == "survey")
                 if line == "survey":
@@ -244,8 +249,8 @@ class VoiceCallRuntime:
                     keys = self._keys(decision.get("dtmf"), presses)
                     presses += bool(keys)
                 note = decision.get("note") if isinstance(decision.get("note"), str) else ""
-                outcome = decision.get("outcome") if decision.get("outcome") in OUTCOMES else ""
-                alert = decision.get("alert") if decision.get("alert") in ALERTS else ""
+                outcome = _pick(decision.get("outcome"), OUTCOMES)
+                alert = _pick(decision.get("alert"), ALERTS)
                 redact = self.guard.apply if self.guard is not None else lambda text: text
                 result = clean_result(decision.get("result"), redact)
             if opening and line == "person" and not keys:

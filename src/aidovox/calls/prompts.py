@@ -1,5 +1,6 @@
 """Editable account instructions shared by preview, live calls and diagnostics."""
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -21,6 +22,10 @@ OUTCOME_DEFAULT = json.loads(SOURCE)["outcome"]
 SURVEY_DEFAULT = json.loads(SOURCE)["survey"]
 SURVEY_RATE_DEFAULT = json.loads(SOURCE)["survey_rate"]
 PLAYBOOK_DEFAULT = json.loads(SOURCE)["playbook"]
+# The rule that tells the model when to add "alert"; saved custom playbooks get it appended.
+ALERT_RULE = next(line for line in PLAYBOOK_DEFAULT.splitlines() if '"alert"' in line)
+# Shipped playbooks from before "alert" (sha256); saved copies get the current text.
+SHIPPED_PLAYBOOKS = {"e39e74cea3c041caab2b63c2d4506ed68d4da8a73af3db432f170203c8da3a1a"}
 
 
 class Prompts(BaseModel):
@@ -111,4 +116,18 @@ def load_prompts(db, account_id: str) -> Prompts:
     row = db.connection.execute(
         "SELECT settings FROM assistant_preferences WHERE account_id=?", (account_id,)
     ).fetchone()
-    return Prompts.model_validate_json(row["settings"]) if row else DEFAULTS
+    return Prompts.model_validate(migrate(json.loads(row["settings"]))) if row else DEFAULTS
+
+
+def migrate(settings: dict) -> dict:
+    """Bring saved settings up to the current rules without losing custom text.
+
+    New edits are validated strictly; only stored settings are adjusted here.
+    """
+    playbook = settings.get("playbook")
+    if isinstance(playbook, str) and '"alert"' not in playbook:
+        if hashlib.sha256(playbook.encode()).hexdigest() in SHIPPED_PLAYBOOKS:
+            settings = {k: v for k, v in settings.items() if k != "playbook"}
+        else:
+            settings = {**settings, "playbook": playbook.rstrip() + "\n" + ALERT_RULE}
+    return settings

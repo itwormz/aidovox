@@ -811,3 +811,12 @@ def test_operator_alerts_reach_the_status_the_transcript_and_the_summary():
     assert runtime.turns[-1] == {"role": "agent", "text": "", "turn": 2, "alert": "holder"}
     assert runtime.status()["alert"]["code"] == "holder"
     assert runtime.summary()["alerts"] == ["code", "holder"]
+
+
+def test_malformed_codes_in_the_model_reply_are_ignored():
+    reply = json.dumps(
+        {"text": "One moment.", "alert": [], "outcome": {"x": 1}, "line": ["person"]}
+    )
+    runtime = VoiceCallRuntime(KeypadVoice([reply]), "account").factory(None)
+    spoken = runtime.reply("Hello?")
+    assert (spoken.text, spoken.alert, spoken.outcome, spoken.line) == ("One moment.", "", "", "")
