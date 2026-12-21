@@ -1381,12 +1381,8 @@ window.Workspace = (() => {
       if (error.message === "microphone_busy") throw error;
       throw new Error(["NotAllowedError", "SecurityError"].includes(error.name) ? "microphone_denied" : "microphone_unavailable");
     }
-    try {
-      await control(c, "takeover", "on");
-    } catch (error) {
-      await LiveAudio.talk(false);
-      throw error;
-    }
+    // The takeover itself started on the live connection once the microphone ran.
+    drawLive();
   }
   async function handBack(c) {
     await LiveAudio.talk(false);

@@ -115,18 +115,27 @@ def test_runtime_supervision_api(calls):
     assert client.post(keypad, json={"action": "translate", "text": "ru"}).status_code == 200
     assert client.get("/api/calls/runtime").json()["calls"][0]["translation"] == "ru"
     assert client.post(keypad, json={"action": "takeover", "text": "yes"}).status_code == 422
-    # No live connection owns a microphone yet: nobody could hand the call back.
+    # A takeover starts only on a live connection, which can always hand it back.
     refused = client.post(keypad, json={"action": "takeover", "text": "on"})
     assert refused.status_code == 409
     assert refused.json()["detail"]["code"] == "microphone_not_connected"
     assert runtime.takeover is False
 
+    def until(check) -> None:
+        for _ in range(500):  # up to five seconds on a slow runner
+            if check():
+                return
+            time.sleep(0.01)
+        pytest.fail("the live connection did not settle")
+
     origin = {"origin": "http://testserver"}
-    with client.websocket_connect("/api/calls/runtime/call-1/live", headers=origin) as socket:
-        socket.send_text("mic:on")
-        assert socket.receive_text() == "mic:owner"  # the page waits for this
-        assert client.post(keypad, json={"action": "takeover", "text": "on"}).status_code == 200
+    live = "/api/calls/runtime/call-1/live"
+    with client.websocket_connect(live, headers=origin) as socket:
+        socket.send_text("takeover:on")
+        assert socket.receive_text() == "takeover:on"  # the page waits for this
         assert runtime.takeover is True
+        # Already taken over: the HTTP switch only confirms it.
+        assert client.post(keypad, json={"action": "takeover", "text": "on"}).status_code == 200
         app.state.runtime_registry.get("call-1").broadcast(0, bytes(320))
         assert socket.receive_bytes() == bytes(321)
         socket.send_bytes(b"\x01\x00" * 160)
@@ -137,74 +146,40 @@ def test_runtime_supervision_api(calls):
         else:
             pytest.fail("microphone audio did not reach the call")
     # The operator's tab closed without handing back: the assistant gets the call again.
-    for _ in range(100):
-        if not runtime.takeover:
-            break
-        time.sleep(0.01)
-    else:
-        pytest.fail("a closed operator connection kept the takeover")
+    until(lambda: not runtime.takeover)
 
-    def until(check) -> None:
-        for _ in range(500):  # up to five seconds on a slow runner
-            if check():
-                return
-            time.sleep(0.01)
-        pytest.fail("the live connection did not settle")
-
-    live = "/api/calls/runtime/call-1/live"
-    # The controlling tab closes before its first microphone frame; a listener stays.
+    # The owner closes while another listener stays: the call is handed back.
     with client.websocket_connect(live, headers=origin) as listener:
         with client.websocket_connect(live, headers=origin) as operator:
-            operator.send_text("mic:on")
-            until(lambda: runtime.mic_owner is not None)
-            runtime.set_takeover(True)
+            operator.send_text("takeover:on")
+            assert operator.receive_text() == "takeover:on"
         until(lambda: not runtime.takeover)
         assert listener is not None
-    # A tab that spoke in an earlier takeover does not end another operator's takeover.
-    with client.websocket_connect(live, headers=origin) as second:
-        with client.websocket_connect(live, headers=origin) as first:
-            first.send_text("mic:on")
-            until(lambda: runtime.mic_owner is not None)
-            runtime.set_takeover(True)
-            first.send_bytes(b"\x01\x00" * 160)
-            runtime.set_takeover(False)
-            second.send_text("mic:on")
-            until(lambda: runtime.mic_owner is not None)
-            runtime.set_takeover(True)
-        time.sleep(0.1)
-        assert runtime.takeover is True  # the first tab closed; the second still speaks
-    until(lambda: not runtime.takeover)
-    # A second tab cannot take the microphone from an operator who is speaking.
+    # Another tab can neither take an active takeover nor be heard; the owner's close
+    # still hands the call back while that tab stays open.
     with client.websocket_connect(live, headers=origin) as first:
-        first.send_text("mic:on")
-        assert first.receive_text() == "mic:owner"
-        assert client.post(keypad, json={"action": "takeover", "text": "on"}).status_code == 200
+        first.send_text("takeover:on")
+        assert first.receive_text() == "takeover:on"
         with client.websocket_connect(live, headers=origin) as second:
-            second.send_text("mic:on")
-            assert second.receive_text() == "mic:busy"
-            # The first tab disconnects; the second stays open but never owned the call.
+            second.send_text("takeover:on")
+            assert second.receive_text() == "takeover:busy"
+            second.send_bytes(b"\x01\x00" * 160)
+            time.sleep(0.1)
+            assert runtime.poll() == []
             first.close()
             until(lambda: not runtime.takeover)
-    # The page's socket goes away before it takes over: the request is refused.
-    with client.websocket_connect(live, headers=origin) as listener:
-        with client.websocket_connect(live, headers=origin) as operator:
-            operator.send_text("mic:on")
-            assert operator.receive_text() == "mic:owner"
-        until(lambda: runtime.mic_owner is None)
-        late = client.post(keypad, json={"action": "takeover", "text": "on"})
-        assert late.status_code == 409 and runtime.takeover is False
-        assert listener is not None
-    # Hand-back stops the microphone first; the tab closes before takeover-off arrives.
-    with client.websocket_connect(live, headers=origin) as listener:
-        with client.websocket_connect(live, headers=origin) as operator:
-            operator.send_text("mic:on")
-            until(lambda: runtime.mic_owner is not None)
-            runtime.set_takeover(True)
-            operator.send_text("mic:off")
-            time.sleep(0.1)
-            assert runtime.mic_owner is not None  # kept until the hand-back completes
+    # Hand-back over the same connection; another tab's takeover:off changes nothing.
+    with (
+        client.websocket_connect(live, headers=origin) as other,
+        client.websocket_connect(live, headers=origin) as operator,
+    ):
+        operator.send_text("takeover:on")
+        assert operator.receive_text() == "takeover:on"
+        other.send_text("takeover:off")
+        time.sleep(0.1)
+        assert runtime.takeover is True
+        operator.send_text("takeover:off")
         until(lambda: not runtime.takeover)
-        assert listener is not None
     for url, headers in [
         ("/api/calls/runtime/call-1/live", {"origin": "http://elsewhere.example"}),
         ("/api/calls/runtime/call-1/live", {}),

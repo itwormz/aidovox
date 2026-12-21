@@ -14,7 +14,7 @@ const LiveAudio = (() => {
   let playhead = [0, 0];
   let mic = null;
   let starting = null; // the microphone startup in progress, shared by every caller
-  let owners = []; // waiting for the server to confirm this connection owns the microphone
+  let owners = []; // waiting for the server to start the takeover on this connection
   const OWNER_WAIT_MS = 5000;
   let changed = () => {};
 
@@ -51,11 +51,11 @@ const LiveAudio = (() => {
     socket = own;
     own.binaryType = "arraybuffer";
     own.onmessage = ({ data }) => {
-      if (data === "mic:owner") {
+      if (data === "takeover:on") {
         owners.splice(0).forEach((waiter) => waiter.resolve());
         return;
       }
-      if (data === "mic:busy") {
+      if (data === "takeover:busy") {
         // Another operator is already speaking into this call.
         owners.splice(0).forEach((waiter) => waiter.reject(new Error("microphone_busy")));
         return;
@@ -135,9 +135,9 @@ const LiveAudio = (() => {
     }
   }
 
-  // Tell the server about the microphone; a socket still connecting sends it once open.
-  // The server's "mic:owner": only then may the page ask to take over, so a connection
-  // that fails before it opens never leaves a takeover nobody can hand back.
+  // The takeover starts on this live connection once the microphone runs: the server
+  // makes it the owner and confirms with "takeover:on", or says another operator holds
+  // the call. A connection that fails first never starts a takeover.
   function confirmOwner(own) {
     return new Promise((resolve, reject) => {
       const done = (settle) => (value) => {
@@ -151,6 +151,7 @@ const LiveAudio = (() => {
     });
   }
 
+  // A socket still connecting sends the message once it opens.
   function announce(text) {
     const own = socket;
     if (own?.readyState === WebSocket.OPEN) own.send(text);
@@ -169,7 +170,7 @@ const LiveAudio = (() => {
         release(mic);
         mic = null;
       }
-      announce("mic:off");
+      announce("takeover:off"); // same channel as takeover:on, so it never overtakes it
       changed();
       return;
     }
@@ -178,20 +179,19 @@ const LiveAudio = (() => {
     if (!socket || !context) throw new Error("not_listening");
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("microphone_unavailable");
     const attempt = { promise: null, parts: {}, cancelled: false };
-    const owned = confirmOwner(socket);
-    owned.catch(() => {}); // reported through the startup below
-    announce("mic:on"); // this connection holds the takeover from now on
-    attempt.promise = Promise.all([capture(socket, context, attempt), owned])
-      .then(([parts]) => {
-        if (starting !== attempt) {
-          release(parts); // handed back or stopped while the microphone started
-          throw cancelled();
-        }
+    const own = socket;
+    attempt.promise = capture(own, context, attempt)
+      .then(async (parts) => {
+        if (starting !== attempt) throw cancelled(); // handed back while it started
+        const owned = confirmOwner(own);
+        announce("takeover:on"); // only a running microphone asks to take over
+        await owned;
+        if (starting !== attempt) throw cancelled();
         mic = parts;
         changed();
       })
       .catch((error) => {
-        release(attempt.parts); // no owner confirmed or no microphone: nothing stays open
+        release(attempt.parts); // no takeover or no microphone: nothing stays open
         throw error;
       })
       .finally(() => {

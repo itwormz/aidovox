@@ -36,7 +36,7 @@ function browser({ failModule = false, holdModule = false, connecting = false, a
     send(data) {
       this.sent.push(data);
       // The server confirms the microphone owner.
-      if (data === "mic:on" && ackOwner) queueMicrotask(() => this.onmessage({ data: ackOwner === "busy" ? "mic:busy" : "mic:owner" }));
+      if (data === "takeover:on" && ackOwner) queueMicrotask(() => this.onmessage({ data: ackOwner === "busy" ? "takeover:busy" : "takeover:on" }));
     }
     close() {
       this.readyState = 3;
@@ -124,14 +124,14 @@ test("hand-back releases the microphone while the capture module still loads", a
   assert.equal(tracks[0].stopped, true);
 });
 
-test("the page tells the server which connection holds the microphone", async () => {
+test("the takeover starts and ends on the page's own live connection", async () => {
   const { audio, sockets, grant } = browser();
   await audio.listen("call-1");
   const starting = audio.talk(true);
   await grant();
   await starting;
   await audio.talk(false);
-  assert.deepEqual(sockets[0].sent.filter((item) => typeof item === "string"), ["mic:on", "mic:off"]);
+  assert.deepEqual(sockets[0].sent.filter((item) => typeof item === "string"), ["takeover:on", "takeover:off"]);
 });
 
 test("a failed microphone start stops the acquired tracks", async () => {
@@ -162,7 +162,7 @@ test("a microphone started before the socket opens is announced once it does", a
   assert.equal(audio.talking, false); // still waiting for the server to confirm the owner
   sockets[0].open();
   await starting;
-  assert.deepEqual(sockets[0].sent, ["mic:on"]);
+  assert.deepEqual(sockets[0].sent, ["takeover:on"]);
   assert.equal(audio.talking, true);
 });
 
@@ -185,4 +185,13 @@ test("another operator's takeover makes the start fail and release the microphon
   await starting;
   assert.equal(tracks[0].stopped, true);
   assert.equal(audio.talking, false);
+});
+
+test("a failed microphone never asks to take over", async () => {
+  const { audio, sockets, grant } = browser({ failModule: true });
+  await audio.listen("call-1");
+  const failed = assert.rejects(audio.talk(true), /module/);
+  await grant();
+  await failed;
+  assert.equal(sockets[0].sent.includes("takeover:on"), false);
 });

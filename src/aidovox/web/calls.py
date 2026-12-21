@@ -356,12 +356,12 @@ def build_calls_router() -> APIRouter:
                 raise HTTPException(status_code=409, detail={"code": "keypad_unavailable"})
         registry = request.app.state.runtime_registry
         if body.action == "takeover" and body.text == "on":
-            # Only a page whose live connection the server knows owns the microphone may
-            # take over: if that connection drops, its close hands the call back.
+            # A takeover starts on the live connection that carries the microphone
+            # ("takeover:on"), so its close can always hand the call back.
             runtime = registry.get(key)
             if runtime is None:
                 raise HTTPException(status_code=404, detail={"code": "call_not_found"})
-            if not runtime.set_takeover(True, require_owner=True):
+            if not runtime.takeover:
                 raise HTTPException(status_code=409, detail={"code": "microphone_not_connected"})
             return {"key": key, "action": body.action}
         # Handing back waits for the operator's last phrase to be transcribed.
@@ -399,25 +399,27 @@ def build_calls_router() -> APIRouter:
             while (frame := await listener.get()) is not None:
                 await websocket.send_bytes(frame)
 
-        connection = object()  # this page's token as the microphone owner
+        connection = object()  # this page's token as the takeover owner
+
+        def hand_back() -> None:
+            # Not awaited: a closing socket may cancel this handler, the release must
+            # still happen. Hand-back may wait for transcription, so off the loop.
+            threading.Thread(target=runtime.set_takeover, args=(False,), daemon=True).start()
 
         async def receive() -> None:
             while True:
                 message = await websocket.receive()
                 if message["type"] == "websocket.disconnect":
                     return
-                # The page says when its microphone starts and stops for a takeover; the
-                # page waits for "mic:owner" before it asks to take over.
-                if message.get("text") == "mic:on":
-                    # Another operator's active takeover is never taken away.
-                    owned = runtime.claim_microphone(connection)
-                    await websocket.send_text("mic:owner" if owned else "mic:busy")
-                elif message.get("text") == "mic:off":
-                    runtime.drop_microphone(connection)
+                # The page takes over once its microphone runs; the takeover belongs to
+                # this connection, and another operator's is never taken.
+                if message.get("text") == "takeover:on":
+                    started = runtime.set_takeover(True, owner=connection)
+                    await websocket.send_text("takeover:on" if started else "takeover:busy")
+                elif message.get("text") == "takeover:off" and runtime.mic_owner is connection:
+                    hand_back()
                 data = message.get("bytes")
-                if data and len(data) <= MAX_MICROPHONE_CHUNK:
-                    if runtime.takeover:
-                        runtime.claim_microphone(connection, only_unowned=True)
+                if data and len(data) <= MAX_MICROPHONE_CHUNK and runtime.mic_owner is connection:
                     runtime.speak_operator(data)
 
         tasks = [asyncio.create_task(send()), asyncio.create_task(receive())]
@@ -430,9 +432,7 @@ def build_calls_router() -> APIRouter:
             # A closed tab cannot hand back: release the takeover it held, or the call
             # would stay silent with nobody left to speak. Another operator's stays.
             if runtime.disconnect(connection):
-                # Not awaited: a closing socket may cancel this handler, the release must
-                # still happen. Hand-back may wait for transcription, so off the loop.
-                threading.Thread(target=runtime.set_takeover, args=(False,), daemon=True).start()
+                hand_back()
             with suppress(RuntimeError, WebSocketDisconnect):
                 await websocket.close()
 

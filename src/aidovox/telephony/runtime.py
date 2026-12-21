@@ -566,24 +566,6 @@ class CallRuntime:
             listener.put_nowait(None)
         self.listeners.clear()
 
-    # A live connection owns the operator's microphone; the web layer passes an opaque token.
-    def claim_microphone(self, connection: object, *, only_unowned: bool = False) -> bool:
-        """Make ``connection`` the owner; False while another one holds an active takeover."""
-        with self._lock:
-            if self.mic_owner is connection:
-                return True
-            busy = self.takeover and self.mic_owner is not None
-            if busy or (only_unowned and self.mic_owner is not None):
-                return False
-            self.mic_owner = connection
-            return True
-
-    def drop_microphone(self, connection: object) -> None:
-        """The page stopped its microphone; during a takeover the hand-back clears it."""
-        with self._lock:
-            if self.mic_owner is connection and not self.takeover:
-                self.mic_owner = None
-
     def disconnect(self, connection: object) -> bool:
         """A live connection closed; True when the takeover it held must be handed back."""
         with self._lock:
@@ -592,20 +574,19 @@ class CallRuntime:
                 self.mic_owner = None
             return self.takeover and (owner is connection or (owner is None and not self.listeners))
 
-    def set_takeover(self, active: bool, *, require_owner: bool = False) -> bool:
+    def set_takeover(self, active: bool, *, owner: object | None = None) -> bool:
         """Hand the call to the operator's microphone, or back to the assistant.
 
-        ``require_owner``: start only while a live connection owns the microphone; a
-        connection that closes clears it under the same lock. Returns whether the call is
-        now in the requested state. Handing back may wait for speech recognition: call it
-        off the event loop.
+        ``owner`` is the live connection taking over: it becomes the only one heard and
+        its close hands the call back. A takeover held by another connection is never
+        taken; returns whether the call is now in the requested state. Starting never
+        blocks; handing back may wait for speech recognition, so call it off the loop.
         """
-        if active == self.takeover:
-            return True
         if active:
             with self._lock:
-                if require_owner and self.mic_owner is None:
-                    return False
+                if self.takeover:
+                    return owner is None or self.mic_owner is owner
+                self.mic_owner = owner
                 self.greeting_pending = False
                 self._operator_segmenter = SpeechSegmenter(rate=self.sample_rate)
                 self._operator_carry = b""
@@ -618,6 +599,8 @@ class CallRuntime:
                     self._ending, self.end_reason = False, ""
                 if self._keypad_job is not None:
                     self._keypad_job.stop()
+            return True
+        if not self.takeover:
             return True
         # The operator's last phrase belongs to the dialogue before the assistant resumes.
         for thread in self._operator_notes:
