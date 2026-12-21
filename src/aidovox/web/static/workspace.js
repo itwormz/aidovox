@@ -683,6 +683,7 @@ window.Workspace = (() => {
           ["outcome", ['"outcome"', "{fields}"]],
           ["survey", ['"survey"']],
           ["survey_rate", ['"survey"']],
+          ["playbook", ['"alert"']],
           ["language", ["{language}"]],
           ["coach", ["{note}"]],
           ["translate", ["{language}"]],
@@ -1125,6 +1126,8 @@ window.Workspace = (() => {
       return;
     }
     watchKey = key;
+    // Asked on a click, so the browser shows the prompt; alerts use it in background tabs.
+    if (window.Notification?.permission === "default") Notification.requestPermission().catch(() => {});
     $("live-tip").value = "";
     show("live-panel");
     drawLive();
@@ -1150,7 +1153,9 @@ window.Workspace = (() => {
       }
       return;
     }
+    const alert = openAlert(c);
     const state =
+      (alert ? "⚠ " + alertText(alert.code) + " · " : "") +
       (c.paused
         ? tr("На паузе", "Paused")
         : c.greeting_pending
@@ -1178,7 +1183,7 @@ window.Workspace = (() => {
       return;
     }
     const current = live ? $("live-header") : $("hero");
-    const signature = [c.key, c.paused, c.recording, c.takeover, LiveAudio.listening, LiveAudio.talking, language, live].join();
+    const signature = [c.key, c.paused, c.recording, c.takeover, LiveAudio.listening, LiveAudio.talking, language, live, alert?.seq].join();
     if (current.firstChild?.dataset.signature === signature)
       current.firstChild.querySelector("strong").textContent = "●  " + state;
     else {
@@ -1206,8 +1211,9 @@ window.Workspace = (() => {
         node("strong", "●  " + state),
         node("h2", heading),
         node("div", c.target || c.key.slice(0, 8)),
-        actions,
       );
+      if (alert) hero.append(alertBox(c, alert));
+      hero.append(actions);
       current.replaceChildren(hero);
     }
     if (!live) return;
@@ -1292,6 +1298,65 @@ window.Workspace = (() => {
       ),
     );
   }
+  // The assistant's latest request to step in, until the operator takes over or dismisses it.
+  const dismissedAlerts = new Map();
+  function openAlert(c) {
+    const alert = c.alert;
+    if (!alert || c.takeover || dismissedAlerts.get(c.key) >= alert.seq) return null;
+    return alert;
+  }
+  function alertBox(c, alert) {
+    const box = node("div", null, "live-alert");
+    box.setAttribute("role", "alert");
+    box.append(node("strong", "⚠ " + alertText(alert.code)));
+    if (alert.note) box.append(node("p", alert.note));
+    const actions = node("div", null, "actions");
+    actions.append(
+      button(tr("🎙 Говорить самому", "🎙 Speak yourself"), () => takeOver(c), "primary"),
+      button(tr("Понятно", "Got it"), () => {
+        dismissedAlerts.set(c.key, alert.seq);
+        drawLive();
+      }),
+    );
+    box.append(actions);
+    return box;
+  }
+  // New alerts: a message, two short tones and, in a background tab, a system notification.
+  const announcedAlerts = new Map();
+  let baseTitle = "";
+  function announce(c) {
+    const alert = c.alert;
+    if (!alert || announcedAlerts.get(c.key) >= alert.seq) return;
+    announcedAlerts.set(c.key, alert.seq);
+    if (c.takeover) return;
+    const text = "⚠ " + alertText(alert.code);
+    $("message").textContent = text + (c.title ? " · " + c.title : "");
+    try {
+      const audio = new AudioContext();
+      for (const start of [0, 0.25]) {
+        const tone = audio.createOscillator(), gain = audio.createGain();
+        tone.frequency.value = 880;
+        gain.gain.value = 0.08;
+        tone.connect(gain).connect(audio.destination);
+        tone.start(audio.currentTime + start);
+        tone.stop(audio.currentTime + start + 0.15);
+      }
+      setTimeout(() => audio.close(), 1000);
+    } catch {
+      // Sound is a courtesy; the message and banner remain.
+    }
+    if (!document.hidden) return;
+    baseTitle ||= document.title;
+    document.title = text;
+    if (window.Notification?.permission === "granted")
+      new Notification("AidoVox", { body: text + (alert.note ? "\n" + alert.note : ""), tag: "aidovox-" + c.key });
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && baseTitle) {
+      document.title = baseTitle;
+      baseTitle = "";
+    }
+  });
   async function takeOver(c) {
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       $("message").textContent = tr(
@@ -1345,7 +1410,8 @@ window.Workspace = (() => {
     });
   const holdAlerted = new Set();
   async function poll() {
-    if (loading || !csrf || document.hidden || !administrator) return;
+    // A background tab keeps polling during a call so alerts can still reach the operator.
+    if (loading || !csrf || (document.hidden && !active.length) || !administrator) return;
     loading = true;
     try {
       const data = await api(root);
@@ -1355,6 +1421,7 @@ window.Workspace = (() => {
           holdAlerted.add(c.key);
           note("holdAlert");
         }
+      for (const c of active) announce(c);
       lastDial = data.dial || lastDial;
       drawDial(data.dial);
       drawLive();

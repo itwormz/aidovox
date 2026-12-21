@@ -19,6 +19,7 @@ from aidovox.tasks.store import (
 )
 from aidovox.telephony.audiosocket import MediaSession, resample_pcm16
 from aidovox.telephony.runtime import (
+    ALERTS,
     DEFAULT_TTS_RATE,
     DTMF_KEYS,
     LINE_KINDS,
@@ -224,7 +225,7 @@ class VoiceCallRuntime:
             runtime.record_request(messages)
             answer = self.voice.chat(self.account_id, messages)
             end_call = False
-            keys = line = note = outcome = ""
+            keys = line = note = outcome = alert = ""
             result: dict[str, object] = {}
             try:
                 decision = json.loads(answer)
@@ -244,6 +245,7 @@ class VoiceCallRuntime:
                     presses += bool(keys)
                 note = decision.get("note") if isinstance(decision.get("note"), str) else ""
                 outcome = decision.get("outcome") if decision.get("outcome") in OUTCOMES else ""
+                alert = decision.get("alert") if decision.get("alert") in ALERTS else ""
                 redact = self.guard.apply if self.guard is not None else lambda text: text
                 result = clean_result(decision.get("result"), redact)
             if opening and line == "person" and not keys:
@@ -257,7 +259,9 @@ class VoiceCallRuntime:
                 history.append({"role": "assistant", "content": content})
             elif answer:
                 history.append({"role": "assistant", "content": answer})
-            return SpokenReply(answer, end_call, keys, line, note.strip()[:500], outcome, result)
+            return SpokenReply(
+                answer, end_call, keys, line, note.strip()[:500], outcome, result, alert
+            )
 
         def synthesize(text: str) -> array:
             return samples_from_pcm(self.voice.synthesize(self.account_id, text, "pcm"))

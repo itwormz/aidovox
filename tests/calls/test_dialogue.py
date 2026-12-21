@@ -123,11 +123,11 @@ def test_prompt_asks_for_the_outcome_and_the_scenario_fields():
 def test_prompt_covers_common_situations_with_custom_text():
     task = TaskDocument.from_yaml(TEMPLATE)
     prompt = build_system_prompt(task)
-    for rule in ('"ai_refused"', '"closed"', "After a transfer", "one-time code"):
+    for rule in ('"ai_refused"', '"closed"', "After a transfer", '"alert": "code"'):
         assert rule in prompt
-    custom = DEFAULTS.model_copy(update={"playbook": "Synthetic playbook rule."})
+    custom = DEFAULTS.model_copy(update={"playbook": 'Synthetic playbook rule with "alert".'})
     prompt = build_system_prompt(task, custom)
-    assert "Synthetic playbook rule." in prompt and "After a transfer" not in prompt
+    assert "Synthetic playbook rule" in prompt and "After a transfer" not in prompt
 
 
 def test_survey_rule_follows_the_scenario():

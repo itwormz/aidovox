@@ -67,6 +67,8 @@ class Prompts(BaseModel):
             raise ValueError('Keep "outcome" and the fields placeholder')
         if any('"survey"' not in text for text in (self.survey, self.survey_rate)):
             raise ValueError('Keep the "survey" field')
+        if '"alert"' not in self.playbook:
+            raise ValueError('Keep the "alert" field')
         return self
 
     def greeting(self, code: str) -> str:

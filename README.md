@@ -268,6 +268,12 @@ Text simulation never dials.
   that it calls for a person when they refuse to talk to AI. It never says a
   one-time code or PIN, declines offers it may not accept and notes where to go
   when the matter needs another channel. Each case ends with a matching outcome.
+- 🔔 **Alerts.** When they ask for a one-time code or PIN, want the account
+  holder, refuse to talk to AI or ask something only you can answer, the
+  assistant asks them to hold and alerts you. The live call shows the reason with
+  **Speak yourself** and **Got it**, the browser plays two short tones, and a
+  background tab shows a system notification if you allowed notifications when
+  opening the call. Alerts appear in the conversation and in the call result.
 - 📝 **Templates.** Menu, hold, common situations, outcome, survey and translation rules are in
   **Settings → Assistant → Templates and response format**.
 - ⏱️ **Limits.** A conversation lasts no longer than the smaller of two values:

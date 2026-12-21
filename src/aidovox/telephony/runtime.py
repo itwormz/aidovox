@@ -169,6 +169,8 @@ class SpokenReply:
     # How the call ended up (one of ``OUTCOMES``) and what was learned.
     outcome: str = ""
     result: Mapping[str, object] | None = None
+    # Asks the operator to step in (one of ``ALERTS``).
+    alert: str = ""
 
 
 LINE_KINDS = {"person", "ivr", "hold", "survey"}
@@ -185,6 +187,13 @@ OUTCOMES = {
     "closed",
     "ivr_failed",
     "wrong_number",
+}
+# Moments when the person behind the call should step in or answer.
+ALERTS = {
+    "code",  # a one-time code, password or PIN is requested
+    "holder",  # they want the account holder
+    "ai_refused",  # they will not talk to an automated assistant
+    "question",  # a question only the person can answer
 }
 # end_reason -> outcome when the assistant reported none.
 RUNTIME_OUTCOMES = {
@@ -304,6 +313,9 @@ class CallRuntime:
         self.end_reason = ""
         self.outcome = ""
         self.result: dict[str, object] = {}
+        # Operator alerts in order; ``alert`` is the latest with its note and call time.
+        self.alerts: list[str] = []
+        self.alert: dict[str, object] | None = None
         # Live supervision: listeners get tagged 20 ms frames, 0 = other side, 1 = our side.
         self.listeners: set[asyncio.Queue[bytes | None]] = set()
         # While the operator speaks, the assistant only transcribes; ``remember`` keeps
@@ -572,6 +584,7 @@ class CallRuntime:
             "end_reason": self.end_reason,
             "outcome": self.outcome,
             "result": self.result,
+            "alert": self.alert,
             "listeners": len(self.listeners),
             "takeover": self.takeover,
             "live_text": self.live_text,
@@ -603,6 +616,7 @@ class CallRuntime:
             "outcome": outcome,
             "end_reason": reason,
             "result": dict(self.result),
+            "alerts": list(self.alerts),
             "seconds": int(self.clock() - self._started) if self._started is not None else 0,
             "turns": sum(turn.get("role") == "user" for turn in self.turns),
         }
@@ -716,12 +730,21 @@ class CallRuntime:
         changed = outcome and outcome != self.outcome
         if outcome:
             self.outcome = outcome
+        alert = spoken.alert if spoken.alert in ALERTS else ""
+        if alert:
+            self.alerts.append(alert)
+            self.alert = {
+                "code": alert,
+                "note": note,
+                "seq": len(self.alerts),
+                "at": int(self.clock() - self._started) if self._started is not None else 0,
+            }
         if spoken.end_call and not answer and not keys:
             # A recorded survey or message needs no goodbye: hang up after playback.
             with self._lock:
                 self._ending = True
             self.end_reason = self.end_reason or "assistant"
-        if not answer and not keys and not note and not changed:
+        if not answer and not keys and not note and not changed and not alert:
             return
         agent = {"role": "agent", "text": answer, "turn": number}
         if keys:
@@ -730,6 +753,8 @@ class CallRuntime:
             agent["note"] = note
         if changed:
             agent["outcome"] = outcome
+        if alert:
+            agent["alert"] = alert
         self.turns.append(agent)
         self._queue_translation(len(self.turns) - 1)
         if self.on_turn is not None:

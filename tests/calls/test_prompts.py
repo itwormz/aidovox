@@ -75,6 +75,7 @@ def test_saved_settings_get_the_outcome_and_survey_templates():
         {"outcome": 'Add "outcome" with a code.'},
         {"survey": "Decline every survey."},
         {"survey_rate": "Rate every survey 5."},
+        {"playbook": "Handle transfers politely."},
     ],
 )
 def test_outcome_and_survey_templates_keep_their_fields(change):
