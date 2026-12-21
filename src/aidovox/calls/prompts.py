@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 TOKEN = re.compile(r"\{([a-z_]+)\}")
+MAX_TEXT = 12000
 
 
 SOURCE = Path(__file__).with_name("prompts.json").read_text(encoding="utf-8")
@@ -29,7 +30,9 @@ SHIPPED_PLAYBOOKS = {"e39e74cea3c041caab2b63c2d4506ed68d4da8a73af3db432f170203c8
 
 
 class Prompts(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, str_min_length=1, str_max_length=12000)
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, str_min_length=1, str_max_length=MAX_TEXT
+    )
     initial_language: Literal["ru", "en", "es", "uk"] | None = None
     base: str
     greetings: dict[str, str]
@@ -126,8 +129,11 @@ def migrate(settings: dict) -> dict:
     """
     playbook = settings.get("playbook")
     if isinstance(playbook, str) and '"alert"' not in playbook:
-        if hashlib.sha256(playbook.encode()).hexdigest() in SHIPPED_PLAYBOOKS:
+        extended = playbook.rstrip() + "\n" + ALERT_RULE
+        shipped = hashlib.sha256(playbook.encode()).hexdigest() in SHIPPED_PLAYBOOKS
+        if shipped or len(extended) > MAX_TEXT:
+            # A custom text with no room for the rule gives way to the shipped one.
             settings = {k: v for k, v in settings.items() if k != "playbook"}
         else:
-            settings = {**settings, "playbook": playbook.rstrip() + "\n" + ALERT_RULE}
+            settings = {**settings, "playbook": extended}
     return settings

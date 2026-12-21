@@ -108,6 +108,9 @@ def test_saved_playbooks_without_alert_are_migrated_on_load(monkeypatch):
     assert load_prompts(Db({**saved, "playbook": shipped}), "a").playbook == DEFAULTS.playbook
     migrated = load_prompts(Db({**saved, "playbook": custom}), "a").playbook
     assert migrated.startswith(custom) and migrated.endswith(ALERT_RULE)
+    # A custom text with no room left for the rule falls back to the shipped one.
+    full = "Common situations:\n" + "x" * (12000 - 20)
+    assert load_prompts(Db({**saved, "playbook": full}), "a").playbook == DEFAULTS.playbook
     # New edits still have to keep the field.
     with pytest.raises(ValidationError):
         Prompts.model_validate({**saved, "playbook": custom})
