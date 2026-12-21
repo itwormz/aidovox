@@ -21,6 +21,7 @@ from aidovox.auth import (
 from aidovox.calls.external import DialogueDecision
 from aidovox.calls.service import CallError
 from aidovox.tasks.brief import blank_document, call_brief, deep_merge, question_for_issue
+from aidovox.tasks.cases import CaseError, apply_case, list_cases
 from aidovox.tasks.schema import E164, TaskDocument
 from aidovox.tasks.store import TaskValidationError
 
@@ -75,6 +76,15 @@ class Draft(Body):
     locale: str | None = Field(default=None, max_length=35)
 
 
+class CaseList(Body):
+    locale: str | None = Field(default=None, max_length=35)
+
+
+class CaseAnswers(Draft):
+    case_id: str = Field(min_length=1, max_length=64)
+    answers: dict[str, str | list[str] | None] = Field(default_factory=dict, max_length=40)
+
+
 class Update(Body):
     task_id: str = Field(min_length=1, max_length=128)
     expected_revision: int = Field(ge=1)
@@ -108,6 +118,18 @@ TOOLS = {
     "list_call_tasks": (Body, "tasks:read", "Recent call tasks with their state."),
     "get_call_task": (TaskId, "tasks:read", "Read one call task document."),
     "get_call_task_schema": (Body, "tasks:read", "Read the full task JSON schema and template."),
+    "list_call_cases": (
+        CaseList,
+        "tasks:read",
+        "Ready-made call cases (appointment, price, order, parcel, fault, cancellation, "
+        "lower bill) with the questions to ask the user. Check here first.",
+    ),
+    "draft_call_from_case": (
+        CaseAnswers,
+        "tasks:write",
+        "Create a draft from a case and the user's answers keyed by question. Invalid or "
+        "missing answers come back per question to ask again instead of failing.",
+    ),
     "draft_call_task": (
         Draft,
         "tasks:write",
@@ -571,6 +593,27 @@ async def dispatch(tool, body, state, principal):
             "schema": TaskDocument.model_json_schema(),
             "template": template_document().model_dump(mode="json"),
         }
+    if tool == "list_call_cases":
+        return {
+            "cases": list_cases(body.locale),
+            "answers": "Answer by question key; choice questions take an option value, "
+            "lines questions a list. shared answers may be said when asked, private ones never.",
+        }
+    if tool == "draft_call_from_case":
+        base = blank_document(
+            template_document(),
+            owner_id=_owner_id(state, account),
+            line_id=_default_line(state, account),
+            timezone=body.timezone or "Etc/UTC",
+            locale=body.locale or "en",
+        )
+        try:
+            shaped = apply_case(base, body.case_id, body.answers, body.locale)
+        except KeyError:
+            raise CallError("case_not_found", 404) from None
+        except CaseError as error:
+            return {"saved": False, "fields": error.fields}
+        return _save(state, account, shaped, None, None)
     if tool == "draft_call_task":
         base = blank_document(
             template_document(),

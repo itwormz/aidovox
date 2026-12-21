@@ -94,6 +94,40 @@ def test_brief_lists_questions_and_marks_draft_progress(instance):
     assert any(t["id"] == task["id"] for t in listed)
 
 
+def test_agent_drafts_a_call_from_a_ready_made_case(instance):
+    app, web, _account, _task, _snapshot = instance
+    call = agent(app, web)
+    assert "list_call_cases" in " ".join(call("get_call_brief").json()["workflow"])
+    cases = {case["id"]: case for case in call("list_call_cases", {"locale": "ru"}).json()["cases"]}
+    parcel = cases["parcel_tracking"]
+    assert parcel["title"] == "Где посылка по трек-номеру"
+    assert [q["key"] for q in parcel["questions"][:2]] == ["organization", "phone_number"]
+
+    answers = {"organization": "Example Post", "phone_number": fictional_number(8)}
+    missing = call("draft_call_from_case", {"case_id": "parcel_tracking", "answers": answers})
+    assert missing.status_code == 200
+    assert missing.json() == {
+        "saved": False,
+        "fields": {"tracking": "required", "who": "required", "problem": "required"},
+    }
+
+    answers |= {"tracking": "SY123456789XX", "who": "carrier", "problem": "stuck"}
+    draft = call(
+        "draft_call_from_case",
+        {"case_id": "parcel_tracking", "answers": answers, "locale": "en", "timezone": "Etc/UTC"},
+    ).json()
+    assert draft["saved"] is True, draft
+    doc = draft["task"]["document"]
+    assert doc["metadata"]["tags"] == ["case:parcel_tracking"]
+    assert doc["context"]["facts"] == {"tracking": "SY123456789XX"}
+    assert "open_case" in doc["authority"]["allowed_actions"]
+    assert doc["target"]["phone_number"] == fictional_number(8)
+    assert "questions" in draft["brief"]
+
+    unknown = call("draft_call_from_case", {"case_id": "nothing", "answers": answers})
+    assert unknown.status_code == 404
+
+
 def test_people_listing_never_returns_values(instance):
     app, web, _account, _task, _snapshot = instance
     people = web.get("/api/people").json()
