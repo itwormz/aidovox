@@ -5,8 +5,9 @@ The runtime is split into testable, dependency-injected pieces:
 - ``SpeechSegmenter`` turns a stream of 8 kHz PCM into utterances using a simple
   energy VAD (no external model needed).
 - ``CallRuntime`` handles turn-taking: transcribe an utterance, ask the dialogue
-  for a reply, synthesize it and queue 8 kHz frames for playback. Speaking can be
-  interrupted (barge-in) and the call is bounded by ``max_seconds``.
+  for a reply, synthesize it and queue 8 kHz frames for playback. A reply may also
+  press keypad keys for phone menus. Speaking can be interrupted (barge-in) and
+  the call is bounded by ``max_seconds``.
 - ``AudioSocketServer`` is the asyncio TCP server that speaks the AudioSocket
   protocol to Asterisk and drives one ``CallRuntime`` per connection.
 
@@ -20,11 +21,13 @@ import asyncio
 import json
 import logging
 import math
+import queue
+import re
 import threading
 import time
 from array import array
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 
@@ -48,6 +51,7 @@ MODEL_RATE = 16_000
 DEFAULT_TTS_RATE = 24_000
 SPEECH_RMS = 400.0
 SILENCE_FRAME = b"\x00" * (FRAME_SAMPLES * 2)
+DTMF_KEYS = re.compile(r"[0-9*#]{1,32}")
 
 
 def _rms(samples: array) -> float:
@@ -104,6 +108,11 @@ class SpeechSegmenter:
                 utterances.append(utterance)
         return utterances
 
+    @property
+    def active(self) -> bool:
+        """True while an utterance is being collected."""
+        return self._active
+
     def flush(self) -> array | None:
         if not self._active:
             return None
@@ -142,6 +151,14 @@ class SpeechSegmenter:
 class SpokenReply:
     text: str
     end_call: bool = False
+    dtmf: str = ""
+    # What the other side is: "person", "ivr" or "hold"; empty when unknown.
+    line: str = ""
+    # A remark for the operator only; never spoken.
+    note: str = ""
+
+
+LINE_KINDS = {"person", "ivr", "hold"}
 
 
 class Recording:
@@ -195,6 +212,11 @@ class CallRuntime:
         metric_context: dict | None = None,
         recording: Recording | None = None,
         on_finish: Callable[[list[dict[str, str]]], None] | None = None,
+        translate: Callable[[str, str], str] | None = None,
+        greet_on_answer: bool = True,
+        greeting_wait: float = 2.0,
+        max_hold_seconds: float = 0,
+        hold_alert_seconds: float = 0,
     ):
         self.transcribe = transcribe
         self.reply = reply
@@ -228,10 +250,29 @@ class CallRuntime:
         self.metric_context = metric_context or {}
         self._turn_index = 0
         self._stage = "listening"
+        # Set by the AudioSocket server when the PBX can send keypad tones.
+        self.send_dtmf: Callable[[str], None] | None = None
+        # Operator-only translation; turn index -> {"language", "text"}, -1 is the greeting.
+        self.translate = translate
+        self.translate_to = ""
+        self.translations: dict[int, dict[str, str]] = {}
+        self._translation_jobs: queue.Queue[int | None] | None = None
+        # Outbound calls may reach a menu or a hold queue: listen before the opening line.
+        self.greet_on_answer = greet_on_answer
+        self.greeting_wait = greeting_wait
+        self.greeting_pending = False
+        self.last_utterance_ms = 0
+        self.line = ""
+        self.hold_since: float | None = None
+        self.max_hold_seconds = max_hold_seconds
+        self.hold_alert_seconds = hold_alert_seconds
+        self.end_reason = ""
 
     def start(self, *, drain: bool = True) -> list[bytes]:
         self._started = self.clock()
-        if self.greeting:
+        if self.greeting and not self.greet_on_answer:
+            self.greeting_pending = True
+        elif self.greeting:
             self._stage = "tts"
             try:
                 self._speak(self.greeting)
@@ -255,6 +296,57 @@ class CallRuntime:
         with self._lock:
             self._outgoing.clear()
             self._pending_metrics = None
+        self.close()
+
+    def close(self) -> None:
+        """Release the translation worker once the call is over."""
+        if self._translation_jobs is not None:
+            self._translation_jobs.put(None)
+            self._translation_jobs = None
+
+    def set_translation(self, language: str) -> bool:
+        """Translate every line for the operator into ``language``; empty turns it off."""
+        if language and self.translate is None:
+            return False
+        self.translate_to = language
+        if not language or self.finished:
+            return True
+        if self._translation_jobs is None:
+            self._translation_jobs = queue.Queue()
+            threading.Thread(
+                target=self._translate_lines, args=(self._translation_jobs,), daemon=True
+            ).start()
+        first = -1 if self.greet_on_answer and self.greeting else 0
+        for index in range(first, len(self.turns)):
+            self._translation_jobs.put(index)
+        return True
+
+    def transcript(self) -> list[dict]:
+        """Turns with the operator's translation, if any."""
+        translations = dict(self.translations)
+        return [
+            {**turn, "translation": translations[index]} if index in translations else dict(turn)
+            for index, turn in enumerate(list(self.turns))
+        ]
+
+    def _queue_translation(self, index: int) -> None:
+        if self.translate_to and self._translation_jobs is not None:
+            self._translation_jobs.put(index)
+
+    def _translate_lines(self, jobs: queue.Queue[int | None]) -> None:
+        while (index := jobs.get()) is not None:
+            language = self.translate_to
+            done = self.translations.get(index)
+            text = self.greeting if index < 0 else self.turns[index]["text"]
+            if not language or not text or (done and done["language"] == language):
+                continue
+            try:
+                translated = (self.translate(text, language) or "").strip()
+            except Exception as error:  # a failed translation must never affect the call
+                logger.warning("Could not translate a call line: %s", type(error).__name__)
+                continue
+            if translated:
+                self.translations[index] = {"language": language, "text": translated}
 
     @property
     def next_turn(self) -> int:
@@ -267,6 +359,42 @@ class CallRuntime:
         if language not in self.languages:
             return False
         self.language = language
+        return True
+
+    def greet(self) -> None:
+        """Speak the pending opening line as its own agent turn."""
+        if not self.greeting_pending or not self.greeting:
+            return
+        self.greeting_pending = False
+        self.turns.append({"role": "agent", "text": self.greeting, "turn": self._turn_index})
+        self._queue_translation(len(self.turns) - 1)
+        if self.on_turn is not None:
+            self.on_turn(self.turns[-1])
+        self._stage = "tts"
+        try:
+            self._speak(self.greeting)
+        finally:
+            self._stage = "listening"
+
+    def set_line(self, line: str) -> None:
+        """Track what answers the call; hold time counts from the first hold reply."""
+        if line not in LINE_KINDS:
+            return
+        self.line = line
+        if line != "hold":
+            self.hold_since = None
+        elif self.hold_since is None:
+            self.hold_since = self.clock()
+
+    @property
+    def hold_seconds(self) -> int:
+        return int(self.clock() - self.hold_since) if self.hold_since is not None else 0
+
+    def press(self, keys: str) -> bool:
+        """Send keypad tones to the other side of the call."""
+        if self.send_dtmf is None or self.finished or not DTMF_KEYS.fullmatch(keys):
+            return False
+        self.send_dtmf(keys)
         return True
 
     def record_request(self, messages: list[dict[str, str]]) -> None:
@@ -286,6 +414,18 @@ class CallRuntime:
             "language": self.language,
             "languages": self.languages,
             "recording": self.recording is not None,
+            "keypad": self.send_dtmf is not None,
+            "translation": self.translate_to,
+            "line": self.line,
+            "hold_seconds": self.hold_seconds,
+            "hold_alert": bool(
+                self.hold_alert_seconds
+                and self.hold_since is not None
+                and self.hold_seconds >= self.hold_alert_seconds
+            ),
+            "greeting_pending": self.greeting_pending,
+            "end_reason": self.end_reason,
+            "translation_available": self.translate is not None,
             "paused": self.paused,
             "finished": self.finished,
             "speaking": bool(self._outgoing),
@@ -308,6 +448,18 @@ class CallRuntime:
         elapsed = self.clock() - (self._started if self._started is not None else self.clock())
         if elapsed >= self.max_seconds:
             self.finished = True
+        if self.max_hold_seconds and self.hold_seconds >= self.max_hold_seconds:
+            logger.info("Ending the call after the scenario's hold limit")
+            self.end_reason = "hold_limit"
+            self.stop()
+            return
+        if (
+            self.greeting_pending
+            and not self.turns
+            and not self.segmenter.active
+            and elapsed >= self.greeting_wait
+        ):
+            self.greet()  # nobody spoke after answering: open the conversation
         if not self.barge_in and (self._outgoing or self.clock() < self._echo_until):
             return  # speaking: drop incoming so the agent's own audio cannot interrupt it
         samples = array("h")
@@ -368,19 +520,40 @@ class CallRuntime:
         transcribed = self.clock()
         if not text:
             return
-        self.turns.append({"role": "user", "text": text})
+        number = self._turn_index + 1
+        user = {"role": "user", "text": text, "turn": number}
+        self.turns.append(user)
+        self._queue_translation(len(self.turns) - 1)
+        self.last_utterance_ms = round(len(utterance) * 1000 / self.sample_rate)
         self._stage = "llm"
         reply = self.reply(text)
         replied = self.clock()
         answer = ((reply.text if isinstance(reply, SpokenReply) else reply) or "").strip()
-        if not answer:
+        spoken = reply if isinstance(reply, SpokenReply) else SpokenReply(answer)
+        keys, note = spoken.dtmf, spoken.note.strip()
+        if spoken.line in LINE_KINDS:
+            user["line"] = spoken.line
+            self.set_line(spoken.line)
+        if not answer and not keys and not note:
             return
-        self.turns.append({"role": "agent", "text": answer})
+        agent = {"role": "agent", "text": answer, "turn": number}
+        if keys:
+            agent["dtmf"] = keys
+        if note:
+            agent["note"] = note
+        self.turns.append(agent)
+        self._queue_translation(len(self.turns) - 1)
         if self.on_turn is not None:
             self.on_turn(self.turns[-2])
             self.on_turn(self.turns[-1])
-        self._stage = "tts"
         self._turn_index += 1
+        if keys and not self.press(keys):
+            logger.warning("Keypad tones are unavailable for this call")
+        if not answer:
+            return
+        if answer == self.greeting:
+            self.greeting_pending = False
+        self._stage = "tts"
         self._speak(
             answer,
             metrics={
@@ -474,6 +647,12 @@ class RuntimeRegistry:
             return runtime.switch_language(text)
         elif action == "coach":
             runtime.coach(text)
+        elif action == "translate":
+            return runtime.set_translation(text)
+        elif action == "dtmf":
+            if not runtime.press(text):
+                return False
+            runtime.coach(f"The operator pressed {text} on the keypad.")
         else:
             return False
         return True
@@ -491,6 +670,7 @@ class AudioSocketServer:
         read_timeout: float = 30.0,
         frame_interval: float = 0.02,
         registry: RuntimeRegistry | None = None,
+        dtmf_sender: Callable[[str, str], Awaitable[None]] | None = None,
     ):
         self.host = host
         self.port = port
@@ -498,6 +678,7 @@ class AudioSocketServer:
         self.read_timeout = read_timeout
         self.frame_interval = frame_interval
         self.registry = registry
+        self.dtmf_sender = dtmf_sender
         self._server: asyncio.AbstractServer | None = None
 
     async def start(self) -> None:
@@ -512,6 +693,24 @@ class AudioSocketServer:
     @property
     def sockets(self) -> list:
         return list(self._server.sockets) if self._server else []
+
+    def _keypad(self, key: str, loop: asyncio.AbstractEventLoop) -> Callable[[str], None]:
+        """Queue key presses on the server loop; one sequence at a time per call."""
+        lock = asyncio.Lock()
+        sender = self.dtmf_sender
+
+        async def send(keys: str) -> None:
+            async with lock:
+                await sender(key, keys)
+
+        def report(future) -> None:
+            if not future.cancelled() and future.exception() is not None:
+                logger.warning("Could not send keypad tones: %s", future.exception())
+
+        def queue(keys: str) -> None:
+            asyncio.run_coroutine_threadsafe(send(keys), loop).add_done_callback(report)
+
+        return queue
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         session = MediaSession()
@@ -544,6 +743,8 @@ class AudioSocketServer:
             return
         buffer = FrameBuffer()
         key = session.uuid or f"session-{id(session)}"
+        if self.dtmf_sender is not None and session.uuid:
+            runtime.send_dtmf = self._keypad(key, asyncio.get_running_loop())
         if self.registry is not None:
             self.registry.register(key, runtime)
         closing = asyncio.Event()
@@ -610,6 +811,7 @@ class AudioSocketServer:
                 await sender_task
             if self.registry is not None:
                 self.registry.drop(key)
+            runtime.close()
             if runtime.on_finish is not None and (runtime.turns or runtime.recording):
                 try:
                     runtime.on_finish(runtime.turns)

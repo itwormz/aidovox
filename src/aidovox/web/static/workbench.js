@@ -87,7 +87,7 @@ const messages = {
     field: "Поле", amount: "Сумма для проверки лимита", currency: "Валюта", sendTurn: "Отправить реплику и проверить решение",
     result: "Результат прогона", resultHelp: "Это отчёт о проверенных ветках. Он не доказывает достижение цели настоящего звонка. У каждого важного значения есть собственный статус и ссылки на доказательства, если они собраны.",
     backTasks: "К сценариям", open: "Открыть", noTasks: "Сценариев пока нет.", taskRevision: "версия", taskConfirmed: "Готов к звонку", taskDraft: "Черновик", taskNoTarget: "Получатель не указан", noRuns: "История пока пуста.",
-    realCallTranscript: "Расшифровка звонка", transcriptCallee: "Собеседник", transcriptAgent: "AidoVox",
+    realCallTranscript: "Расшифровка звонка", transcriptCallee: "Собеседник", transcriptAgent: "AidoVox", keypadPressed: "Нажаты кнопки", keypad: "Кнопки телефона", agentNote: "Заметка помощника", lineIvr: "автоответчик", lineHold: "ожидание на линии", holdAlert: "Долго ждём на линии — проверьте звонок.",
     deleteTranscript: "Удалить расшифровку", confirmDeleteTranscript: "Удалить расшифровку этого звонка?",
     saved: "Версия сохранена. Выполните проверку заново.", valid: "Сценарий проверен. Можно открыть preflight.", invalid: "Исправьте указанные поля.",
     unsaved: "Есть несохранённые изменения. Сначала сохраните их.", error: "Действие не выполнено", lost: "Соединение потеряно. Автоматическая повторная проверка состояния…",
@@ -256,7 +256,7 @@ const messages = {
     field: "Field", amount: "Amount to check against limit", currency: "Currency", sendTurn: "Submit message and check decision",
     result: "Simulation result", resultHelp: "This reports tested branches, not success in a real call. Each important value has its own status and links to evidence when collected.",
     backTasks: "Back to scenarios", open: "Open", noTasks: "No scenarios yet.", taskRevision: "revision", taskConfirmed: "Ready to call", taskDraft: "Draft", taskNoTarget: "No recipient yet", noRuns: "No calls or simulations yet.",
-    realCallTranscript: "Call transcript", transcriptCallee: "Callee", transcriptAgent: "AidoVox",
+    realCallTranscript: "Call transcript", transcriptCallee: "Callee", transcriptAgent: "AidoVox", keypadPressed: "Pressed keys", keypad: "Phone keypad", agentNote: "Assistant note", lineIvr: "automated menu", lineHold: "on hold", holdAlert: "A long hold — check the call.",
     deleteTranscript: "Delete transcript", confirmDeleteTranscript: "Delete this call transcript?",
     saved: "Revision saved. Validate it again.", valid: "Scenario validated. Preflight review is available.", invalid: "Fix the listed fields.",
     unsaved: "There are unsaved changes. Save them first.", error: "Action failed", lost: "Connection lost. Retrying state refresh…",
@@ -978,6 +978,19 @@ function disclosureItem(doc, type, ref) {
     if (ref.startsWith(prefix)) return catalog[type].find(item => item.person_id === doc.participants?.[role]?.person_profile_id && item.reference_key === ref.slice(prefix.length));
   }
   return null;
+}
+
+// A transcript turn as text; key presses and the assistant's note follow what was said.
+function turnText(turn) {
+  return [turn.text, turn.dtmf && `${t("keypadPressed")} ${turn.dtmf}`, turn.note && `${t("agentNote")}: ${turn.note}`]
+    .filter(Boolean).join(" · ") || "—";
+}
+
+// Who spoke; the other side may be a menu or a hold queue rather than a person.
+function speakerLabel(turn) {
+  if (turn.role === "agent") return t("transcriptAgent");
+  const kind = {ivr: "lineIvr", hold: "lineHold"}[turn.line];
+  return kind ? `${t("transcriptCallee")} · ${t(kind)}` : t("transcriptCallee");
 }
 
 function summaryLine(parent, label, value) {
@@ -2418,8 +2431,8 @@ async function openCallTranscript(id,item) {
   for (const turn of turns) {
     const row = document.createElement("li");
     const speaker = document.createElement("strong");
-    speaker.textContent = t(turn.role === "agent" ? "transcriptAgent" : "transcriptCallee");
-    row.append(speaker, ` · ${turn.text}`);
+    speaker.textContent = speakerLabel(turn);
+    row.append(speaker, ` · ${turnText(turn)}`);
     list.append(row);
   }
   const remove = document.createElement("button");

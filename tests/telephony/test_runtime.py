@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from array import array
 
 import pytest
@@ -19,6 +20,7 @@ from aidovox.telephony.runtime import (
     CallRuntime,
     RuntimeRegistry,
     SpeechSegmenter,
+    SpokenReply,
     pcm16_to_wav,
 )
 
@@ -249,3 +251,296 @@ def test_voice_call_runtime_applies_disclosure_guard():
     runtime = VoiceCallRuntime(FakeVoice(), "account", guard=Guard()).factory(None)
     runtime.push(to_bytes(speech(20) + silence(40)))
     assert runtime.turns[-1]["text"] == "[скрыто]"
+
+
+def test_call_runtime_presses_keys_without_speaking():
+    sent: list[str] = []
+    runtime = make_runtime(reply=lambda _: SpokenReply("", dtmf="2"))
+    runtime.send_dtmf = sent.append
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert sent == ["2"]
+    assert runtime.turns[-1] == {"role": "agent", "text": "", "dtmf": "2", "turn": 1}
+    assert runtime.poll() == []
+
+
+def test_call_runtime_speaks_after_pressing_keys():
+    sent: list[str] = []
+    runtime = make_runtime(reply=lambda _: SpokenReply("One moment.", dtmf="12#"))
+    runtime.send_dtmf = sent.append
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert sent == ["12#"] and runtime.poll()
+
+
+def test_call_runtime_listens_when_the_reply_is_empty():
+    runtime = make_runtime(reply=lambda _: SpokenReply(""))
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.turns == [{"role": "user", "text": "hello", "turn": 1}]
+    assert runtime.poll() == []
+
+
+def test_call_runtime_rejects_keys_without_a_pbx_or_with_bad_input():
+    runtime = make_runtime()
+    assert runtime.press("1") is False
+    sent: list[str] = []
+    runtime.send_dtmf = sent.append
+    assert runtime.press("1a") is False and runtime.press("") is False
+    assert runtime.press("*9#") is True and sent == ["*9#"]
+    runtime.stop()
+    assert runtime.press("1") is False
+
+
+def test_runtime_registry_presses_keys_for_the_operator():
+    sent: list[str] = []
+    runtime = make_runtime()
+    registry = RuntimeRegistry()
+    registry.register("call-1", runtime)
+    assert registry.control("call-1", "dtmf", "3") is False
+    runtime.send_dtmf = sent.append
+    assert registry.control("call-1", "dtmf", "3") is True
+    assert sent == ["3"]
+    assert runtime.coach_notes == ["The operator pressed 3 on the keypad."]
+    assert runtime.status()["keypad"] is True
+
+
+def test_audiosocket_server_sends_keys_for_its_call():
+    sent: list[tuple[str, str]] = []
+    call_id = bytes(range(16))
+
+    async def dtmf_sender(channel: str, keys: str) -> None:
+        sent.append((channel, keys))
+
+    def factory(_session) -> CallRuntime:
+        return make_runtime(reply=lambda _: SpokenReply("", dtmf="1#"))
+
+    async def scenario() -> None:
+        server = AudioSocketServer(
+            "127.0.0.1", 0, factory, registry=RuntimeRegistry(), dtmf_sender=dtmf_sender
+        )
+        await server.start()
+        port = server.sockets[0].getsockname()[1]
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(encode_frame(TYPE_UUID, call_id))
+        writer.write(encode_frame(TYPE_PCM_8K, to_bytes(speech(20) + silence(40))))
+        await writer.drain()
+        for _ in range(100):
+            if sent:
+                break
+            await asyncio.sleep(0.02)
+        writer.write(encode_frame(TYPE_TERMINATE))
+        await writer.drain()
+        writer.close()
+        await server.stop()
+
+    asyncio.run(scenario())
+    assert sent == [(call_id.hex(), "1#")]
+
+
+class KeypadVoice(FakeVoice):
+    def __init__(self, replies: list[str]) -> None:
+        super().__init__()
+        self.replies = iter(replies)
+
+    def chat(self, _account: str, messages: list[dict[str, str]]) -> str:
+        self.messages.append(messages)
+        return next(self.replies)
+
+
+def test_voice_call_runtime_presses_keys_within_the_limit():
+    replies = [json.dumps({"text": "", "dtmf": str(n)}) for n in range(1, 5)]
+    voice = KeypadVoice(replies)
+    runtime = VoiceCallRuntime(voice, "account").factory(None)
+    sent: list[str] = []
+    runtime.send_dtmf = sent.append
+    for _ in replies:
+        runtime.push(to_bytes(speech(20) + silence(40)))
+    # Calls without a scenario allow three menu choices.
+    assert sent == ["1", "2", "3"]
+    assert '"dtmf"' in voice.messages[0][0]["content"]
+    assert {"role": "assistant", "content": '{"text": "", "dtmf": "1"}'} in voice.messages[-1]
+
+
+def test_voice_call_runtime_ignores_malformed_or_protected_keys():
+    class Guard:
+        def apply(self, text: str) -> str:
+            return text.replace("12345678", "[скрыто]")
+
+    voice = KeypadVoice(['{"text": "", "dtmf": "1 2"}', '{"text": "", "dtmf": "12345678#"}'])
+    runtime = VoiceCallRuntime(voice, "account", guard=Guard()).factory(None)
+    sent: list[str] = []
+    runtime.send_dtmf = sent.append
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert sent == []
+
+
+def wait_for(condition, timeout: float = 2.0) -> None:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.01)
+
+
+def test_call_runtime_translates_lines_for_the_operator():
+    calls: list[tuple[str, str]] = []
+
+    def translate(text: str, language: str) -> str:
+        calls.append((text, language))
+        return f"{language}:{text}"
+
+    runtime = make_runtime(greeting="welcome", translate=translate)
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.status()["translation_available"] is True
+    assert runtime.set_translation("ru") is True
+    wait_for(lambda: len(runtime.translations) == 3)
+    assert runtime.translations[-1] == {"language": "ru", "text": "ru:welcome"}
+    assert [turn["translation"]["text"] for turn in runtime.transcript()] == ["ru:hello", "ru:hi"]
+    # Lines after enabling are translated as they arrive.
+    runtime.poll()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    wait_for(lambda: len(runtime.translations) == 5)
+    # A new language replaces old translations; turning it off keeps the call going.
+    runtime.set_translation("es")
+    wait_for(lambda: all(t["language"] == "es" for t in runtime.translations.values()))
+    assert runtime.set_translation("") is True and runtime.status()["translation"] == ""
+    assert "translation" not in runtime.turns[0]
+    runtime.stop()
+
+
+def test_call_runtime_translation_failures_never_break_the_call():
+    def translate(text: str, _language: str) -> str:
+        raise RuntimeError("provider down")
+
+    runtime = make_runtime(translate=translate)
+    assert make_runtime().set_translation("ru") is False
+    runtime.set_translation("ru")
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert [turn["role"] for turn in runtime.turns] == ["user", "agent"]
+    runtime.stop()
+    assert runtime.translations == {}
+
+
+def test_voice_call_runtime_translates_only_other_languages():
+    voice = KeypadVoice(["Здравствуйте, чем могу помочь?"])
+    runtime = VoiceCallRuntime(voice, "account").factory(None)
+    assert runtime.translate("Good morning, how can I help you today?", "en") == (
+        "Good morning, how can I help you today?"
+    )
+    assert voice.messages == []
+    assert runtime.translate("Buenos días, ¿en qué puedo ayudarle hoy?", "ru") == (
+        "Здравствуйте, чем могу помочь?"
+    )
+    instruction, line = voice.messages[0]
+    assert "into Russian" in instruction["content"]
+    assert line == {"role": "user", "content": "Buenos días, ¿en qué puedo ayudarle hoy?"}
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_call_runtime_opens_after_silence_when_nobody_speaks():
+    clock = Clock()
+    runtime = make_runtime(greeting="welcome", greet_on_answer=False, clock=clock)
+    assert runtime.start() == [] and runtime.greeting_pending
+    runtime.push(to_bytes(silence(10)))
+    assert runtime.poll() == []
+    clock.now = 2.5
+    runtime.push(to_bytes(silence(1)))
+    assert runtime.turns == [{"role": "agent", "text": "welcome", "turn": 0}]
+    assert runtime.poll() and not runtime.greeting_pending
+
+
+def test_call_runtime_keeps_listening_to_a_menu_instead_of_greeting():
+    clock = Clock()
+    runtime = make_runtime(
+        greeting="welcome",
+        greet_on_answer=False,
+        clock=clock,
+        reply=lambda _: SpokenReply("", line="ivr"),
+    )
+    runtime.start()
+    runtime.push(to_bytes(speech(150) + silence(40)))
+    clock.now = 10
+    runtime.push(to_bytes(silence(40)))
+    assert runtime.greeting_pending and runtime.poll() == []
+    assert runtime.turns == [{"role": "user", "text": "hello", "turn": 1, "line": "ivr"}]
+
+
+def test_call_runtime_tracks_hold_and_ends_at_the_scenario_limit():
+    clock = Clock()
+    lines = iter(["hold", "hold", "person"])
+    runtime = make_runtime(
+        clock=clock,
+        reply=lambda _: SpokenReply("", line=next(lines), note="waiting for billing"),
+        hold_alert_seconds=60,
+        max_hold_seconds=120,
+    )
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.status()["line"] == "hold" and runtime.turns[-1]["note"] == "waiting for billing"
+    clock.now = 70
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.status()["hold_seconds"] == 70 and runtime.status()["hold_alert"] is True
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.status()["hold_seconds"] == 0 and runtime.status()["hold_alert"] is False
+
+    held = make_runtime(
+        clock=clock, reply=lambda _: SpokenReply("", line="hold"), max_hold_seconds=120
+    )
+    held.start()
+    held.push(to_bytes(speech(20) + silence(40)))
+    clock.now = 200
+    held.push(to_bytes(silence(1)))
+    assert held.finished and held.status()["end_reason"] == "hold_limit"
+
+
+class MenuVoice(KeypadVoice):
+    def __init__(self, transcripts: list[str], replies: list[str]) -> None:
+        super().__init__(replies)
+        self.transcripts = iter(transcripts)
+
+    def transcribe(self, _account: str, _audio: bytes) -> str:
+        return next(self.transcripts)
+
+
+def test_voice_call_runtime_opens_at_once_for_a_short_hello():
+    voice = MenuVoice(["Hello?"], [])
+    runtime = VoiceCallRuntime(voice, "account", greeting="Good morning.").factory(None)
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert voice.messages == []
+    assert runtime.turns[-1]["text"] == "Good morning." and not runtime.greeting_pending
+    assert runtime.turns[0]["line"] == "person"
+
+
+def test_voice_call_runtime_walks_a_menu_then_greets_the_person():
+    voice = MenuVoice(
+        ["Welcome. For billing press 1, for support press 2.", "Hello, support, Anna speaking."],
+        [
+            json.dumps({"text": "", "dtmf": "2", "line": "ivr", "note": "Support fits the goal."}),
+            json.dumps({"text": "Hi Anna!", "line": "person"}),
+        ],
+    )
+    runtime = VoiceCallRuntime(voice, "account", greeting="Good morning.").factory(None)
+    sent: list[str] = []
+    runtime.send_dtmf = sent.append
+    runtime.start()
+    runtime.push(to_bytes(speech(150) + silence(40)))
+    assert sent == ["2"] and runtime.greeting_pending
+    assert runtime.turns[-1]["note"] == "Support fits the goal."
+    assert "opening line has not been spoken" in voice.messages[0][-1]["content"]
+    assert '"line"' in voice.messages[0][0]["content"]
+    runtime.push(to_bytes(speech(150) + silence(40)))
+    # The configured opening is spoken verbatim, not the model's improvised text.
+    assert runtime.turns[-1]["text"] == "Good morning." and not runtime.greeting_pending
+    assert [turn.get("line") for turn in runtime.turns if turn["role"] == "user"] == [
+        "ivr",
+        "person",
+    ]

@@ -6,6 +6,29 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Phone menus (IVR): the assistant presses keys (DTMF) within the scenario's
+  navigation limit and preferred options, and stays silent while a menu lists
+  its options.
+- A phone keypad in the live call view for pressing keys by hand.
+- Editable menu and keypad instructions in Settings → Assistant.
+- The model marks who answered (a person, an automated menu or a hold). Without
+  preferred menu options it picks one itself and explains the choice in an
+  assistant note in the transcript.
+- Holds and transfers: the assistant waits silently, shows the hold time, warns
+  the operator after the scenario's notice time and ends the call at the
+  scenario's maximum hold.
+- Live translation of the call for the operator, with an editable instruction.
+
+### Changed
+
+- The opening line waits for the other side: a short "Hello?" gets it at once,
+  two seconds of silence start it, and after a menu or a hold it is spoken
+  when a person answers.
+- Saved transcripts include the opening line only once it was spoken, and each
+  turn carries its number.
+
 ## [0.0.2] - 2026-12-20
 
 ### Security

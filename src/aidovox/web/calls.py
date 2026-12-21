@@ -13,12 +13,13 @@ from ..calls.prompts import DEFAULTS, Prompts, load_prompts
 from ..calls.voice_runtime import LANGUAGE_NAMES, transcript_language
 from ..tasks.schema import TaskDocument
 from ..tasks.store import TaskConflictError, TaskNotFoundError, TaskValidationError
+from ..telephony.runtime import DTMF_KEYS
 
 
 class ControlBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["pause", "resume", "stop", "coach", "language"]
+    action: Literal["pause", "resume", "stop", "coach", "language", "dtmf", "translate"]
     text: str = ""
 
 
@@ -165,9 +166,11 @@ def build_calls_router() -> APIRouter:
                 calls.append(
                     {
                         "key": key,
-                        "greeting": runtime.greeting,
+                        # A deferred opening line appears among the turns once spoken.
+                        "greeting": runtime.greeting if runtime.greet_on_answer else None,
+                        "greeting_translation": runtime.translations.get(-1),
                         **runtime.status(),
-                        "messages": list(runtime.turns),
+                        "messages": runtime.transcript(),
                         "prompt": runtime.view_prompt(),
                         "last_request": runtime.last_request,
                         "notes": runtime.coach_notes,
@@ -301,6 +304,14 @@ def build_calls_router() -> APIRouter:
             raise HTTPException(403)
         if body.action == "coach" and not body.text.strip():
             raise HTTPException(status_code=422, detail={"code": "text_required"})
+        if body.action == "translate" and body.text and body.text not in LANGUAGE_NAMES:
+            raise HTTPException(status_code=422, detail={"code": "invalid_language"})
+        if body.action == "dtmf":
+            if not DTMF_KEYS.fullmatch(body.text):
+                raise HTTPException(status_code=422, detail={"code": "invalid_dtmf"})
+            runtime = request.app.state.runtime_registry.get(key)
+            if runtime is not None and runtime.send_dtmf is None:
+                raise HTTPException(status_code=409, detail={"code": "keypad_unavailable"})
         if not request.app.state.runtime_registry.control(key, body.action, body.text):
             raise HTTPException(status_code=404, detail={"code": "call_not_found"})
         return {"key": key, "action": body.action}

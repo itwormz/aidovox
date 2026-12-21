@@ -2022,3 +2022,27 @@ button.ui-select.ui-invalid {
 #workspace .section-fields > label.wide {
   grid-column: 1 / -1;
 }
+
+/* Live call → phone keypad */
+#live-keypad { display: grid; gap: var(--s-2); }
+#live-keypad .keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 56px);
+  gap: var(--s-2);
+}
+#live-keypad .keypad button {
+  min-height: 44px;
+  padding: 0;
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Live call → operator translation under the original line */
+#live-translate { display: grid; gap: var(--s-2); }
+#live-text p small.translation {
+  display: block;
+  margin-top: var(--s-1);
+  padding-left: var(--s-2);
+  border-left: 2px solid var(--accent);
+  font-size: var(--text-sm);
+}

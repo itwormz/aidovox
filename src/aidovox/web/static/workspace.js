@@ -581,16 +581,19 @@ window.Workspace = (() => {
       tr("Шаблоны и протокол ответа", "Templates and response format"),
       info(
         tr(
-          "Сохраните переменные в фигурных скобках и поля text и end_call. Строки с пустыми переменными пропускаются.",
-          "Keep the placeholders and text and end_call fields. Lines with empty placeholders are omitted.",
+          "Сохраните переменные в фигурных скобках и поля text, end_call и dtmf. Строки с пустыми переменными пропускаются.",
+          "Keep the placeholders and the text, end_call and dtmf fields. Lines with empty placeholders are omitted.",
         ),
       ),
     );
     for (const [key, ru, en] of [
       ["scenario", "Инструкции сценария", "Scenario instructions"],
       ["turn", "Формат и завершение", "Format and ending"],
+      ["ivr", "Голосовое меню и кнопки", "Phone menus and keypad"],
+      ["hold", "Кто на линии и ожидание", "Who answered and holds"],
       ["language", "Язык ответа", "Response language"],
       ["coach", "Подсказка оператора", "Operator note"],
+      ["translate", "Перевод для оператора", "Operator translation"],
       ["fallback", "Без сценария", "Without scenario"],
       ["loopback", "Проверка голоса", "Voice test"],
     ])
@@ -636,8 +639,11 @@ window.Workspace = (() => {
         const missing = expected.filter((key) => !values.scenario.includes(key));
         for (const [key, required] of [
           ["turn", ["text", "end_call"]],
+          ["ivr", ["dtmf", "{attempts}", "{departments}"]],
+          ["hold", ['"line"', '"hold"']],
           ["language", ["{language}"]],
           ["coach", ["{note}"]],
+          ["translate", ["{language}"]],
         ])
           for (const keyName of required) if (!values[key].includes(keyName)) missing.push(keyName);
         if (missing.length) {
@@ -1098,7 +1104,15 @@ window.Workspace = (() => {
       return;
     }
     const state =
-      (c.paused ? tr("На паузе", "Paused") : tr("Идёт разговор", "On a call")) +
+      (c.paused
+        ? tr("На паузе", "Paused")
+        : c.greeting_pending
+          ? tr("Слушаем, кто ответил", "Listening to who answered")
+          : c.line === "ivr"
+            ? tr("Проходим голосовое меню", "In a phone menu")
+            : c.line === "hold"
+              ? (c.hold_alert ? "⚠ " : "") + tr("Ждём на линии ", "On hold ") + fmt(c.hold_seconds)
+              : tr("Идёт разговор", "On a call")) +
       " · " +
       fmt(c.elapsed) +
       (c.recording ? tr(" · Идёт запись", " · Recording") : "");
@@ -1140,13 +1154,15 @@ window.Workspace = (() => {
     if (!live) return;
     $("send-tip").disabled = false;
     const text = $("live-text");
-    const marker = [c.key, c.messages.length, language].join();
+    const translated = c.messages.filter((m) => m.translation).length + !!c.greeting_translation;
+    const marker = [c.key, c.messages.length, translated, c.translation, language].join();
     if (text.dataset.marker !== marker || !text.children.length) {
       text.dataset.marker = marker;
       text.replaceChildren(node("h2", tr("Разговор", "Conversation")));
-      if (c.greeting) summaryLine(text, t("transcriptAgent"), c.greeting);
+      if (c.greeting)
+        transcriptLine(text, t("transcriptAgent"), { text: c.greeting, translation: c.greeting_translation }, c);
       for (const line of c.messages)
-        summaryLine(text, t(line.role === "agent" ? "transcriptAgent" : "transcriptCallee"), line.text);
+        transcriptLine(text, speakerLabel(line), line, c);
     }
     const policy = $("live-policy");
     if (policy.dataset.key !== c.key || policy.dataset.lang !== c.language) {
@@ -1165,6 +1181,8 @@ window.Workspace = (() => {
         select.onchange = () => run(() => control(c, "language", select.value));
       }
     }
+    drawTranslation(c);
+    drawKeypad(c);
     const value = [c.prompt, ...(c.notes || [])].join("\n\n");
     if (policy.querySelector("pre")?.textContent === value) return;
     const previouslyOpen = policy.querySelector("details")?.open;
@@ -1176,6 +1194,57 @@ window.Workspace = (() => {
     pop.open = previouslyOpen;
     policy.append(pop);
   }
+  // The operator's own reading aid; the other side never hears it.
+  function transcriptLine(parent, label, line, c) {
+    summaryLine(parent, label, turnText(line));
+    const version = line.translation;
+    if (c.translation && version?.language === c.translation && version.text !== line.text)
+      parent.lastChild.append(node("small", version.text, "translation"));
+  }
+  const translationAsked = new Set();
+  function drawTranslation(c) {
+    const box = $("live-translate");
+    box.hidden = !c.translation_available;
+    if (!c.translation_available) return;
+    const wanted = localStorage.getItem("aidovox_translation") || "";
+    if (wanted && !c.translation && !translationAsked.has(c.key)) {
+      translationAsked.add(c.key);
+      run(() => control(c, "translate", wanted));
+    }
+    const signature = [c.key, c.translation, language].join();
+    if (box.dataset.signature === signature) return;
+    box.dataset.signature = signature;
+    box.replaceChildren();
+    const select = pickerControl(box, "live-translation", tr("Перевод для вас", "Translation for you"));
+    options(select, [["", tr("Выключен", "Off")], ...Object.entries(langs)], c.translation);
+    select.onchange = () =>
+      run(() => {
+        localStorage.setItem("aidovox_translation", select.value);
+        return control(c, "translate", select.value);
+      });
+    box.append(
+      info(
+        tr(
+          "Видите только вы. Реплики на другом языке переводятся отдельными запросами к модели.",
+          "Only you see it. Lines in another language are translated with separate model requests.",
+        ),
+      ),
+    );
+  }
+  function drawKeypad(c) {
+    const pad = $("live-keypad");
+    pad.hidden = !c.keypad;
+    const signature = [c.key, c.keypad, language].join();
+    if (pad.dataset.signature === signature) return;
+    pad.dataset.signature = signature;
+    const keys = node("div", null, "keypad");
+    for (const key of "123456789*0#") {
+      const press = button(key, () => control(c, "dtmf", key));
+      press.setAttribute("aria-label", t("keypad") + " " + key);
+      keys.append(press);
+    }
+    pad.replaceChildren(node("label", t("keypad")), keys);
+  }
   $("send-tip").onclick = () =>
     run(async () => {
       const txt = $("live-tip");
@@ -1184,12 +1253,18 @@ window.Workspace = (() => {
       if (c) await control(c, "coach", txt.value);
       txt.value = "";
     });
+  const holdAlerted = new Set();
   async function poll() {
     if (loading || !csrf || document.hidden || !administrator) return;
     loading = true;
     try {
       const data = await api(root);
       active = data.calls;
+      for (const c of active)
+        if (c.hold_alert && !holdAlerted.has(c.key)) {
+          holdAlerted.add(c.key);
+          note("holdAlert");
+        }
       drawDial(data.dial);
       drawLive();
     } catch (error) {
@@ -1330,8 +1405,7 @@ window.Workspace = (() => {
       info(new Date(r.timestamp * 1000).toLocaleString(language)),
     );
     if (match) {
-      for (const line of match.slice(2 * r.turn - 2, 2 * r.turn))
-        summaryLine(transcript, t(line.role === "agent" ? "transcriptAgent" : "transcriptCallee"), line.text);
+      for (const line of match.filter((m) => m.turn === r.turn)) summaryLine(transcript, speakerLabel(line), turnText(line));
     } else transcript.append(button(t("callHistory"), loadHistory));
     const last = active.find((c) => c.key === key)?.last_request;
     if (last?.turn === r.turn)
