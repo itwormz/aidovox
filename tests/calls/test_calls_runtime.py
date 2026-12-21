@@ -93,17 +93,19 @@ def test_runtime_supervision_api(calls):
     from concurrent.futures import Future
 
     from aidovox.telephony.ami import DtmfError
+    from aidovox.telephony.runtime import KeypadJob
 
-    def rejected(keys: str) -> Future:
+    def rejected(keys: str) -> KeypadJob:
         future: Future = Future()
         future.set_exception(DtmfError(""))
-        return future
+        return KeypadJob(keys, future)
 
     runtime.send_dtmf = rejected
     failed = client.post(keypad, json={"action": "dtmf", "text": "5"})
     assert failed.status_code == 502 and failed.json()["detail"] == {
         "code": "dtmf_failed",
         "sent": "",
+        "uncertain": "",
     }
     runtime.send_dtmf = sent.append
 
@@ -134,6 +136,37 @@ def test_runtime_supervision_api(calls):
         time.sleep(0.01)
     else:
         pytest.fail("a closed operator connection kept the takeover")
+
+    def until(check) -> None:
+        for _ in range(200):
+            if check():
+                return
+            time.sleep(0.01)
+        pytest.fail("the live connection did not settle")
+
+    live = "/api/calls/runtime/call-1/live"
+    # The controlling tab closes before its first microphone frame; a listener stays.
+    with client.websocket_connect(live, headers=origin) as listener:
+        with client.websocket_connect(live, headers=origin) as operator:
+            operator.send_text("mic:on")
+            until(lambda: runtime.mic_owner is not None)
+            runtime.set_takeover(True)
+        until(lambda: not runtime.takeover)
+        assert listener is not None
+    # A tab that spoke in an earlier takeover does not end another operator's takeover.
+    with client.websocket_connect(live, headers=origin) as second:
+        with client.websocket_connect(live, headers=origin) as first:
+            first.send_text("mic:on")
+            until(lambda: runtime.mic_owner is not None)
+            runtime.set_takeover(True)
+            first.send_bytes(b"\x01\x00" * 160)
+            runtime.set_takeover(False)
+            second.send_text("mic:on")
+            until(lambda: runtime.mic_owner is not None)
+            runtime.set_takeover(True)
+        time.sleep(0.1)
+        assert runtime.takeover is True  # the first tab closed; the second still speaks
+    until(lambda: not runtime.takeover)
     for url, headers in [
         ("/api/calls/runtime/call-1/live", {"origin": "http://elsewhere.example"}),
         ("/api/calls/runtime/call-1/live", {}),
@@ -302,7 +335,7 @@ def test_real_audio_session_saves_redacted_transcript_to_history(calls, agent_ha
     path = f"/api/calls/runtime/history/{artifact_id}"
     # Long key sequences are redacted like spoken numbers.
     keys = {} if agent_hangs_up else {"dtmf": "[…]#"}
-    assert pressed == ([] if agent_hangs_up else ["2025550123#"])
+    assert "".join(pressed) == ("" if agent_hangs_up else "2025550123#")
     assert client.get(path).json() == [
         {"role": "user", "text": "Call […]", "turn": 1},
         {"role": "agent", "text": "I heard you.", "turn": 1, **keys},

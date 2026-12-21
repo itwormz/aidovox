@@ -1376,6 +1376,7 @@ window.Workspace = (() => {
     try {
       await LiveAudio.talk(true);
     } catch (error) {
+      if (error.name === "AbortError") return; // handed back before the microphone started
       throw new Error(["NotAllowedError", "SecurityError"].includes(error.name) ? "microphone_denied" : "microphone_unavailable");
     }
     try {

@@ -379,6 +379,8 @@ def apply_case(
         elif question.private:
             private_lines.append(f"{question.ask.get(locale)}: {text}")
     if private_lines:
+        if not isinstance(context.get("private_notes") or "", str):
+            raise DraftShapeError("context.private_notes")
         notes = [context.get("private_notes") or "", *private_lines]
         context["private_notes"] = "\n".join(line for line in notes if line)
     tags = _section(_section(result, "metadata", "metadata"), "tags", "metadata.tags", list)

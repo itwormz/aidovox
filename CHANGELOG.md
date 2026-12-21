@@ -42,9 +42,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Call again: after an outcome listed in the scenario's retry conditions (now
   outcome codes such as no_connection, dropped, closed, callback_promised), the
   finished call, the dial strip and the history offer a repeat with the
-  suggested time (inside the calling window when the retry respects the
-  schedule) while attempts are left; it opens a new review and never dials by
-  itself. A hangup during a hold is reported as "dropped".
+  suggested time (the retry interval counted from the end of the call, inside
+  the calling window when the retry respects the schedule) while attempts are
+  left; it opens a new review and never dials by itself. A hangup during a hold
+  is reported as "dropped".
 - Hold music is recognised before speech recognition: on hold, a long sound
   with almost no quiet gaps is skipped instead of being transcribed and
   answered, with one check a minute to catch announcements.

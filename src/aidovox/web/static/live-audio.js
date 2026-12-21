@@ -91,15 +91,22 @@ const LiveAudio = (() => {
     capture.sink?.disconnect();
   }
 
-  async function capture(own, audio) {
-    const parts = {};
+  const cancelled = () => Object.assign(new Error("cancelled"), { name: "AbortError" });
+
+  // `attempt.parts` holds what is acquired so far, so a hand-back can release it at once.
+  async function capture(own, audio, attempt) {
+    const parts = attempt.parts;
+    const check = () => {
+      if (attempt.cancelled) throw cancelled(); // handed back while starting
+      if (socket !== own) throw new Error("not_listening"); // stopped while starting
+    };
     try {
       parts.stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
-      if (socket !== own) throw new Error("not_listening"); // stopped while asking
+      check();
       await audio.audioWorklet.addModule("/assets/mic-capture.js");
-      if (socket !== own) throw new Error("not_listening");
+      check();
       parts.source = audio.createMediaStreamSource(parts.stream);
       parts.node = new AudioWorkletNode(audio, "mic-capture");
       const convert = resampler(audio.sampleRate);
@@ -116,13 +123,23 @@ const LiveAudio = (() => {
     }
   }
 
+  function announce(text) {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(text);
+  }
+
   async function talk(on) {
     if (!on) {
-      starting = null; // a startup still in progress releases itself
+      if (starting) {
+        // Release a microphone granted meanwhile now, even while the module still loads.
+        starting.cancelled = true;
+        release(starting.parts);
+        starting = null;
+      }
       if (mic) {
         release(mic);
         mic = null;
       }
+      announce("mic:off");
       changed();
       return;
     }
@@ -130,8 +147,9 @@ const LiveAudio = (() => {
     if (starting) return starting.promise;
     if (!socket || !context) throw new Error("not_listening");
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("microphone_unavailable");
-    const attempt = { promise: null };
-    attempt.promise = capture(socket, context)
+    const attempt = { promise: null, parts: {}, cancelled: false };
+    announce("mic:on"); // this connection holds the takeover from now on
+    attempt.promise = capture(socket, context, attempt)
       .then((parts) => {
         if (starting !== attempt) {
           release(parts); // handed back or stopped while the microphone started

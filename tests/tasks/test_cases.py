@@ -233,6 +233,20 @@ def test_catalog_rejects_unknown_placeholders_and_duplicate_keys():
         Catalog.model_validate(duplicate)
 
 
+def price_check_answers() -> dict:
+    """Required price_check answers plus the private budget."""
+    case = next(case for case in CATALOG.cases if case.id == "price_check")
+    answers = {}
+    for question in case.questions:
+        if question.private:
+            answers[question.key] = "Up to 100"
+        elif question.required or question.needed_by(answers):
+            answers[question.key] = (
+                question.options[0].value if question.kind == "choice" else "Synthetic"
+            )
+    return answers
+
+
 def test_cases_api_lists_and_shapes_drafts(instance):
     _app, client, _account, _task, _snapshot = instance
     cases = client.get("/api/cases?locale=ru").json()
@@ -280,6 +294,21 @@ def test_cases_api_lists_and_shapes_drafts(instance):
     )
     assert broken.status_code == 422
     assert broken.json()["detail"] == {"code": "invalid_document", "path": "target"}
+    notes = copy.deepcopy(draft)
+    notes["context"]["private_notes"] = ["unexpected"]
+    budget = client.post(
+        "/api/cases/price_check/draft",
+        json={
+            "document": notes,
+            "answers": {
+                "organization": "Example Shop",
+                "phone_number": PHONE,
+                **price_check_answers(),
+            },
+        },
+    )
+    assert budget.status_code == 422, budget.text
+    assert budget.json()["detail"] == {"code": "invalid_document", "path": "context.private_notes"}
     missing = client.post("/api/cases/nothing/draft", json={"document": draft, "answers": {}})
     assert missing.status_code == 404
 

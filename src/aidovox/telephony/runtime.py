@@ -29,9 +29,11 @@ from array import array
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import suppress
 from dataclasses import dataclass
 
+from .ami import DtmfError
 from .audiosocket import (
     FRAME_SAMPLES,
     SAMPLE_RATE,
@@ -59,8 +61,9 @@ LISTEN_BACKLOG = 500
 OPERATOR_BACKLOG = 50
 # How long hand-back waits for the operator's last phrase to be transcribed.
 OPERATOR_NOTE_SECONDS = 15
-# How long a keypad press may take, plus a second per digit.
+# How long a keypad press may take: a base plus some time per digit.
 KEYPAD_SECONDS = 10
+KEYPAD_DIGIT_SECONDS = 1
 # Speech in progress is transcribed again after this much new audio.
 PARTIAL_STEP_MS = 1200
 
@@ -178,6 +181,29 @@ class SpeechSegmenter:
         if len(utterance) < self.min_frames * self.frame:
             return None
         return utterance
+
+
+@dataclass
+class KeypadJob:
+    """Keypad tones on their way: ``sent`` digits are confirmed, one may be in flight."""
+
+    keys: str
+    future: Future | None = None
+    sent: int = 0
+    in_flight: bool = False
+    cancelled: bool = False  # checked before each digit: stop the rest of the sequence
+
+
+@dataclass(frozen=True)
+class KeypadResult:
+    sent: str  # digits confirmed as played
+    uncertain: str = ""  # a digit whose fate is unknown after a timeout or a lost link
+
+    def describe(self, keys: str) -> str:
+        text = f"Only {self.sent or 'none'} of the keypad tones {keys} went through"
+        if self.uncertain:
+            text += f"; {self.uncertain} may or may not have been played"
+        return text
 
 
 @dataclass(frozen=True)
@@ -352,6 +378,9 @@ class CallRuntime:
         self._operator_segmenter = SpeechSegmenter(rate=sample_rate)
         self._operator_carry = b""
         self._operator_notes: list[threading.Thread] = []
+        self._keypad_job: KeypadJob | None = None
+        # The live connection whose microphone speaks during a takeover (set by the web layer).
+        self.mic_owner: object | None = None
         # Bumped when the operator takes over: a reply begun earlier is dropped, not spoken.
         self._epoch = 0
         # Optional text while the other side is still speaking (extra STT requests).
@@ -507,6 +536,11 @@ class CallRuntime:
                 self.takeover = True
                 self._outgoing.clear()
                 self._pending_metrics = None
+                # The assistant's plans end here: no hang-up after its goodbye, no more keys.
+                if self._ending and self.end_reason == "assistant":
+                    self._ending, self.end_reason = False, ""
+                if self._keypad_job is not None:
+                    self._keypad_job.cancelled = True
             return
         # The operator's last phrase belongs to the dialogue before the assistant resumes.
         for thread in self._operator_notes:
@@ -517,6 +551,7 @@ class CallRuntime:
             self._note_operator(rest)
         with self._lock:
             self.takeover = False
+            self.mic_owner = None
             self._outgoing.clear()
             self._pending_metrics = None
         if any(turn["role"] == "operator" for turn in self.turns):
@@ -596,25 +631,45 @@ class CallRuntime:
     def hold_seconds(self) -> int:
         return int(self.clock() - self.hold_since) if self.hold_since is not None else 0
 
-    def send_keys(self, keys: str) -> str | None:
-        """Send keypad tones and wait for them; the digits that went through.
+    def _overtaken(self, epoch: int | None) -> bool:
+        """True when the operator took over after an assistant turn began (hold the lock)."""
+        return epoch is not None and (self.takeover or epoch != self._epoch)
 
-        ``None`` when the keypad is unavailable. Call it off the event loop.
+    def send_keys(self, keys: str, *, epoch: int | None = None) -> KeypadResult | None:
+        """Send keypad tones and wait for them; which digits went through.
+
+        ``None`` when the keypad is unavailable or the operator took over this turn.
+        Call it off the event loop.
         """
         if self.send_dtmf is None or self.finished or not DTMF_KEYS.fullmatch(keys):
             return None
-        pending = self.send_dtmf(keys)
-        if isinstance(pending, Future):
-            try:
-                pending.result(timeout=KEYPAD_SECONDS + len(keys))
-            except Exception as error:  # noqa: BLE001 - any failure leaves the rest unsent
-                logger.warning("Could not send keypad tones: %s", type(error).__name__)
-                return getattr(error, "sent", "")
-        return keys
+        with self._lock:  # dispatch and takeover never interleave
+            if self._overtaken(epoch):
+                return None
+            job = self.send_dtmf(keys)
+            if isinstance(job, KeypadJob):
+                self._keypad_job = job
+        if not isinstance(job, KeypadJob) or job.future is None:
+            return KeypadResult(keys)
+        try:
+            job.future.result(timeout=KEYPAD_SECONDS + len(keys) * KEYPAD_DIGIT_SECONDS)
+        except FutureTimeout:
+            job.cancelled = True  # stop the rest of the sequence; its fate is reported
+            job.future.cancel()
+            logger.warning("Keypad tones timed out after %d of %d digits", job.sent, len(keys))
+        except Exception as error:  # noqa: BLE001 - any failure leaves the rest unsent
+            logger.warning("Could not send keypad tones: %s", type(error).__name__)
+        finally:
+            with self._lock:
+                if self._keypad_job is job:
+                    self._keypad_job = None
+        uncertain = keys[job.sent] if job.in_flight and job.sent < len(keys) else ""
+        return KeypadResult(keys[: job.sent], uncertain)
 
     def press(self, keys: str) -> bool:
         """Send keypad tones to the other side of the call; True once all went through."""
-        return self.send_keys(keys) == keys
+        result = self.send_keys(keys)
+        return result is not None and result.sent == keys
 
     def record_request(self, messages: list[dict[str, str]]) -> None:
         """Keep the latest model request so the operator can inspect it."""
@@ -830,19 +885,28 @@ class CallRuntime:
         if spoken.end_call and not answer and not keys:
             # A recorded survey or message needs no goodbye: hang up after playback.
             with self._lock:
+                if self._overtaken(epoch):
+                    return
                 self._ending = True
-            self.end_reason = self.end_reason or "assistant"
+                self.end_reason = self.end_reason or "assistant"
         if not answer and not keys and not note and not changed and not alert:
             return
-        sent = self.send_keys(keys) if keys else ""
-        if keys and sent is None:
-            logger.warning("Keypad tones are unavailable for this call")
-        elif keys and sent != keys:
-            # Never replay the whole sequence: the menu has already taken the first digits.
-            self.coach(
-                f"Only {sent or 'none'} of the keypad tones {keys} went through; "
-                "do not press the digits already sent again."
-            )
+        sent = ""
+        if keys:
+            pressed = self.send_keys(keys, epoch=epoch)
+            with self._lock:
+                overtaken = self._overtaken(epoch)
+            if pressed is None and not overtaken:
+                logger.warning("Keypad tones are unavailable for this call")
+            elif pressed is not None:
+                sent = pressed.sent
+                if sent != keys:
+                    # Never replay the whole sequence: the menu already took the first digits.
+                    self.coach(
+                        pressed.describe(keys) + "; do not press the digits already sent again."
+                    )
+            if overtaken:
+                return  # the operator took over meanwhile: no more speech from this turn
         agent = {"role": "agent", "text": answer, "turn": number}
         if sent:
             agent["dtmf"] = sent
@@ -866,6 +930,7 @@ class CallRuntime:
         self._speak(
             answer,
             epoch=epoch,
+            end_call=isinstance(reply, SpokenReply) and reply.end_call,
             metrics={
                 "turn": self._turn_index,
                 "started": started,
@@ -877,12 +942,15 @@ class CallRuntime:
                 "end_call": isinstance(reply, SpokenReply) and reply.end_call,
             },
         )
-        if isinstance(reply, SpokenReply) and reply.end_call:
-            with self._lock:
-                self._ending = True
-            self.end_reason = self.end_reason or "assistant"
 
-    def _speak(self, text: str, *, metrics: dict | None = None, epoch: int | None = None) -> None:
+    def _speak(
+        self,
+        text: str,
+        *,
+        metrics: dict | None = None,
+        epoch: int | None = None,
+        end_call: bool = False,
+    ) -> None:
         synth_started = self.clock()
         if self.synthesize_stream is not None:
             samples = array("h")
@@ -893,7 +961,11 @@ class CallRuntime:
         resampled = resample_pcm16(array("h", samples), self.tts_rate, self.sample_rate)
         frames = pcm_frames(resampled, FRAME_SAMPLES)
         with self._lock:
-            overtaken = self.takeover or (epoch is not None and epoch != self._epoch)
+            overtaken = self.takeover or self._overtaken(epoch)
+            if end_call and not overtaken:
+                # Decided together with queuing: a takeover never inherits this hang-up.
+                self._ending = True
+                self.end_reason = self.end_reason or "assistant"
             if not self.paused and not self.finished and not overtaken:
                 self._outgoing.extend(frames)
                 if frames and metrics is not None:
@@ -908,9 +980,10 @@ class CallRuntime:
 class KeypadError(RuntimeError):
     """The operator's keypad tones stopped part-way; ``sent`` went through."""
 
-    def __init__(self, sent: str):
+    def __init__(self, result: KeypadResult):
         super().__init__("dtmf_failed")
-        self.sent = sent
+        self.sent = result.sent
+        self.uncertain = result.uncertain
 
 
 class RuntimeRegistry:
@@ -975,13 +1048,15 @@ class RuntimeRegistry:
             runtime.live_text = text == "on"
             runtime.partial = "" if text != "on" else runtime.partial
         elif action == "dtmf":
-            sent = runtime.send_keys(text)
-            if sent is None:
+            result = runtime.send_keys(text)
+            if result is None:
                 return False
-            if sent:
-                runtime.coach(f"The operator pressed {sent} on the keypad.")
-            if sent != text:
-                raise KeypadError(sent)
+            if result.sent == text:
+                runtime.coach(f"The operator pressed {text} on the keypad.")
+            else:
+                if result.sent or result.uncertain:
+                    runtime.coach("The operator: " + result.describe(text) + ".")
+                raise KeypadError(result)
         else:
             return False
         return True
@@ -1023,17 +1098,32 @@ class AudioSocketServer:
     def sockets(self) -> list:
         return list(self._server.sockets) if self._server else []
 
-    def _keypad(self, key: str, loop: asyncio.AbstractEventLoop) -> Callable[[str], None]:
-        """Queue key presses on the server loop; one sequence at a time per call."""
+    def _keypad(self, key: str, loop: asyncio.AbstractEventLoop) -> Callable[[str], KeypadJob]:
+        """Queue key presses on the server loop; one sequence at a time per call.
+
+        Digits go one by one so the job always knows how many were played.
+        """
         lock = asyncio.Lock()
         sender = self.dtmf_sender
 
-        async def send(keys: str) -> None:
+        async def send(job: KeypadJob) -> None:
             async with lock:
-                await sender(key, keys)
+                for digit in job.keys:
+                    if job.cancelled:
+                        return
+                    job.in_flight = True
+                    try:
+                        await sender(key, digit)
+                    except DtmfError:
+                        job.in_flight = False  # rejected: this digit was not played
+                        raise
+                    job.in_flight = False
+                    job.sent += 1
 
-        def queue(keys: str) -> Future:
-            return asyncio.run_coroutine_threadsafe(send(keys), loop)
+        def queue(keys: str) -> KeypadJob:
+            job = KeypadJob(keys)
+            job.future = asyncio.run_coroutine_threadsafe(send(job), loop)
+            return job
 
         return queue
 

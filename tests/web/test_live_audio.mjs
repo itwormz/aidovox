@@ -6,7 +6,7 @@ import vm from "node:vm";
 const source = readFileSync(new URL("../../src/aidovox/web/static/live-audio.js", import.meta.url), "utf8");
 
 // Just enough of the browser audio stack to drive LiveAudio.
-function browser({ failModule = false } = {}) {
+function browser({ failModule = false, holdModule = false } = {}) {
   const sockets = [];
   const tracks = [];
   const pending = [];
@@ -34,7 +34,12 @@ function browser({ failModule = false } = {}) {
   class AudioContext {
     sampleRate = 48000;
     destination = new Node();
-    audioWorklet = { addModule: async () => (failModule ? Promise.reject(new Error("module")) : undefined) };
+    audioWorklet = {
+      addModule: async () => {
+        if (failModule) throw new Error("module");
+        if (holdModule) await new Promise(() => {}); // a module load that never finishes
+      },
+    };
     async resume() {}
     close() {}
     createMediaStreamSource() {
@@ -87,12 +92,32 @@ test("two takeover clicks share one microphone", async () => {
 test("a microphone granted after hand-back is released at once", async () => {
   const { audio, tracks, grant } = browser();
   await audio.listen("call-1");
-  const starting = audio.talk(true);
+  const starting = assert.rejects(audio.talk(true), { name: "AbortError" });
   await audio.talk(false);
   await grant();
   await starting;
   assert.equal(tracks[0].stopped, true);
   assert.equal(audio.talking, false);
+});
+
+test("hand-back releases the microphone while the capture module still loads", async () => {
+  const { audio, tracks, grant } = browser({ holdModule: true });
+  await audio.listen("call-1");
+  audio.talk(true).catch(() => {});
+  await grant(); // the stream is granted; the module load hangs
+  assert.equal(tracks[0].stopped, false);
+  await audio.talk(false);
+  assert.equal(tracks[0].stopped, true);
+});
+
+test("the page tells the server which connection holds the microphone", async () => {
+  const { audio, sockets, grant } = browser();
+  await audio.listen("call-1");
+  const starting = audio.talk(true);
+  await grant();
+  await starting;
+  await audio.talk(false);
+  assert.deepEqual(sockets[0].sent.filter((item) => typeof item === "string"), ["mic:on", "mic:off"]);
 });
 
 test("a failed microphone start stops the acquired tracks", async () => {

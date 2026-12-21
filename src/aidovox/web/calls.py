@@ -358,7 +358,8 @@ def build_calls_router() -> APIRouter:
         try:
             done = await asyncio.to_thread(registry.control, key, body.action, body.text)
         except KeypadError as error:
-            raise HTTPException(502, {"code": "dtmf_failed", "sent": error.sent}) from None
+            detail = {"code": "dtmf_failed", "sent": error.sent, "uncertain": error.uncertain}
+            raise HTTPException(502, detail) from None
         if not done:
             raise HTTPException(status_code=404, detail={"code": "call_not_found"})
         return {"key": key, "action": body.action}
@@ -388,17 +389,22 @@ def build_calls_router() -> APIRouter:
             while (frame := await listener.get()) is not None:
                 await websocket.send_bytes(frame)
 
-        spoke = False  # this connection carried the operator's microphone
+        connection = object()  # who holds the operator's microphone, see runtime.mic_owner
 
         async def receive() -> None:
-            nonlocal spoke
             while True:
                 message = await websocket.receive()
                 if message["type"] == "websocket.disconnect":
                     return
+                # The page says when its microphone starts and stops for a takeover.
+                if message.get("text") == "mic:on":
+                    runtime.mic_owner = connection
+                elif message.get("text") == "mic:off" and runtime.mic_owner is connection:
+                    runtime.mic_owner = None
                 data = message.get("bytes")
                 if data and len(data) <= MAX_MICROPHONE_CHUNK:
-                    spoke = spoke or runtime.takeover
+                    if runtime.takeover and runtime.mic_owner is None:
+                        runtime.mic_owner = connection
                     runtime.speak_operator(data)
 
         tasks = [asyncio.create_task(send()), asyncio.create_task(receive())]
@@ -409,8 +415,13 @@ def build_calls_router() -> APIRouter:
                 task.cancel()
             runtime.unlisten(listener)
             # A closed tab cannot hand back: release the takeover it held, or the call
-            # would stay silent with nobody left to speak.
-            if runtime.takeover and (spoke or not runtime.listeners):
+            # would stay silent with nobody left to speak. Another operator's stays.
+            owner = runtime.mic_owner
+            if owner is connection:
+                runtime.mic_owner = None
+            if runtime.takeover and (
+                owner is connection or (owner is None and not runtime.listeners)
+            ):
                 await asyncio.to_thread(runtime.set_takeover, False)
             with suppress(RuntimeError, WebSocketDisconnect):
                 await websocket.close()

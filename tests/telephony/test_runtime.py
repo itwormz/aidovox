@@ -20,6 +20,7 @@ from aidovox.telephony.runtime import (
     AudioSocketServer,
     CallRuntime,
     KeypadError,
+    KeypadJob,
     RuntimeRegistry,
     SpeechSegmenter,
     SpokenReply,
@@ -326,7 +327,7 @@ def test_audiosocket_server_sends_keys_for_its_call():
         writer.write(encode_frame(TYPE_PCM_8K, to_bytes(speech(20) + silence(40))))
         await writer.drain()
         for _ in range(100):
-            if sent:
+            if len(sent) == 2:
                 break
             await asyncio.sleep(0.02)
         writer.write(encode_frame(TYPE_TERMINATE))
@@ -335,7 +336,8 @@ def test_audiosocket_server_sends_keys_for_its_call():
         await server.stop()
 
     asyncio.run(scenario())
-    assert sent == [(call_id.hex(), "1#")]
+    # Digits go one by one, so a failure always knows how many were played.
+    assert sent == [(call_id.hex(), "1"), (call_id.hex(), "#")]
 
 
 class KeypadVoice(FakeVoice):
@@ -645,18 +647,23 @@ def test_a_reply_overtaken_by_the_operator_is_not_spoken():
     assert [turn["role"] for turn in runtime.turns] == ["user"]
 
 
-def test_keypad_presses_count_only_the_digits_that_went_through():
+def failed_job(sent: int):
+    """A keypad job whose first ``sent`` digits played before the line rejected the next."""
     from concurrent.futures import Future
 
     from aidovox.telephony.ami import DtmfError
 
-    def failing(keys: str) -> Future:
+    def queue(keys: str) -> KeypadJob:
         future: Future = Future()
-        future.set_exception(DtmfError(keys[:1]))
-        return future
+        future.set_exception(DtmfError(keys[:sent]))
+        return KeypadJob(keys, future, sent=sent)
 
+    return queue
+
+
+def test_keypad_presses_count_only_the_digits_that_went_through():
     runtime = make_runtime(reply=lambda _: SpokenReply("", dtmf="12", line="ivr"))
-    runtime.send_dtmf = failing
+    runtime.send_dtmf = failed_job(1)
     runtime.start()
     runtime.poll()
     runtime.push(to_bytes(speech(20) + silence(40)))
@@ -667,8 +674,86 @@ def test_keypad_presses_count_only_the_digits_that_went_through():
     registry.register("call-1", runtime)
     with pytest.raises(KeypadError) as error:
         registry.control("call-1", "dtmf", "34")
-    assert error.value.sent == "3"
-    assert runtime.coach_notes[-1] == "The operator pressed 3 on the keypad."
+    assert error.value.sent == "3" and error.value.uncertain == ""
+    assert runtime.coach_notes[-1] == "The operator: Only 3 of the keypad tones 34 went through."
+
+
+def test_keypad_timeout_reports_the_uncertain_digit_and_stops_the_rest(monkeypatch):
+    import threading
+    import time
+
+    import aidovox.telephony.runtime as module
+
+    monkeypatch.setattr(module, "KEYPAD_SECONDS", 0.3)
+    monkeypatch.setattr(module, "KEYPAD_DIGIT_SECONDS", 0)
+    played: list[str] = []
+
+    async def sender(_channel: str, digit: str) -> None:
+        played.append(digit)
+        if digit == "2":
+            await asyncio.sleep(5)  # the line stops answering mid-sequence
+
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    try:
+        server = AudioSocketServer("127.0.0.1", 0, lambda _session: None, dtmf_sender=sender)
+        runtime = make_runtime()
+        runtime.send_dtmf = server._keypad("call-1", loop)
+        result = runtime.send_keys("123")
+        assert (result.sent, result.uncertain) == ("1", "2")
+        time.sleep(0.1)
+        assert played == ["1", "2"]  # the rest of the sequence never runs
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(1)
+
+
+def test_takeover_before_the_keys_stops_the_assistants_keypad_turn():
+    runtime = make_runtime(reply=lambda _: SpokenReply("One moment.", dtmf="1", line="ivr"))
+    pressed: list[str] = []
+    runtime.send_dtmf = pressed.append
+    original = runtime.set_line
+
+    def set_line(line: str) -> None:  # runs after the reply check, before the keys
+        runtime.set_takeover(True)
+        original(line)
+
+    runtime.set_line = set_line
+    runtime.start()
+    runtime.poll()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert pressed == [] and runtime.poll() == []
+    assert [turn["role"] for turn in runtime.turns] == ["user"]
+
+
+def test_takeover_during_synthesis_cancels_the_assistants_hang_up():
+    holder: dict[str, CallRuntime] = {}
+
+    def synthesize(_text: str) -> array:
+        holder["runtime"].set_takeover(True)  # the operator takes over while the goodbye renders
+        return speech(5)
+
+    runtime = make_runtime(reply=lambda _: SpokenReply("Goodbye.", True), synthesize=synthesize)
+    holder["runtime"] = runtime
+    runtime.start()
+    runtime.poll()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.poll() == []
+    assert runtime.take_frame() is None and not runtime.finished
+    assert not runtime.end_reason
+
+
+def test_takeover_cancels_a_hang_up_already_planned():
+    runtime = make_runtime(reply=lambda _: SpokenReply("Goodbye.", True))
+    runtime.start()
+    runtime.poll()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    runtime.set_takeover(True)
+    runtime.speak_operator(to_bytes(silence(2)))
+    while runtime.take_frame() is not None:
+        pass
+    assert not runtime.finished
 
 
 def test_hangup_on_hold_is_dropped_even_after_an_outcome():
