@@ -53,16 +53,18 @@ def test_outcome_rules_list_scenario_fields_only_when_there_are_some():
     assert "scenario fields" not in DEFAULTS.report({})
     assert DEFAULTS.survey in DEFAULTS.report({})
     assert DEFAULTS.survey_rate in DEFAULTS.report({}, "rate")
+    assert DEFAULTS.playbook in DEFAULTS.report({})
 
 
 def test_saved_settings_get_the_outcome_and_survey_templates():
     saved = Prompts.model_validate(
-        DEFAULTS.model_dump(exclude={"outcome", "survey", "survey_rate"})
+        DEFAULTS.model_dump(exclude={"outcome", "survey", "survey_rate", "playbook"})
     )
-    assert (saved.outcome, saved.survey, saved.survey_rate) == (
+    assert (saved.outcome, saved.survey, saved.survey_rate, saved.playbook) == (
         DEFAULTS.outcome,
         DEFAULTS.survey,
         DEFAULTS.survey_rate,
+        DEFAULTS.playbook,
     )
 
 

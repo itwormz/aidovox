@@ -629,6 +629,7 @@ window.Workspace = (() => {
       ["outcome", "Исход и итог звонка", "Call outcome and result"],
       ["survey", "Опрос о качестве: отказаться", "Satisfaction survey: decline"],
       ["survey_rate", "Опрос о качестве: оценить", "Satisfaction survey: rate"],
+      ["playbook", "Типовые ситуации", "Common situations"],
       ["language", "Язык ответа", "Response language"],
       ["coach", "Подсказка оператора", "Operator note"],
       ["translate", "Перевод для оператора", "Operator translation"],

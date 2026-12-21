@@ -261,7 +261,14 @@ Text simulation never dials.
 - ⭐ **Satisfaction surveys.** A request to rate the call is recognised. The
   scenario setting **Request to rate the call** declines it and hangs up (the
   default) or rates honestly by the outcome, with a few key presses of its own.
-- 📝 **Templates.** Menu, hold, outcome, survey and translation rules are in
+- 🧩 **Common situations.** The assistant asks for the case number and a direct
+  number before a transfer and sums up the request for the next person. It finds
+  a way to a human in a menu and gives up on a looping one. It declines a callback
+  offer and notes the business hours when the office is closed. It explains once
+  that it calls for a person when they refuse to talk to AI. It never says a
+  one-time code or PIN, declines offers it may not accept and notes where to go
+  when the matter needs another channel. Each case ends with a matching outcome.
+- 📝 **Templates.** Menu, hold, common situations, outcome, survey and translation rules are in
   **Settings → Assistant → Templates and response format**.
 - ⏱️ **Limits.** A conversation lasts no longer than the smaller of two values:
   the scenario's and the server's (300 seconds by default). Scenario money

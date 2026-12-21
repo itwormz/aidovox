@@ -35,6 +35,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
   and turns the answers into a scenario draft through `GET /api/cases` and
   `POST /api/cases/{id}/draft`; entered identifiers become shareable facts and
   private answers stay in private notes.
+- Common situations template: before a transfer the assistant asks for the
+  case number and a direct number and sums up the request for the next person;
+  it looks for a human in menus without a fitting option and gives up on a
+  looping one, declines callback offers, notes business hours when closed,
+  explains once when they refuse to talk to AI, never says one-time codes,
+  declines offers outside its permissions and records where to go when another
+  channel is required. Editable in Settings → Assistant.
 - MCP tools `list_call_cases` and `draft_call_from_case`: agents offer the same
   ready-made cases, ask their questions and save the draft; invalid answers come
   back per question.
