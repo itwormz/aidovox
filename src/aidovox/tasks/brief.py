@@ -267,8 +267,9 @@ BRIEF: tuple[dict[str, Any], ...] = (
 # The final step is always human: the agent never confirms or dials by itself.
 WORKFLOW = (
     "1. get_readiness, list_phone_lines and list_people_and_data to learn the instance.",
-    "2. get_call_brief and interview the user one topic at a time; never invent facts, "
-    "numbers or permissions.",
+    "2. list_call_cases: if a ready-made case fits the user's goal, ask its questions and "
+    "call draft_call_from_case, then continue with step 4. Otherwise get_call_brief and "
+    "interview the user one topic at a time. Never invent facts, numbers or permissions.",
     "3. draft_call_task with the answers; it merges them onto safe defaults.",
     "4. validate_call_task; ask the user about every returned question, then update_call_task.",
     "5. get_preflight and send the user the review link.",

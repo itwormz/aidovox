@@ -8,6 +8,19 @@ class AmiError(RuntimeError):
     pass
 
 
+class DtmfError(AmiError):
+    """Keypad tones stopped part-way; ``sent`` holds the digits that went through.
+
+    ``uncertain``: the next digit got no answer (timeout or lost link) and may have played;
+    otherwise the PBX rejected it and it did not.
+    """
+
+    def __init__(self, sent: str, *, uncertain: bool = False):
+        super().__init__("dtmf_unknown" if uncertain else "dtmf_rejected")
+        self.sent = sent
+        self.uncertain = uncertain
+
+
 async def _read_message(reader: asyncio.StreamReader, timeout: float) -> dict[str, str]:
     fields: dict[str, str] = {}
     while True:

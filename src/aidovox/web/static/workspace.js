@@ -13,6 +13,8 @@ window.Workspace = (() => {
     callsHome: ["Звонки", "Calls"],
     newCall: ["Новый звонок", "New call"],
     newScenario: ["Новый сценарий", "New scenario"],
+    invalid_case_answers: ["Проверьте ответы в отмеченных полях", "Check the answers in the marked fields"],
+    case_not_found: ["Такого кейса нет — обновите страницу", "This case no longer exists: reload the page"],
     importScenario: ["Импорт сценария", "Import scenario"],
     exportScenario: ["Экспорт в YAML", "Export as YAML"],
     drafts: ["Черновики", "Drafts"],
@@ -197,7 +199,7 @@ window.Workspace = (() => {
     $("live-tip").value = viewId === id ? $("live-tip").value : "";
     if (viewId === "setup-panel" && id !== "setup-panel") $("setup-panel").replaceChildren();
     viewId = id;
-    for (const name of ["home", "live", "storage", "assistant", "agents", "about", "monitor", "setup"])
+    for (const name of ["home", "live", "storage", "assistant", "agents", "about", "monitor", "setup", "case"])
       $(name + "-panel").hidden = id !== name + "-panel";
     const settings = [
       "setup-panel",
@@ -342,49 +344,85 @@ window.Workspace = (() => {
       note("unsaved");
       return;
     }
-    const d = copy ? structuredClone(task.document) : await api("/api/tasks/template");
-    if (copy) d.metadata.title += " · " + tr("Копия", "Copy");
-    else {
-      d.metadata.title = t("newCall");
-      d.metadata.tags = [];
-      d.target.organization = "";
-      d.target.phone_number = "";
-      d.participants.caller.person_profile_id =
-        catalog.people.find((p) => p.kind === "owner")?.id || catalog.people[0]?.id;
-      d.objective = {
-        primary: "",
-        success_criteria: [tr("Получен ответ на вопрос", "Question answered")],
-        acceptable_outcomes: [tr("Уточнён следующий шаг", "Next step agreed")],
-      };
-      d.authority.allowed_actions = ["request_information"];
-      d.authority.requires_approval = ["make_commitment"];
-      d.identity.ai_disclosure.text = null;
-      d.context = { facts: {}, assumptions: [], unknowns: [], private_notes: "", shareable_notes: "" };
-      d.disclosure = { fields: [], groups: [] };
-      d.verification.fields = [];
-      Object.assign(d.schedule, {
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Etc/UTC",
-        expires_at: new Date(Date.now() + 7 * 86400 * 1000).toISOString(),
-      });
-      Object.assign(d.schedule.allowed_window, {
-        days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
-        start_local: "00:00",
-        end_local: "23:59",
-      });
-      d.conversation.language.primary_locale = assistant?.settings.initial_language || language;
-      d.conversation.language.allowed_fallback_locales = Object.keys(langs).filter(
-        (k) => k !== d.conversation.language.primary_locale,
-      );
-      Object.assign(d.conversation, { opening: "", strategy: [], required_questions: [] });
-      d.conversation.ivr.preferred_departments = [];
-      d.conversation.retry.enabled = false;
-      d.runtime.telephony_profile = phoneLines.find((l) => l.default)?.id || "default";
-      for (const money of [d.safety.max_call_cost, d.safety.max_task_total_cost, d.authority.monetary_limit])
-        Object.assign(money, { amount: 0, currency: "XXX" });
-      d.safety.max_call_duration_seconds = 300;
-      d.written_followup = { mode: "disabled", channels: [], request: [], capture_promised_timeframe: false };
-      d.output = { summary_language: language, fields: { status: "string" } };
+    if (copy) {
+      const d = structuredClone(task.document);
+      d.metadata.title += " · " + tr("Копия", "Copy");
+      return openDraft(d);
     }
+    const from = viewId;
+    const [template, cases] = await Promise.all([
+      api("/api/tasks/template"),
+      api("/api/cases?locale=" + encodeURIComponent(language)),
+    ]);
+    const blank = () => blankDraft(structuredClone(template));
+    window.Cases.render($("case-panel"), {
+      cases,
+      blank: () => openDraft(blank()),
+      back: () => run(() => (from === "task-list" ? loadTasks() : home())),
+      draft: (id, answers, { button, showErrors, current }) =>
+        run(async () => {
+          // A late answer must not replace a draft the user has moved on to.
+          const stale = () => !current() || viewId !== "case-panel";
+          try {
+            const shaped = await api(`/api/cases/${encodeURIComponent(id)}/draft`, {
+              document: blank(),
+              answers,
+              locale: language,
+            });
+            if (!stale()) openDraft(shaped.document);
+          } catch (error) {
+            if (stale()) return;
+            if (error.fields) showErrors(error.fields);
+            throw error;
+          }
+        }, button),
+    });
+    show("case-panel");
+  }
+  // An empty scenario for this installation: its owner, line, time zone and languages.
+  function blankDraft(d) {
+    d.metadata.title = t("newCall");
+    d.metadata.tags = [];
+    d.target.organization = "";
+    d.target.phone_number = "";
+    d.participants.caller.person_profile_id =
+      catalog.people.find((p) => p.kind === "owner")?.id || catalog.people[0]?.id;
+    d.objective = {
+      primary: "",
+      success_criteria: [tr("Получен ответ на вопрос", "Question answered")],
+      acceptable_outcomes: [tr("Уточнён следующий шаг", "Next step agreed")],
+    };
+    d.authority.allowed_actions = ["request_information"];
+    d.authority.requires_approval = ["make_commitment"];
+    d.identity.ai_disclosure.text = null;
+    d.context = { facts: {}, assumptions: [], unknowns: [], private_notes: "", shareable_notes: "" };
+    d.disclosure = { fields: [], groups: [] };
+    d.verification.fields = [];
+    Object.assign(d.schedule, {
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Etc/UTC",
+      expires_at: new Date(Date.now() + 7 * 86400 * 1000).toISOString(),
+    });
+    Object.assign(d.schedule.allowed_window, {
+      days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+      start_local: "00:00",
+      end_local: "23:59",
+    });
+    d.conversation.language.primary_locale = assistant?.settings.initial_language || language;
+    d.conversation.language.allowed_fallback_locales = Object.keys(langs).filter(
+      (k) => k !== d.conversation.language.primary_locale,
+    );
+    Object.assign(d.conversation, { opening: "", strategy: [], required_questions: [] });
+    d.conversation.ivr.preferred_departments = [];
+    d.conversation.retry.enabled = false;
+    d.runtime.telephony_profile = phoneLines.find((l) => l.default)?.id || "default";
+    for (const money of [d.safety.max_call_cost, d.safety.max_task_total_cost, d.authority.monetary_limit])
+      Object.assign(money, { amount: 0, currency: "XXX" });
+    d.safety.max_call_duration_seconds = 300;
+    d.written_followup = { mode: "disabled", channels: [], request: [], capture_promised_timeframe: false };
+    d.output = { summary_language: language, fields: { status: "string" } };
+    return d;
+  }
+  function openDraft(d) {
     task = { document: d, id: null, revision: 0, title: d.metadata.title };
     $("scenario-form").replaceChildren();
     editTask();
@@ -581,16 +619,23 @@ window.Workspace = (() => {
       tr("Шаблоны и протокол ответа", "Templates and response format"),
       info(
         tr(
-          "Сохраните переменные в фигурных скобках и поля text и end_call. Строки с пустыми переменными пропускаются.",
-          "Keep the placeholders and text and end_call fields. Lines with empty placeholders are omitted.",
+          "Сохраните переменные в фигурных скобках и поля text, end_call и dtmf. Строки с пустыми переменными пропускаются.",
+          "Keep the placeholders and the text, end_call and dtmf fields. Lines with empty placeholders are omitted.",
         ),
       ),
     );
     for (const [key, ru, en] of [
       ["scenario", "Инструкции сценария", "Scenario instructions"],
       ["turn", "Формат и завершение", "Format and ending"],
+      ["ivr", "Голосовое меню и кнопки", "Phone menus and keypad"],
+      ["hold", "Кто на линии и ожидание", "Who answered and holds"],
+      ["outcome", "Исход и итог звонка", "Call outcome and result"],
+      ["survey", "Опрос о качестве: отказаться", "Satisfaction survey: decline"],
+      ["survey_rate", "Опрос о качестве: оценить", "Satisfaction survey: rate"],
+      ["playbook", "Типовые ситуации", "Common situations"],
       ["language", "Язык ответа", "Response language"],
       ["coach", "Подсказка оператора", "Operator note"],
+      ["translate", "Перевод для оператора", "Operator translation"],
       ["fallback", "Без сценария", "Without scenario"],
       ["loopback", "Проверка голоса", "Voice test"],
     ])
@@ -636,8 +681,15 @@ window.Workspace = (() => {
         const missing = expected.filter((key) => !values.scenario.includes(key));
         for (const [key, required] of [
           ["turn", ["text", "end_call"]],
+          ["ivr", ["dtmf", "{attempts}", "{departments}"]],
+          ["hold", ['"line"', '"hold"']],
+          ["outcome", ['"outcome"', "{fields}"]],
+          ["survey", ['"survey"']],
+          ["survey_rate", ['"survey"']],
+          ["playbook", ['"alert"']],
           ["language", ["{language}"]],
           ["coach", ["{note}"]],
+          ["translate", ["{language}"]],
         ])
           for (const keyName of required) if (!values[key].includes(keyName)) missing.push(keyName);
         if (missing.length) {
@@ -973,6 +1025,7 @@ window.Workspace = (() => {
       drawDial(reply);
       await home();
     }, $("dial-now"));
+  let lastDial = null;
   function drawDial(dial) {
     const box = $("dial-strip");
     if (!dial) return;
@@ -1009,13 +1062,15 @@ window.Workspace = (() => {
             )
           : dial.state === "cancelled"
             ? tr("Вызов отменён", "Call cancelled")
-            : tr("Звонок завершён", "Call ended");
+            : tr("Звонок завершён", "Call ended") +
+              (dial.outcome ? " · " + outcomeText(dial.outcome) : "");
       box.replaceChildren(
         row(
           node("strong", label),
           button(tr("Закрыть", "Dismiss"), () => (box.hidden = true)),
         ),
       );
+      if (dial.retry) box.append(retryView(dial.retry));
     }
   }
   async function selectSnapshot(id) {
@@ -1075,6 +1130,8 @@ window.Workspace = (() => {
       return;
     }
     watchKey = key;
+    // Asked on a click, so the browser shows the prompt; alerts use it in background tabs.
+    if (window.Notification?.permission === "default") Notification.requestPermission().catch(() => {});
     $("live-tip").value = "";
     show("live-panel");
     drawLive();
@@ -1088,17 +1145,34 @@ window.Workspace = (() => {
       $("live-strip").replaceChildren();
       if (live && !$("live-header").querySelector("p")) {
         $("live-header").replaceChildren(
-          info(tr("Звонок завершён", "Call ended")),
+          info(
+            tr("Звонок завершён", "Call ended") +
+              (lastDial?.outcome ? " · " + outcomeText(lastDial.outcome) : ""),
+          ),
           button(t("callHistory"), loadHistory),
         );
+        if (lastDial?.retry) $("live-header").append(retryView(lastDial.retry));
         $("live-policy").replaceChildren();
         delete $("live-policy").dataset.key;
         $("send-tip").disabled = true;
       }
       return;
     }
+    const alert = openAlert(c);
     const state =
-      (c.paused ? tr("На паузе", "Paused") : tr("Идёт разговор", "On a call")) +
+      (alert ? "⚠ " + alertText(alert.code) + " · " : "") +
+      (c.paused
+        ? tr("На паузе", "Paused")
+        : c.greeting_pending
+          ? tr("Слушаем, кто ответил", "Listening to who answered")
+          : c.line === "ivr"
+            ? tr("Проходим голосовое меню", "In a phone menu")
+            : c.line === "hold"
+              ? (c.hold_alert ? "⚠ " : "") + tr("Ждём на линии ", "On hold ") + fmt(c.hold_seconds)
+              : c.line === "survey"
+                ? tr("Опрос о качестве", "Satisfaction survey")
+                : tr("Идёт разговор", "On a call")) +
+      (c.outcome ? " · " + outcomeText(c.outcome) : "") +
       " · " +
       fmt(c.elapsed) +
       (c.recording ? tr(" · Идёт запись", " · Recording") : "");
@@ -1114,7 +1188,7 @@ window.Workspace = (() => {
       return;
     }
     const current = live ? $("live-header") : $("hero");
-    const signature = [c.key, c.paused, c.recording, language, live].join();
+    const signature = [c.key, c.paused, c.recording, c.takeover, LiveAudio.listening, LiveAudio.talking, language, live, alert?.seq].join();
     if (current.firstChild?.dataset.signature === signature)
       current.firstChild.querySelector("strong").textContent = "●  " + state;
     else {
@@ -1122,7 +1196,16 @@ window.Workspace = (() => {
       hero.dataset.signature = signature;
       const actions = node("div", null, "actions");
       if (!live) actions.append(button(tr("К разговору →", "Open call →"), () => liveView(c.key)));
+      const mine = LiveAudio.listening && LiveAudio.key === c.key;
       actions.append(
+        button(mine ? tr("🎧 Не слушать", "🎧 Stop listening") : tr("🎧 Слушать", "🎧 Listen"), () =>
+          mine ? stopListening(c) : LiveAudio.listen(c.key, drawLive),
+        ),
+        button(
+          c.takeover ? tr("🤖 Вернуть боту", "🤖 Hand back to the assistant") : tr("🎙 Говорить самому", "🎙 Speak yourself"),
+          () => (c.takeover ? handBack(c) : takeOver(c)),
+          c.takeover ? "primary" : "",
+        ),
         button(t(c.paused ? "supervisionResume" : "supervisionPause"), () =>
           control(c, c.paused ? "resume" : "pause"),
         ),
@@ -1133,20 +1216,28 @@ window.Workspace = (() => {
         node("strong", "●  " + state),
         node("h2", heading),
         node("div", c.target || c.key.slice(0, 8)),
-        actions,
       );
+      if (alert) hero.append(alertBox(c, alert));
+      hero.append(actions);
       current.replaceChildren(hero);
     }
     if (!live) return;
     $("send-tip").disabled = false;
     const text = $("live-text");
-    const marker = [c.key, c.messages.length, language].join();
+    // The translations themselves are part of the marker: a new target language replaces
+    // them without changing how many there are.
+    const translated = [c.greeting_translation, ...c.messages.map((m) => m.translation)].map((text) => text || "").join("\u0001");
+    const marker = [c.key, c.messages.length, c.translation, c.partial, language, translated].join("\u0002");
     if (text.dataset.marker !== marker || !text.children.length) {
       text.dataset.marker = marker;
-      text.replaceChildren(node("h2", tr("Разговор", "Conversation")));
-      if (c.greeting) summaryLine(text, t("transcriptAgent"), c.greeting);
-      for (const line of c.messages)
-        summaryLine(text, t(line.role === "agent" ? "transcriptAgent" : "transcriptCallee"), line.text);
+      const previous = text.querySelector(".chat");
+      const atEnd = !previous || previous.scrollHeight - previous.scrollTop - previous.clientHeight < 40;
+      const turns = c.greeting
+        ? [{ role: "agent", text: c.greeting, translation: c.greeting_translation }, ...c.messages]
+        : c.messages;
+      const chat = chatView(turns, { translation: c.translation, partial: c.partial });
+      text.replaceChildren(node("h2", tr("Разговор", "Conversation")), chat);
+      chat.scrollTop = atEnd ? chat.scrollHeight : previous.scrollTop;
     }
     const policy = $("live-policy");
     if (policy.dataset.key !== c.key || policy.dataset.lang !== c.language) {
@@ -1165,6 +1256,8 @@ window.Workspace = (() => {
         select.onchange = () => run(() => control(c, "language", select.value));
       }
     }
+    drawTranslation(c);
+    drawKeypad(c);
     const value = [c.prompt, ...(c.notes || [])].join("\n\n");
     if (policy.querySelector("pre")?.textContent === value) return;
     const previouslyOpen = policy.querySelector("details")?.open;
@@ -1176,6 +1269,143 @@ window.Workspace = (() => {
     pop.open = previouslyOpen;
     policy.append(pop);
   }
+  const translationAsked = new Set();
+  function drawTranslation(c) {
+    const box = $("live-translate");
+    box.hidden = !c.translation_available;
+    if (!c.translation_available) return;
+    const wanted = localStorage.getItem("aidovox_translation") || "";
+    if (wanted && !c.translation && !translationAsked.has(c.key)) {
+      translationAsked.add(c.key);
+      run(() => control(c, "translate", wanted));
+    }
+    const signature = [c.key, c.translation, c.live_text, language].join();
+    if (box.dataset.signature === signature) return;
+    box.dataset.signature = signature;
+    box.replaceChildren();
+    box.append(
+      button(
+        c.live_text ? tr("Выключить текст по ходу речи", "Turn off text while speaking") : tr("Текст по ходу речи", "Text while speaking"),
+        () => control(c, "live_text", c.live_text ? "off" : "on"),
+      ),
+    );
+    const select = pickerControl(box, "live-translation", tr("Перевод для вас", "Translation for you"));
+    options(select, [["", tr("Выключен", "Off")], ...Object.entries(langs)], c.translation);
+    select.onchange = () =>
+      run(() => {
+        localStorage.setItem("aidovox_translation", select.value);
+        return control(c, "translate", select.value);
+      });
+    box.append(
+      info(
+        tr(
+          "Видите только вы. Перевод и текст по ходу речи — отдельные платные запросы к моделям.",
+          "Only you see it. Translation and text while speaking are separate billable model requests.",
+        ),
+      ),
+    );
+  }
+  // The assistant's latest request to step in, until the operator takes over or dismisses it.
+  const dismissedAlerts = new Map();
+  function openAlert(c) {
+    const alert = c.alert;
+    if (!alert || c.takeover || dismissedAlerts.get(c.key) >= alert.seq) return null;
+    return alert;
+  }
+  function alertBox(c, alert) {
+    const box = node("div", null, "live-alert");
+    box.setAttribute("role", "alert");
+    box.append(node("strong", "⚠ " + alertText(alert.code)));
+    if (alert.note) box.append(node("p", alert.note));
+    const actions = node("div", null, "actions");
+    actions.append(
+      button(tr("🎙 Говорить самому", "🎙 Speak yourself"), () => takeOver(c), "primary"),
+      button(tr("Понятно", "Got it"), () => {
+        dismissedAlerts.set(c.key, alert.seq);
+        drawLive();
+      }),
+    );
+    box.append(actions);
+    return box;
+  }
+  // New alerts: a message, two short tones and, in a background tab, a system notification.
+  const announcedAlerts = new Map();
+  let baseTitle = "";
+  function announce(c) {
+    const alert = c.alert;
+    if (!alert || announcedAlerts.get(c.key) >= alert.seq) return;
+    announcedAlerts.set(c.key, alert.seq);
+    if (c.takeover) return;
+    const text = "⚠ " + alertText(alert.code);
+    $("message").textContent = text + (c.title ? " · " + c.title : "");
+    try {
+      const audio = new AudioContext();
+      for (const start of [0, 0.25]) {
+        const tone = audio.createOscillator(), gain = audio.createGain();
+        tone.frequency.value = 880;
+        gain.gain.value = 0.08;
+        tone.connect(gain).connect(audio.destination);
+        tone.start(audio.currentTime + start);
+        tone.stop(audio.currentTime + start + 0.15);
+      }
+      setTimeout(() => audio.close(), 1000);
+    } catch {
+      // Sound is a courtesy; the message and banner remain.
+    }
+    if (!document.hidden) return;
+    baseTitle ||= document.title;
+    document.title = text;
+    if (window.Notification?.permission === "granted")
+      new Notification("AidoVox", { body: text + (alert.note ? "\n" + alert.note : ""), tag: "aidovox-" + c.key });
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && baseTitle) {
+      document.title = baseTitle;
+      baseTitle = "";
+    }
+  });
+  async function takeOver(c) {
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      $("message").textContent = tr(
+        "Микрофон доступен только по HTTPS или на localhost.",
+        "The microphone needs HTTPS or localhost.",
+      );
+      return;
+    }
+    if (!(LiveAudio.listening && LiveAudio.key === c.key)) await LiveAudio.listen(c.key, drawLive);
+    try {
+      await LiveAudio.talk(true);
+    } catch (error) {
+      if (error.name === "AbortError") return; // handed back before the microphone started
+      if (error.message === "not_listening") throw new Error("microphone_not_connected");
+      if (error.message === "microphone_busy") throw error;
+      throw new Error(["NotAllowedError", "SecurityError"].includes(error.name) ? "microphone_denied" : "microphone_unavailable");
+    }
+    // The takeover itself started on the live connection once the microphone ran.
+    drawLive();
+  }
+  async function handBack(c) {
+    await LiveAudio.talk(false);
+    await control(c, "takeover", "off");
+  }
+  async function stopListening(c) {
+    if (c.takeover) await handBack(c);
+    LiveAudio.stop();
+  }
+  function drawKeypad(c) {
+    const pad = $("live-keypad");
+    pad.hidden = !c.keypad;
+    const signature = [c.key, c.keypad, language].join();
+    if (pad.dataset.signature === signature) return;
+    pad.dataset.signature = signature;
+    const keys = node("div", null, "keypad");
+    for (const key of "123456789*0#") {
+      const press = button(key, () => control(c, "dtmf", key));
+      press.setAttribute("aria-label", t("keypad") + " " + key);
+      keys.append(press);
+    }
+    pad.replaceChildren(node("label", t("keypad")), keys);
+  }
   $("send-tip").onclick = () =>
     run(async () => {
       const txt = $("live-tip");
@@ -1184,12 +1414,21 @@ window.Workspace = (() => {
       if (c) await control(c, "coach", txt.value);
       txt.value = "";
     });
+  const holdAlerted = new Set();
   async function poll() {
-    if (loading || !csrf || document.hidden || !administrator) return;
+    // A background tab keeps polling during a call so alerts can still reach the operator.
+    if (loading || !csrf || (document.hidden && !active.length && !dialingId) || !administrator) return;
     loading = true;
     try {
       const data = await api(root);
       active = data.calls;
+      for (const c of active)
+        if (c.hold_alert && !holdAlerted.has(c.key)) {
+          holdAlerted.add(c.key);
+          note("holdAlert");
+        }
+      for (const c of active) announce(c);
+      lastDial = data.dial || lastDial;
       drawDial(data.dial);
       drawLive();
     } catch (error) {
@@ -1330,8 +1569,7 @@ window.Workspace = (() => {
       info(new Date(r.timestamp * 1000).toLocaleString(language)),
     );
     if (match) {
-      for (const line of match.slice(2 * r.turn - 2, 2 * r.turn))
-        summaryLine(transcript, t(line.role === "agent" ? "transcriptAgent" : "transcriptCallee"), line.text);
+      for (const line of match.filter((m) => m.turn === r.turn)) summaryLine(transcript, speakerLabel(line), turnText(line));
     } else transcript.append(button(t("callHistory"), loadHistory));
     const last = active.find((c) => c.key === key)?.last_request;
     if (last?.turn === r.turn)

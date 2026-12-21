@@ -10,8 +10,10 @@
   <script src="/assets/task-editor.js" defer></script>
   <script src="/assets/library.js" defer></script>
   <script src="/assets/workbench.js" defer></script>
+  <script src="/assets/live-audio.js" defer></script>
   <link rel="stylesheet" href="/assets/workspace.css">
   <script src="/assets/setup.js" defer></script>
+  <script src="/assets/cases.js" defer></script>
   <script src="/assets/workspace.js" defer></script>
   <script src="/assets/about.js" defer></script>
   <script src="/assets/backup.js" defer></script>
@@ -54,14 +56,14 @@
       <div id="agent-requests" role="status" hidden></div><div id="dial-strip" role="status" hidden></div><div id="live-strip" hidden></div>
       <div id="settings-heading" class="page-head" hidden><h1 data-i18n="preferences"></h1></div>
       <div id="settings-tabs" class="tabs" hidden><button data-route="wizard" data-i18n="wizard"></button><button data-route="assistant" data-i18n="assistant"></button><button data-route="telephony" data-i18n="telephonyTitle"></button><button data-route="models" data-i18n="models"></button><button data-route="voices" data-i18n="voicesTitle"></button><button data-route="storage" data-i18n="storage"></button><button data-route="agents" data-i18n="agents"></button><button data-route="about" data-i18n="about"></button></div>
-      <section id="setup-panel" hidden></section><section id="assistant-panel" hidden></section><section id="agents-panel" hidden></section><section id="storage-panel" hidden></section><section id="about-panel" hidden></section>
+      <section id="setup-panel" hidden></section><section id="assistant-panel" hidden></section><section id="agents-panel" hidden></section><section id="storage-panel" hidden></section><section id="about-panel" hidden></section><section id="case-panel" hidden></section>
       <div id="calls-heading" hidden>
         <div class="spread"><h1 data-i18n="callsHome"></h1><div class="actions"><button id="import-task" data-i18n="importScenario"></button><button id="new-call" class="primary" data-icon="plus"><span data-i18n="newCall"></span></button></div></div>
         <div id="hero"></div>
         <div class="spread tabs" id="call-tabs"><div><button data-route="home" data-i18n="upcoming"></button><button data-route="drafts" data-i18n="drafts"></button><button data-route="history" data-i18n="callHistory"></button></div><input id="find-call" type="search"></div>
       </div>
       <section id="home-panel" hidden><div id="queue"></div><details id="connection"><summary data-i18n="supervisionScenario"></summary><div id="telephony-supervision"></div></details><details><summary data-i18n="diagnostics"></summary><div id="readiness"></div></details></section>
-      <section id="live-panel" hidden><div id="live-header"></div><div class="editor-grid"><div class="card" id="live-text"></div><div class="card"><div id="live-policy"></div><label for="live-tip" data-i18n="coaching"></label><textarea id="live-tip" rows="3"></textarea><div class="actions"><button id="send-tip" class="primary" data-i18n="sendCoach"></button><button data-route="monitor" data-i18n="debug"></button></div></div></div></section>
+      <section id="live-panel" hidden><div id="live-header"></div><div class="editor-grid"><div class="card" id="live-text"></div><div class="card"><div id="live-policy"></div><div id="live-translate" hidden></div><div id="live-keypad" hidden></div><label for="live-tip" data-i18n="coaching"></label><textarea id="live-tip" rows="3"></textarea><div class="actions"><button id="send-tip" class="primary" data-i18n="sendCoach"></button><button data-route="monitor" data-i18n="debug"></button></div></div></div></section>
       <section id="monitor-panel" hidden>
         <div class="spread"><h1 data-i18n="debug"></h1><button id="freeze" data-i18n="freeze"></button></div>
         <p id="call-metrics-status" class="muted" role="status"></p><div id="call-metrics-live"></div>

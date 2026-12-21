@@ -1,9 +1,21 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
+from contextlib import suppress
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
@@ -13,12 +25,18 @@ from ..calls.prompts import DEFAULTS, Prompts, load_prompts
 from ..calls.voice_runtime import LANGUAGE_NAMES, transcript_language
 from ..tasks.schema import TaskDocument
 from ..tasks.store import TaskConflictError, TaskNotFoundError, TaskValidationError
+from ..telephony.runtime import DTMF_KEYS, KeypadError
+
+# One second of 8 kHz PCM16 per microphone message is plenty.
+MAX_MICROPHONE_CHUNK = 16_000
 
 
 class ControlBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["pause", "resume", "stop", "coach", "language"]
+    action: Literal[
+        "pause", "resume", "stop", "coach", "language", "dtmf", "translate", "takeover", "live_text"
+    ]
     text: str = ""
 
 
@@ -97,7 +115,7 @@ def build_calls_router() -> APIRouter:
             )
         }
         for item in artifacts.list(principal.account_id):
-            if item["kind"] not in ("call_audio", "call_transcript") or (
+            if item["kind"] not in ("call_audio", "call_transcript", "call_result") or (
                 item["expires_at"] is not None and item["expires_at"] <= artifacts.clock()
             ):
                 continue
@@ -108,13 +126,36 @@ def build_calls_router() -> APIRouter:
                     "title": titles.get(item["task_id"]),
                     "audio": None,
                     "transcript_id": None,
+                    "outcome": None,
                 },
             )
             if item["kind"] == "call_audio":
                 group["audio"] = item
+            elif item["kind"] == "call_result":
+                try:
+                    summary = json.loads(
+                        artifacts.read(principal.account_id, item["id"], kind="call_result")
+                    )
+                except ValueError:  # expired or unreadable, including ArtifactError
+                    continue
+                group["outcome"] = {**summary, "id": item["id"]}
             else:
                 group.update(item)
                 group["transcript_id"] = item["id"]
+        # Only the task's latest call offers a repeat.
+        scheduler = request.app.state.scheduler
+        advice = {}
+        for group in grouped.values():
+            task_id = group.get("task_id")
+            if task_id and task_id not in advice:
+                try:
+                    advice[task_id] = scheduler.retry_advice(principal.account_id, task_id)
+                except TaskNotFoundError:  # the task was deleted
+                    advice[task_id] = None
+            found = advice.get(task_id) if task_id else None
+            group["retry"] = (
+                found if found and found["call_id"] == group.get("session_id") else None
+            )
         return list(grouped.values())
 
     @router.get("/audio/{artifact_id}")
@@ -165,9 +206,11 @@ def build_calls_router() -> APIRouter:
                 calls.append(
                     {
                         "key": key,
-                        "greeting": runtime.greeting,
+                        # A deferred opening line appears among the turns once spoken.
+                        "greeting": runtime.greeting if runtime.greet_on_answer else None,
+                        "greeting_translation": runtime.translations.get(-1),
                         **runtime.status(),
-                        "messages": list(runtime.turns),
+                        "messages": runtime.transcript(),
                         "prompt": runtime.view_prompt(),
                         "last_request": runtime.last_request,
                         "notes": runtime.coach_notes,
@@ -301,8 +344,105 @@ def build_calls_router() -> APIRouter:
             raise HTTPException(403)
         if body.action == "coach" and not body.text.strip():
             raise HTTPException(status_code=422, detail={"code": "text_required"})
-        if not request.app.state.runtime_registry.control(key, body.action, body.text):
+        if body.action in {"takeover", "live_text"} and body.text not in {"on", "off"}:
+            raise HTTPException(status_code=422, detail={"code": "invalid_switch"})
+        if body.action == "translate" and body.text and body.text not in LANGUAGE_NAMES:
+            raise HTTPException(status_code=422, detail={"code": "invalid_language"})
+        if body.action == "dtmf":
+            if not DTMF_KEYS.fullmatch(body.text):
+                raise HTTPException(status_code=422, detail={"code": "invalid_dtmf"})
+            runtime = request.app.state.runtime_registry.get(key)
+            if runtime is not None and runtime.send_dtmf is None:
+                raise HTTPException(status_code=409, detail={"code": "keypad_unavailable"})
+        registry = request.app.state.runtime_registry
+        if body.action == "takeover" and body.text == "on":
+            # A takeover starts on the live connection that carries the microphone
+            # ("takeover:on"), so its close can always hand the call back.
+            runtime = registry.get(key)
+            if runtime is None:
+                raise HTTPException(status_code=404, detail={"code": "call_not_found"})
+            if not runtime.takeover:
+                raise HTTPException(status_code=409, detail={"code": "microphone_not_connected"})
+            return {"key": key, "action": body.action}
+        # Handing back waits for the operator's last phrase to be transcribed.
+        try:
+            done = await asyncio.to_thread(registry.control, key, body.action, body.text)
+        except KeypadError as error:
+            detail = {"code": "dtmf_failed", "sent": error.sent, "uncertain": error.uncertain}
+            raise HTTPException(502, detail) from None
+        if not done:
             raise HTTPException(status_code=404, detail={"code": "call_not_found"})
         return {"key": key, "action": body.action}
 
+    @router.websocket("/{key}/live")
+    async def live(websocket: WebSocket, key: str) -> None:
+        """Call audio for the operator; while taking over, the operator's microphone goes back."""
+        app = websocket.app
+        try:
+            principal = app.state.auth.require_web_administrator(websocket)
+        except HTTPException:
+            await websocket.close(code=1008)
+            return
+        coordinator = app.state.runtime_coordinator
+        runtime = app.state.runtime_registry.get(key)
+        if (
+            not same_origin(websocket)
+            or (coordinator and coordinator.account_id != principal.account_id)
+            or runtime is None
+        ):
+            await websocket.close(code=1008)
+            return
+        await websocket.accept()
+        listener = runtime.listen()
+
+        async def send() -> None:
+            while (frame := await listener.get()) is not None:
+                await websocket.send_bytes(frame)
+
+        connection = object()  # this page's token as the takeover owner
+
+        def hand_back(epoch: int | None) -> None:
+            # Not awaited: a closing socket may cancel this handler, the release must
+            # still happen. Hand-back may wait for transcription, so off the loop. The
+            # takeover to end is fixed now, so a late thread never ends the next one.
+            if epoch is not None:
+                threading.Thread(
+                    target=runtime.set_takeover, args=(False,), kwargs={"epoch": epoch}, daemon=True
+                ).start()
+
+        async def receive() -> None:
+            while True:
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    return
+                # The page takes over once its microphone runs; the takeover belongs to
+                # this connection, and another operator's is never taken.
+                if message.get("text") == "takeover:on":
+                    started = runtime.set_takeover(True, owner=connection)
+                    await websocket.send_text("takeover:on" if started else "takeover:busy")
+                elif message.get("text") == "takeover:off":
+                    hand_back(runtime.owned_takeover(connection))
+                data = message.get("bytes")
+                if data and len(data) <= MAX_MICROPHONE_CHUNK and runtime.mic_owner is connection:
+                    runtime.speak_operator(data)
+
+        tasks = [asyncio.create_task(send()), asyncio.create_task(receive())]
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks:
+                task.cancel()
+            runtime.unlisten(listener)
+            # A closed tab cannot hand back: release the takeover it held, or the call
+            # would stay silent with nobody left to speak. Another operator's stays.
+            hand_back(runtime.disconnect(connection))
+            with suppress(RuntimeError, WebSocketDisconnect):
+                await websocket.close()
+
     return router
+
+
+def same_origin(websocket: WebSocket) -> bool:
+    """Browsers always send Origin on WebSockets; a foreign page must not open one."""
+    origin = websocket.headers.get("origin", "")
+    return bool(origin) and urlsplit(origin).netloc == websocket.headers.get("host")

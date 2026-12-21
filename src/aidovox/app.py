@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -47,6 +48,9 @@ from .web.library import build_library_router
 from .web.readiness import build_readiness_router
 from .web.telephony import build_telephony_router
 from .web.voice import build_voice_router
+
+# A plain host[:port]; anything else stays out of the CSP header.
+HOST_HEADER = re.compile(r"[A-Za-z0-9.-]+(?::[0-9]{1,5})?|\[[0-9A-Fa-f:.]+\](?::[0-9]{1,5})?")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -131,6 +135,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     resolved_settings.runtime_port,
                     coordinator.factory,
                     registry=app.state.runtime_registry,
+                    dtmf_sender=app.state.telephony.send_dtmf,
                 )
                 await runtime_server.start()
                 app.state.runtime_server = runtime_server
@@ -252,9 +257,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
+        # Some browsers do not match WebSockets with 'self'; name this host explicitly.
+        host = request.headers.get("host", "")
+        sockets = f" ws://{host} wss://{host}" if HOST_HEADER.fullmatch(host) else ""
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self'; "
-            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+            f"connect-src 'self'{sockets}; frame-ancestors 'none'; base-uri 'none'; "
+            "form-action 'self'"
         )
         return response
 

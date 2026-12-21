@@ -938,3 +938,83 @@ test("loopback renders transcript, reply, latency and audio", () => {
   assert.ok(audio);
   assert.match(audio.src, /^data:audio\/mpeg;base64,QUJD/);
 });
+
+test("the conversation reads like a messenger with sides, events and translations", () => {
+  const ui = workbench();
+  ui.execute("language = 'en'");
+  const turns = [
+    {role: "user", text: "For support press 2.", line: "ivr", turn: 1},
+    {role: "agent", text: "", dtmf: "2", note: "Support fits the goal.", turn: 1},
+    {role: "user", text: "Hola, soy Ana.", line: "person", turn: 2, translation: {language: "en", text: "Hi, I am Ana."}},
+    {role: "agent", text: "Good morning.", turn: 2},
+    {role: "operator", text: "I will take it from here.", turn: 2},
+  ];
+  const chat = ui.context.chatView(turns, {translation: "en", partial: "I need"});
+  const items = chat.children.map(item => [item.className, item.children.map(part => part.textContent)]);
+  assert.deepEqual(items, [
+    ["chat-bubble them chat-ivr", ["Callee · automated menu", "For support press 2."]],
+    ["chat-event", ["⌨ Pressed keys 2"]],
+    ["chat-event", ["📝 Assistant note: Support fits the goal."]],
+    ["chat-bubble them", ["Callee", "Hola, soy Ana.", "Hi, I am Ana."]],
+    ["chat-bubble us", ["AidoVox", "Good morning."]],
+    ["chat-bubble operator", ["You (operator)", "I will take it from here."]],
+    ["chat-bubble them chat-partial", ["Callee", "I need…"]],
+  ]);
+});
+
+test("a finished call shows its outcome in the chat and as a result card", () => {
+  const ui = workbench();
+  ui.execute("language = 'en'");
+  const chat = ui.context.chatView([
+    {role: "user", text: "Please rate us from 1 to 5.", turn: 1, line: "survey"},
+    {role: "agent", text: "", turn: 1, outcome: "resolved"},
+  ]);
+  assert.deepEqual(chat.children.map(item => [item.className, item.children.map(part => part.textContent)]), [
+    ["chat-bubble them chat-survey", ["Callee · satisfaction survey", "Please rate us from 1 to 5."]],
+    ["chat-event chat-outcome", ["🏁 Outcome: Resolved"]],
+  ]);
+  const card = ui.context.resultView({
+    outcome: "callback_promised", end_reason: "hangup", seconds: 95,
+    result: {case_number: "A-7", offers: ["10% off", "free month"], confirmed: true, custom_field: "x"},
+  });
+  const [heading, ...lines] = card.children;
+  assert.equal(heading.children.at(-1).className, "badge warn");
+  assert.deepEqual(lines.map(line => line.children.map(part => part.textContent).join("")), [
+    "Ended by: other side", "Duration: 1:35", "Case number: A-7", "Offers: 10% off · free month",
+    "confirmed: ✓", "custom_field: x",
+  ]);
+  assert.equal(ui.context.outcomeText("something_new"), "something_new");
+});
+
+test("operator alerts show in the chat and in the call result", () => {
+  const ui = workbench();
+  ui.execute("language = 'en'");
+  const chat = ui.context.chatView([
+    {role: "user", text: "Please read me the code from the SMS.", turn: 1},
+    {role: "agent", text: "One moment, please.", turn: 1, alert: "code", note: "SMS code requested"},
+  ]);
+  assert.deepEqual(chat.children.map(item => item.className), [
+    "chat-bubble them", "chat-bubble us", "chat-event", "chat-event chat-alert",
+  ]);
+  assert.equal(chat.children.at(-1).children[0].textContent, "⚠ They ask for a code, password or PIN");
+  const card = ui.context.resultView({outcome: "holder_required", end_reason: "assistant", alerts: ["code", "holder", "code"]});
+  const lines = card.children.slice(1).map(line => line.children.map(part => part.textContent).join(""));
+  assert.ok(lines.includes("Alerts: They ask for a code, password or PIN · They want the account holder"));
+  assert.equal(ui.context.alertText("new_kind"), "new_kind");
+});
+
+test("a call that may be repeated offers a new review with the suggested time", () => {
+  const ui = workbench();
+  ui.execute("language = 'en'");
+  const now = Date.parse("2026-01-05T10:00:00Z");
+  const soon = {task_id: "t1", reason: "dropped", after: "2026-01-05T09:55:00Z", left: 2};
+  assert.equal(ui.context.retryText(soon, now), "The line dropped on hold · you can call again now · attempts left: 2");
+  // A minute ahead is still a time to wait for, not "now".
+  const minute = ui.context.retryText({...soon, after: "2026-01-05T10:01:00Z"}, now);
+  assert.match(minute, /^The line dropped on hold · call again from .+ · attempts left: 2$/);
+  const later = ui.context.retryText({...soon, reason: "closed", after: "2026-01-06T09:00:00Z"}, now);
+  assert.match(later, /^Closed now · call again from .+ · attempts left: 2$/);
+  const view = ui.context.retryView(soon);
+  assert.equal(view.className, "retry-offer");
+  assert.equal(view.children.at(-1).textContent, "↻ Call again");
+});

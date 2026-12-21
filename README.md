@@ -23,9 +23,13 @@ send a hint, pause the call, resume it or end it.
 ## ✨ Features
 
 - 📝 **Call scenario**: whom to call, what to achieve, what may be shared and promised.
+- 🧭 **Ready-made cases**: pick why you are calling, answer a few questions and get a draft.
 - ✅ **Review before calling**: you see the final plan and confirm every call.
 - 🎙️ **Live conversation**: speech recognition, model reply and speech synthesis in real time.
-- 🕹️ **Control during the call**: hint, pause, resume and end the call.
+- 🕹️ **Control during the call**: hint, pause, resume, press phone keys and end the call.
+- 🔢 **Phone menus and holds**: the assistant recognises a menu, presses keys (DTMF) and waits through holds and transfers.
+- 🌐 **Live translation**: read every line of the call in your language.
+- 🎧 **Live listening and takeover**: hear the call in the browser and speak into it yourself.
 - 🔒 **Your data stays with you**: accounts, keys and recordings remain on your server.
 - 🤖 **AI agent workflow**: Claude Code, Codex and other MCP clients prepare the call for you.
 
@@ -190,9 +194,14 @@ timeout of `60`. Enter the model ID and the OpenRouter key, then press
 
 ## 📞 Calls
 
-**Calls** shows upcoming tasks, drafts and history. Create a call from
-scratch or from a saved scenario: set the recipient, the goal, an E.164 number
-and the outbound line. Save the scenario and run the review. On the review
+**Calls** shows upcoming tasks, drafts and history. **New call** starts with
+ready-made cases: an appointment, price and availability, an order, a parcel by
+tracking number, a fault, cancelling a service and lowering a bill. Pick one and
+answer its questions; the draft opens in the editor with the goal, strategy,
+permissions and result fields filled in. Numbers you enter (order, account,
+tracking) become facts the assistant names only when asked; a price ceiling
+stays in private notes. You can also start from scratch or from a saved
+scenario: set the recipient, the goal, an E.164 number and the outbound line. Save the scenario and run the review. On the review
 screen, mark the version as reviewed, press **Call** and confirm the recipient
 and the cost at the provider's rates. You can cancel dialing; after the answer
 you can pause, send hints and end the call. A repeat needs a new review.
@@ -209,6 +218,77 @@ Text simulation never dials.
 - ☎️ **Lines.** **Settings → Telephony** can store several SIP lines, including
   ones set up through Telnyx, and pick the default. Asterisk uses one active
   line. Check registration after switching. [SIP setup](docs/integrations/generic-sip.md)
+- 👂 **Who answered.** AidoVox listens first. A short "Hello?" gets the opening
+  line at once; if nobody speaks for two seconds, it opens anyway. A longer first
+  message goes to the model, which marks each line as a person, an automated menu
+  or a hold. The opening line is spoken when a person answers.
+- 🔢 **Phone menus (IVR).** In a menu the model presses keys (DTMF) and stays
+  silent while the options are read. The scenario's **Preferred IVR departments**
+  guide its choice; without them it picks the closest option and explains the
+  choice in an assistant note in the transcript. **Maximum IVR navigation
+  attempts** limits key presses per call (0 turns menu navigation off). Key
+  sequences that contain protected data are blocked. You can also press keys
+  yourself on the keypad next to the hint field.
+- ⏳ **Holds and transfers.** On hold music, "please hold" or a transfer the model
+  waits silently and, when a person picks up, greets them and restates the request.
+  The call header shows the hold time. After the scenario's **Notify human about
+  hold after** you get a warning; **Maximum hold** ends the call. Hold music is
+  recognised by its sound and skipped before speech recognition, so a long wait
+  costs little; once a minute it is still checked for announcements.
+- 🌐 **Translation for you.** Pick a language under **Translation for you** during
+  a call, and each line appears translated under the original. Only you see it.
+  Lines already in that language are not sent; every other line is a separate
+  model request. The choice is remembered for the next calls.
+- 💬 **Conversation view.** The live call and the history show the conversation
+  like a messenger: the other side on the left, AidoVox and you on the right,
+  key presses and assistant notes in the middle. **Text while speaking**
+  shows what the other side is saying before they finish; it sends extra speech
+  recognition requests, so it is off by default.
+- 🎧 **Listen and speak yourself.** **Listen** plays the call in the browser: the
+  other side slightly to the left, AidoVox to the right. **Speak yourself** pauses
+  the assistant and sends your microphone into the call. What you and the other
+  side say is transcribed. **Hand back to the assistant** lets AidoVox continue
+  from there. The browser allows the microphone only over HTTPS or on
+  `localhost`, for example through an SSH tunnel. Listening stores nothing; the
+  recording rules stay the same.
+- 🏁 **Outcome.** The assistant reports how the call ended: resolved, partly
+  resolved, callback promised, another channel or the account holder required,
+  refused to talk to AI, voicemail, closed, wrong number and so on. It also
+  records what it learned: case number, staff name, next step, deadline, offers
+  and the scenario's **Expected output** fields. If the call ends without an outcome, the
+  reason it stopped is used instead. The live call header and **Calls → History**
+  show the outcome; the result follows the scenario's result retention or, by
+  default, the transcript rule. It is filtered by the disclosure rules, but case
+  and phone numbers stay readable.
+- ⭐ **Satisfaction surveys.** A request to rate the call is recognised. The
+  scenario setting **Request to rate the call** declines it and hangs up (the
+  default) or rates honestly by the outcome, with a few key presses of its own.
+- 🧩 **Common situations.** The assistant asks for the case number and a direct
+  number before a transfer and sums up the request for the next person. It finds
+  a way to a human in a menu and gives up on a looping one. It declines a callback
+  offer and notes the business hours when the office is closed. It explains once
+  that it calls for a person when they refuse to talk to AI. It never says a
+  one-time code or PIN, declines offers it may not accept and notes where to go
+  when the matter needs another channel. Each case ends with a matching outcome.
+- 📼 **Voicemail and closed offices.** On an answering machine the assistant
+  leaves no message and hangs up at once with the **Voicemail or answering machine** outcome. On a
+  "we are closed" recording it notes the business hours in the result and hangs
+  up with **Closed now**, without speaking to the recording.
+- ↻ **Call again.** When a call ends with a reason listed in the scenario's
+  **When to offer a repeat** (no connection, the line dropped on hold, closed,
+  callback promised and others), the finished call, the dial strip and the
+  history offer **Call again** with the suggested time: after the retry interval
+  (counted from the end of the call) and, when the retry respects the schedule,
+  inside the scenario's calling window, while attempts are left. The button
+  opens a new review; AidoVox never dials a repeat by itself.
+- 🔔 **Alerts.** When they ask for a one-time code or PIN, want the account
+  holder, refuse to talk to AI or ask something only you can answer, the
+  assistant asks them to hold and alerts you. The live call shows the reason with
+  **Speak yourself** and **Got it**, the browser plays two short tones, and a
+  background tab shows a system notification if you allowed notifications when
+  opening the call. Alerts appear in the conversation and in the call result.
+- 📝 **Templates.** Menu, hold, common situations, outcome, survey and translation rules are in
+  **Settings → Assistant → Templates and response format**.
 - ⏱️ **Limits.** A conversation lasts no longer than the smaller of two values:
   the scenario's and the server's (300 seconds by default). Scenario money
   limits do not stop billing, so set limits with your providers.
@@ -316,7 +396,8 @@ directory. [Installation and data](docs/operations/install.md)
 AidoVox can be a tool for Claude Code, Codex or another MCP client. The agent
 asks you about the call: whom to call, what to achieve, on whose behalf, which
 facts and personal details may be shared, what may be promised and when to
-call. Then it drafts the scenario and asks for the call. A banner in the web
+call. For common calls it starts from the same ready-made cases as **New call**
+and asks only their questions. Then it drafts the scenario and asks for the call. A banner in the web
 interface opens the review; you confirm the billable call and recording
 consent and press **Call**. The agent then follows the call, can send a text
 hint or stop it, and reads the outcome. It cannot dial, approve an action or

@@ -162,10 +162,14 @@ conversation:
     max_hold_seconds: 1800
     announce_to_human_after_seconds: 600
   voicemail:
-    mode: "disabled" # voicemail не входит в MVP
+    mode: "disabled" # сообщение не оставляется: на автоответчике звонок завершается с исходом voicemail
+  survey:
+    mode: "decline" # decline | rate — просьба оценить разговор после звонка
   retry:
     enabled: true
-    retry_on: ["disconnected_during_hold"]
+    # Коды исхода, после которых предлагается повторный звонок (новая проверка и подтверждение):
+    # no_connection, dropped, closed, callback_promised, hung_up, silent, hold_limit, ivr_failed, voicemail
+    retry_on: ["no_connection", "dropped", "closed", "callback_promised"]
     max_additional_attempts: 1
     interval_seconds: 300
     authorization: "preapproved_in_task" # preapproved_in_task | before_each_attempt

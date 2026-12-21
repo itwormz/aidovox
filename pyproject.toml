@@ -1,6 +1,6 @@
 [project]
 name = "aidovox"
-version = "0.0.2"
+version = "0.0.3"
 description = "Self-hosted companion for supervised outbound phone calls"
 readme = "README.md"
 license = "Apache-2.0"
@@ -14,6 +14,7 @@ dependencies = [
   "mcp>=2,<3",
   "pyyaml>=6,<7",
   "uvicorn>=0.35,<1",
+  "websockets>=15,<17",
 ]
 
 [dependency-groups]

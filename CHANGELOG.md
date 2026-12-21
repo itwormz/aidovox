@@ -6,6 +6,81 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-21
+
+### Added
+
+- Phone menus (IVR): the assistant presses keys (DTMF) within the scenario's
+  navigation limit and preferred options, and stays silent while a menu lists
+  its options.
+- A phone keypad in the live call view for pressing keys by hand. A press counts
+  once the tones were played; when a sequence stops part-way, the operator and
+  the assistant see which digits went through.
+- Editable menu and keypad instructions in Settings → Assistant.
+- The model marks who answered (a person, an automated menu or a hold). Without
+  preferred menu options it picks one itself and explains the choice in an
+  assistant note in the transcript.
+- Holds and transfers: the assistant waits silently, shows the hold time, warns
+  the operator after the scenario's notice time and ends the call at the
+  scenario's maximum hold.
+- Live translation of the call for the operator, with an editable instruction.
+- Live listening in the browser and operator takeover through the microphone;
+  the assistant keeps what was said and continues after the hand-back.
+- Text while speaking: the other side's words before they finish (opt-in).
+- The live call and the history show the conversation like a messenger.
+- Call outcome: the assistant reports how the call ended (resolved, callback
+  promised, account holder required, refused to talk to AI, voicemail and
+  others) and what it learned, such as the case number, staff name, next step,
+  deadline, offers and the scenario's result fields. A call that ends without
+  one gets the reason it stopped: the other side hung up, the operator stopped
+  it, or a hold or length limit. History shows the outcome and a result card.
+- A catalog of ready-made call cases (appointment, price check, order status,
+  parcel tracking, fault report, cancellation, lower bill). Each case lists the questions to ask
+  and turns the answers into a scenario draft through `GET /api/cases` and
+  `POST /api/cases/{id}/draft`; entered identifiers become shareable facts and
+  private answers stay in private notes.
+- Call again: after an outcome listed in the scenario's retry conditions (now
+  outcome codes such as no_connection, dropped, closed, callback_promised), the
+  finished call, the dial strip and the history offer a repeat with the
+  suggested time (the retry interval counted from the end of the call, inside
+  the calling window when the retry respects the schedule) while attempts are
+  left; it opens a new review and never dials by itself. A hangup during a hold
+  is reported as "dropped".
+- Hold music is recognised before speech recognition: on hold, a long sound
+  with almost no quiet gaps is skipped instead of being transcribed and
+  answered, with one check a minute to catch announcements.
+- Voicemail and "we are closed" recordings end the call at once without a
+  spoken goodbye, with the voicemail or closed outcome and the business hours
+  in the result; no message is left.
+- Operator alerts: the assistant asks the other side to hold and alerts you when
+  they ask for a one-time code, want the account holder, refuse to talk to AI or
+  ask something only you can answer. The live call shows the reason with Speak
+  yourself and Got it, plays two tones and, in a background tab, shows a system
+  notification; alerts are kept in the conversation and the call result.
+- Common situations template: before a transfer the assistant asks for the
+  case number and a direct number and sums up the request for the next person;
+  it looks for a human in menus without a fitting option and gives up on a
+  looping one, declines callback offers, notes business hours when closed,
+  explains once when they refuse to talk to AI, never says one-time codes,
+  declines offers outside its permissions and records where to go when another
+  channel is required. Editable in Settings → Assistant.
+- MCP tools `list_call_cases` and `draft_call_from_case`: agents offer the same
+  ready-made cases, ask their questions and save the draft; invalid answers come
+  back per question.
+- New call starts with a case wizard: pick a case, answer its questions and the
+  draft opens in the editor; required answers and wrong numbers are marked next
+  to the question. Starting from scratch is still one click away.
+- Satisfaction surveys after the call are recognised; the scenario chooses
+  whether to decline them (the default) or rate honestly by the outcome.
+
+### Changed
+
+- The opening line waits for the other side: a short "Hello?" gets it at once,
+  two seconds of silence start it, and after a menu or a hold it is spoken
+  when a person answers.
+- Saved transcripts include the opening line only once it was spoken, and each
+  turn carries its number.
+
 ## [0.0.2] - 2026-12-20
 
 ### Security
@@ -39,6 +114,7 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.2...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.3...dev
+[0.0.3]: https://github.com/itwormz/aidovox/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/itwormz/aidovox/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/itwormz/aidovox/releases/tag/v0.0.1

@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import threading
+import time
 from array import array
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,9 +21,13 @@ from aidovox.telephony.audiosocket import (
 from aidovox.telephony.runtime import (
     AudioSocketServer,
     CallRuntime,
+    KeypadError,
+    KeypadJob,
     RuntimeRegistry,
     SpeechSegmenter,
+    SpokenReply,
     pcm16_to_wav,
+    quiet_share,
 )
 
 
@@ -249,3 +257,930 @@ def test_voice_call_runtime_applies_disclosure_guard():
     runtime = VoiceCallRuntime(FakeVoice(), "account", guard=Guard()).factory(None)
     runtime.push(to_bytes(speech(20) + silence(40)))
     assert runtime.turns[-1]["text"] == "[скрыто]"
+
+
+def test_call_runtime_presses_keys_without_speaking():
+    sent: list[str] = []
+    runtime = make_runtime(reply=lambda _: SpokenReply("", dtmf="2"))
+    runtime.send_dtmf = sent.append
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert sent == ["2"]
+    assert runtime.turns[-1] == {"role": "agent", "text": "", "dtmf": "2", "turn": 1}
+    assert runtime.poll() == []
+
+
+def test_call_runtime_speaks_after_pressing_keys():
+    sent: list[str] = []
+    runtime = make_runtime(reply=lambda _: SpokenReply("One moment.", dtmf="12#"))
+    runtime.send_dtmf = sent.append
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert sent == ["12#"] and runtime.poll()
+
+
+def test_call_runtime_listens_when_the_reply_is_empty():
+    runtime = make_runtime(reply=lambda _: SpokenReply(""))
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.turns == [{"role": "user", "text": "hello", "turn": 1}]
+    assert runtime.poll() == []
+
+
+def test_call_runtime_rejects_keys_without_a_pbx_or_with_bad_input():
+    runtime = make_runtime()
+    assert runtime.press("1") is False
+    sent: list[str] = []
+    runtime.send_dtmf = sent.append
+    assert runtime.press("1a") is False and runtime.press("") is False
+    assert runtime.press("*9#") is True and sent == ["*9#"]
+    runtime.stop()
+    assert runtime.press("1") is False
+
+
+def test_runtime_registry_presses_keys_for_the_operator():
+    sent: list[str] = []
+    runtime = make_runtime()
+    registry = RuntimeRegistry()
+    registry.register("call-1", runtime)
+    assert registry.control("call-1", "dtmf", "3") is False
+    runtime.send_dtmf = sent.append
+    assert registry.control("call-1", "dtmf", "3") is True
+    assert sent == ["3"]
+    assert runtime.coach_notes == ["The operator pressed 3 on the keypad."]
+    assert runtime.status()["keypad"] is True
+
+
+def test_audiosocket_server_sends_keys_for_its_call():
+    sent: list[tuple[str, str]] = []
+    call_id = bytes(range(16))
+
+    async def dtmf_sender(channel: str, keys: str) -> None:
+        sent.append((channel, keys))
+
+    def factory(_session) -> CallRuntime:
+        return make_runtime(reply=lambda _: SpokenReply("", dtmf="1#"))
+
+    async def scenario() -> None:
+        server = AudioSocketServer(
+            "127.0.0.1", 0, factory, registry=RuntimeRegistry(), dtmf_sender=dtmf_sender
+        )
+        await server.start()
+        port = server.sockets[0].getsockname()[1]
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(encode_frame(TYPE_UUID, call_id))
+        writer.write(encode_frame(TYPE_PCM_8K, to_bytes(speech(20) + silence(40))))
+        await writer.drain()
+        for _ in range(100):
+            if len(sent) == 2:
+                break
+            await asyncio.sleep(0.02)
+        writer.write(encode_frame(TYPE_TERMINATE))
+        await writer.drain()
+        writer.close()
+        await server.stop()
+
+    asyncio.run(scenario())
+    # Digits go one by one, so a failure always knows how many were played.
+    assert sent == [(call_id.hex(), "1"), (call_id.hex(), "#")]
+
+
+class KeypadVoice(FakeVoice):
+    def __init__(self, replies: list[str]) -> None:
+        super().__init__()
+        self.replies = iter(replies)
+
+    def chat(self, _account: str, messages: list[dict[str, str]]) -> str:
+        self.messages.append(messages)
+        return next(self.replies)
+
+
+def test_voice_call_runtime_presses_keys_within_the_limit():
+    replies = [json.dumps({"text": "", "dtmf": str(n)}) for n in range(1, 5)]
+    voice = KeypadVoice(replies)
+    runtime = VoiceCallRuntime(voice, "account").factory(None)
+    sent: list[str] = []
+    runtime.send_dtmf = sent.append
+    for _ in replies:
+        runtime.push(to_bytes(speech(20) + silence(40)))
+    # Calls without a scenario allow three menu choices.
+    assert sent == ["1", "2", "3"]
+    assert '"dtmf"' in voice.messages[0][0]["content"]
+    assert {"role": "assistant", "content": '{"text": "", "dtmf": "1"}'} in voice.messages[-1]
+
+
+def test_voice_call_runtime_ignores_malformed_or_protected_keys():
+    class Guard:
+        def apply(self, text: str) -> str:
+            return text.replace("12345678", "[скрыто]")
+
+    voice = KeypadVoice(['{"text": "", "dtmf": "1 2"}', '{"text": "", "dtmf": "12345678#"}'])
+    runtime = VoiceCallRuntime(voice, "account", guard=Guard()).factory(None)
+    sent: list[str] = []
+    runtime.send_dtmf = sent.append
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert sent == []
+
+
+def wait_for(condition, timeout: float = 2.0) -> None:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.01)
+
+
+def test_call_runtime_translates_lines_for_the_operator():
+    calls: list[tuple[str, str]] = []
+
+    def translate(text: str, language: str) -> str:
+        calls.append((text, language))
+        return f"{language}:{text}"
+
+    runtime = make_runtime(greeting="welcome", translate=translate)
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.status()["translation_available"] is True
+    assert runtime.set_translation("ru") is True
+    wait_for(lambda: len(runtime.translations) == 3)
+    assert runtime.translations[-1] == {"language": "ru", "text": "ru:welcome"}
+    assert [turn["translation"]["text"] for turn in runtime.transcript()] == ["ru:hello", "ru:hi"]
+    # Lines after enabling are translated as they arrive.
+    runtime.poll()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    wait_for(lambda: len(runtime.translations) == 5)
+    # A new language replaces old translations; turning it off keeps the call going.
+    runtime.set_translation("es")
+    wait_for(lambda: all(t["language"] == "es" for t in runtime.translations.values()))
+    assert runtime.set_translation("") is True and runtime.status()["translation"] == ""
+    assert "translation" not in runtime.turns[0]
+    runtime.stop()
+
+
+def test_call_runtime_translation_failures_never_break_the_call():
+    def translate(text: str, _language: str) -> str:
+        raise RuntimeError("provider down")
+
+    runtime = make_runtime(translate=translate)
+    assert make_runtime().set_translation("ru") is False
+    runtime.set_translation("ru")
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert [turn["role"] for turn in runtime.turns] == ["user", "agent"]
+    runtime.stop()
+    assert runtime.translations == {}
+
+
+def test_voice_call_runtime_translates_only_other_languages():
+    voice = KeypadVoice(["Здравствуйте, чем могу помочь?"])
+    runtime = VoiceCallRuntime(voice, "account").factory(None)
+    assert runtime.translate("Good morning, how can I help you today?", "en") == (
+        "Good morning, how can I help you today?"
+    )
+    assert voice.messages == []
+    assert runtime.translate("Buenos días, ¿en qué puedo ayudarle hoy?", "ru") == (
+        "Здравствуйте, чем могу помочь?"
+    )
+    instruction, line = voice.messages[0]
+    assert "into Russian" in instruction["content"]
+    assert line == {"role": "user", "content": "Buenos días, ¿en qué puedo ayudarle hoy?"}
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_call_runtime_opens_after_silence_when_nobody_speaks():
+    clock = Clock()
+    runtime = make_runtime(greeting="welcome", greet_on_answer=False, clock=clock)
+    assert runtime.start() == [] and runtime.greeting_pending
+    runtime.push(to_bytes(silence(10)))
+    assert runtime.poll() == []
+    clock.now = 2.5
+    runtime.push(to_bytes(silence(1)))
+    assert runtime.turns == [{"role": "agent", "text": "welcome", "turn": 0}]
+    assert runtime.poll() and not runtime.greeting_pending
+
+
+def test_call_runtime_keeps_listening_to_a_menu_instead_of_greeting():
+    clock = Clock()
+    runtime = make_runtime(
+        greeting="welcome",
+        greet_on_answer=False,
+        clock=clock,
+        reply=lambda _: SpokenReply("", line="ivr"),
+    )
+    runtime.start()
+    runtime.push(to_bytes(speech(150) + silence(40)))
+    clock.now = 10
+    runtime.push(to_bytes(silence(40)))
+    assert runtime.greeting_pending and runtime.poll() == []
+    assert runtime.turns == [{"role": "user", "text": "hello", "turn": 1, "line": "ivr"}]
+
+
+def test_call_runtime_tracks_hold_and_ends_at_the_scenario_limit():
+    clock = Clock()
+    lines = iter(["hold", "hold", "person"])
+    runtime = make_runtime(
+        clock=clock,
+        reply=lambda _: SpokenReply("", line=next(lines), note="waiting for billing"),
+        hold_alert_seconds=60,
+        max_hold_seconds=120,
+    )
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.status()["line"] == "hold" and runtime.turns[-1]["note"] == "waiting for billing"
+    clock.now = 70
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.status()["hold_seconds"] == 70 and runtime.status()["hold_alert"] is True
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.status()["hold_seconds"] == 0 and runtime.status()["hold_alert"] is False
+
+    held = make_runtime(
+        clock=clock, reply=lambda _: SpokenReply("", line="hold"), max_hold_seconds=120
+    )
+    held.start()
+    held.push(to_bytes(speech(20) + silence(40)))
+    clock.now = 200
+    held.push(to_bytes(silence(1)))
+    assert held.finished and held.status()["end_reason"] == "hold_limit"
+
+
+class MenuVoice(KeypadVoice):
+    def __init__(self, transcripts: list[str], replies: list[str]) -> None:
+        super().__init__(replies)
+        self.transcripts = iter(transcripts)
+
+    def transcribe(self, _account: str, _audio: bytes) -> str:
+        return next(self.transcripts)
+
+
+def test_voice_call_runtime_opens_at_once_for_a_short_hello():
+    voice = MenuVoice(["Hello?"], [])
+    runtime = VoiceCallRuntime(voice, "account", greeting="Good morning.").factory(None)
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert voice.messages == []
+    assert runtime.turns[-1]["text"] == "Good morning." and not runtime.greeting_pending
+    assert runtime.turns[0]["line"] == "person"
+
+
+def test_voice_call_runtime_asks_the_model_about_a_short_recording():
+    voice = MenuVoice(
+        ["Please hold."], [json.dumps({"text": "", "line": "hold", "note": "On hold."})]
+    )
+    runtime = VoiceCallRuntime(voice, "account", greeting="Good morning.").factory(None)
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert len(voice.messages) == 1 and runtime.greeting_pending
+    assert runtime.turns[0]["line"] == "hold"
+
+
+def test_voice_call_runtime_walks_a_menu_then_greets_the_person():
+    voice = MenuVoice(
+        ["Welcome. For billing press 1, for support press 2.", "Hello, support, Anna speaking."],
+        [
+            json.dumps({"text": "", "dtmf": "2", "line": "ivr", "note": "Support fits the goal."}),
+            json.dumps({"text": "Hi Anna!", "line": "person"}),
+        ],
+    )
+    runtime = VoiceCallRuntime(voice, "account", greeting="Good morning.").factory(None)
+    sent: list[str] = []
+    runtime.send_dtmf = sent.append
+    runtime.start()
+    runtime.push(to_bytes(speech(150) + silence(40)))
+    assert sent == ["2"] and runtime.greeting_pending
+    assert runtime.turns[-1]["note"] == "Support fits the goal."
+    assert "opening line has not been spoken" in voice.messages[0][-1]["content"]
+    assert '"line"' in voice.messages[0][0]["content"]
+    runtime.push(to_bytes(speech(150) + silence(40)))
+    # The configured opening is spoken verbatim, not the model's improvised text.
+    assert runtime.turns[-1]["text"] == "Good morning." and not runtime.greeting_pending
+    assert [turn.get("line") for turn in runtime.turns if turn["role"] == "user"] == [
+        "ivr",
+        "person",
+    ]
+
+
+def test_call_runtime_feeds_listeners_without_blocking_the_call():
+    runtime = make_runtime()
+
+    async def scenario() -> list[bytes | None]:
+        listener = runtime.listen()
+        runtime.broadcast(0, b"\x01\x00" * FRAME_SAMPLES)
+        runtime.broadcast(1, b"\x02\x00" * FRAME_SAMPLES)
+        first = [listener.get_nowait(), listener.get_nowait()]
+        for _ in range(600):  # an absent reader only loses frames
+            runtime.broadcast(0, bytes(FRAME_SAMPLES * 2))
+        assert runtime.status()["listeners"] == 1 and listener.full()
+        runtime.end_listeners()
+        rest = []
+        while not listener.empty():
+            rest.append(listener.get_nowait())
+        return first, rest
+
+    (callee, agent), rest = asyncio.run(scenario())
+    assert callee[0] == 0 and agent[0] == 1 and len(callee) == FRAME_SAMPLES * 2 + 1
+    assert rest[-1] is None and runtime.listeners == set()
+
+
+def test_operator_takeover_speaks_records_and_hands_back():
+    remembered: list[tuple[str, str]] = []
+    texts = iter(["Can I help you?", "Yes, I am calling about the refund."])
+    runtime = make_runtime(
+        transcribe=lambda _: next(texts),
+        reply=lambda _: pytest.fail("the assistant must not answer during a takeover"),
+        remember=lambda role, text: remembered.append((role, text)),
+    )
+    runtime.start()
+    runtime.set_takeover(True)
+    assert runtime.status()["takeover"] is True
+    # The other side is transcribed but not answered.
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    # The operator's microphone goes to the line and is transcribed in the background.
+    runtime.speak_operator(to_bytes(speech(20) + silence(30)) + b"\x00")
+    assert len(runtime.poll()) == 50
+    wait_for(lambda: len(runtime.turns) == 2)
+    assert [(t["role"], t["text"]) for t in runtime.turns] == [
+        ("user", "Can I help you?"),
+        ("operator", "Yes, I am calling about the refund."),
+    ]
+    assert remembered == [(t["role"], t["text"]) for t in runtime.turns]
+    runtime.set_takeover(False)
+    runtime.speak_operator(to_bytes(speech(5)))
+    assert runtime.poll() == []
+    assert runtime.coach_notes == [
+        "The operator spoke with the other side directly; continue from there."
+    ]
+
+
+def test_a_late_hand_back_never_ends_the_next_takeover():
+    runtime = make_runtime()
+    runtime.start()
+    first, second = object(), object()
+    assert runtime.set_takeover(True, owner=first)
+    releases = [threading.Event(), threading.Event()]
+    flushes: list[threading.Event] = []
+
+    class SlowSegmenter:
+        def flush(self):
+            # The operator's last phrase takes a while to close; each hand-back waits
+            # for its own release.
+            release = releases[len(flushes)]
+            flushes.append(release)
+            release.wait(2)
+
+    runtime._operator_segmenter = SlowSegmenter()
+    # The owner's "takeover:off" and its close each start a hand-back.
+    hand_backs = [threading.Thread(target=runtime.set_takeover, args=(False,)) for _ in range(2)]
+    for thread in hand_backs:
+        thread.start()
+    wait_for(lambda: flushes)
+    time.sleep(0.1)  # the other hand-back reaches the takeover it would end
+    releases[0].set()
+    wait_for(lambda: not runtime.takeover)
+    assert runtime.set_takeover(True, owner=second)  # another tab takes over
+    releases[1].set()  # the delayed hand-back finishes only now
+    for thread in hand_backs:
+        thread.join(2)
+    assert runtime.takeover is True
+    assert runtime.mic_owner is second
+
+
+def test_a_hand_back_scheduled_for_one_takeover_never_ends_the_next():
+    runtime = make_runtime()
+    runtime.start()
+    first, second = object(), object()
+    assert runtime.set_takeover(True, owner=first)
+    # The owner's "takeover:off" fixes its takeover; its worker starts late.
+    late = runtime.owned_takeover(first)
+    assert late is not None
+    assert runtime.owned_takeover(second) is None
+    # The owner's close hands the call back first.
+    closed = runtime.disconnect(first)
+    assert closed == late
+    runtime.set_takeover(False, epoch=closed)
+    assert runtime.set_takeover(True, owner=second)  # another tab takes over
+    runtime.set_takeover(False, epoch=late)  # the delayed worker finally runs
+    assert runtime.takeover is True
+    assert runtime.mic_owner is second
+    runtime.set_takeover(False, epoch=runtime.owned_takeover(second))
+    assert runtime.takeover is False
+
+
+def test_hand_back_keeps_the_operators_last_phrase():
+    remembered: list[tuple[str, str]] = []
+    runtime = make_runtime(
+        transcribe=lambda _: "Thanks, the assistant continues.",
+        remember=lambda role, text: remembered.append((role, text)),
+    )
+    runtime.start()
+    runtime.set_takeover(True)
+    # The operator hands back while still speaking: no closing silence reached the segmenter.
+    runtime.speak_operator(to_bytes(speech(20)))
+    runtime.set_takeover(False)
+    assert remembered == [("operator", "Thanks, the assistant continues.")]
+    assert runtime.turns[-1]["role"] == "operator"
+
+
+def test_a_reply_overtaken_by_the_operator_is_not_spoken():
+    holder: dict[str, CallRuntime] = {}
+
+    def reply(_text: str) -> SpokenReply:
+        holder["runtime"].set_takeover(True)  # the operator takes over while the model thinks
+        return SpokenReply("I will speak over the operator.", dtmf="1")
+
+    runtime = make_runtime(reply=reply)
+    holder["runtime"] = runtime
+    pressed: list[str] = []
+    runtime.send_dtmf = pressed.append
+    runtime.start()
+    runtime.poll()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.poll() == [] and pressed == []
+    assert [turn["role"] for turn in runtime.turns] == ["user"]
+
+
+def failed_job(sent: int):
+    """A keypad job whose first ``sent`` digits played before the line rejected the next."""
+    from concurrent.futures import Future
+
+    from aidovox.telephony.ami import DtmfError
+
+    def queue(keys: str) -> KeypadJob:
+        future: Future = Future()
+        future.set_exception(DtmfError(keys[:sent]))
+        return KeypadJob(keys, future, sent=sent)
+
+    return queue
+
+
+def test_keypad_presses_count_only_the_digits_that_went_through():
+    runtime = make_runtime(reply=lambda _: SpokenReply("", dtmf="12", line="ivr"))
+    runtime.send_dtmf = failed_job(1)
+    runtime.start()
+    runtime.poll()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.turns[-1]["dtmf"] == "1"
+    assert "do not press the digits already sent again" in runtime.coach_notes[-1]
+
+    registry = RuntimeRegistry()
+    registry.register("call-1", runtime)
+    with pytest.raises(KeypadError) as error:
+        registry.control("call-1", "dtmf", "34")
+    assert error.value.sent == "3" and error.value.uncertain == ""
+    assert runtime.coach_notes[-1] == "The operator: Only 3 of the keypad tones 34 went through."
+
+
+def test_keypad_timeout_reports_the_uncertain_digit_and_stops_the_rest(monkeypatch):
+    import threading
+    import time
+
+    import aidovox.telephony.runtime as module
+
+    monkeypatch.setattr(module, "KEYPAD_SECONDS", 0.3)
+    monkeypatch.setattr(module, "KEYPAD_DIGIT_SECONDS", 0)
+    played: list[str] = []
+
+    async def sender(_channel: str, digit: str) -> None:
+        played.append(digit)
+        if digit == "2":
+            await asyncio.sleep(5)  # the line stops answering mid-sequence
+
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    try:
+        server = AudioSocketServer("127.0.0.1", 0, lambda _session: None, dtmf_sender=sender)
+        runtime = make_runtime()
+        runtime.send_dtmf = server._keypad("call-1", loop)
+        result = runtime.send_keys("123")
+        assert (result.sent, result.uncertain) == ("1", "2")
+        time.sleep(0.1)
+        assert played == ["1", "2"]  # the rest of the sequence never runs
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(1)
+
+
+def test_a_reply_that_lost_the_call_changes_no_call_state():
+    holder: dict[str, CallRuntime] = {}
+
+    def reply(_text: str) -> SpokenReply:
+        holder["runtime"].set_takeover(True)
+        return SpokenReply(
+            "", True, dtmf="1", line="hold", outcome="resolved", alert="code", result={"a": 1}
+        )
+
+    runtime = make_runtime(reply=reply)
+    holder["runtime"] = runtime
+    pressed: list[str] = []
+    runtime.send_dtmf = pressed.append
+    runtime.start()
+    runtime.poll()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    # A stale "hold" would start the hold timer and could end the call during the takeover.
+    assert runtime.line != "hold" and runtime.hold_since is None
+    assert runtime.outcome == "" and runtime.alerts == [] and runtime.result == {}
+    assert pressed == [] and not runtime.end_reason
+
+
+def test_keys_are_not_dispatched_for_a_turn_the_operator_took_over():
+    runtime = make_runtime()
+    pressed: list[str] = []
+    runtime.send_dtmf = pressed.append
+    runtime.start()
+    epoch = runtime._epoch
+    runtime.set_takeover(True)
+    assert runtime.send_keys("1", epoch=epoch) is None and pressed == []
+    assert runtime.send_keys("1").sent == "1"  # the operator's own keys still go
+
+
+def run_keypad(sender, keys: str):
+    """Send ``keys`` through the AudioSocket keypad queue on a background loop."""
+    import threading
+
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    try:
+        server = AudioSocketServer("127.0.0.1", 0, lambda _session: None, dtmf_sender=sender)
+        runtime = make_runtime()
+        runtime.send_dtmf = server._keypad("call-1", loop)
+        return runtime.send_keys(keys)
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(1)
+
+
+def test_a_rejected_digit_is_not_played_but_an_unanswered_one_may_be():
+    from aidovox.telephony.ami import DtmfError
+
+    def sender(uncertain: bool):
+        async def send(_channel: str, digit: str) -> None:
+            if digit == "2":
+                raise DtmfError("", uncertain=uncertain)
+
+        return send
+
+    rejected = run_keypad(sender(False), "123")
+    assert (rejected.sent, rejected.uncertain) == ("1", "")
+    unknown = run_keypad(sender(True), "123")
+    assert (unknown.sent, unknown.uncertain) == ("1", "2")
+
+
+def test_keypad_progress_is_one_consistent_snapshot():
+    job = KeypadJob("12")
+    assert job.begin()
+    job.played()
+    assert job.begin()
+    assert job.stop() == (1, True)  # the second digit is in flight when the wait ends
+    job.played()  # a late confirmation after the snapshot changes nothing that was reported
+    assert job.begin() is False  # and nothing more starts
+
+
+def test_takeover_during_synthesis_cancels_the_assistants_hang_up():
+    holder: dict[str, CallRuntime] = {}
+
+    def synthesize(_text: str) -> array:
+        holder["runtime"].set_takeover(True)  # the operator takes over while the goodbye renders
+        return speech(5)
+
+    runtime = make_runtime(reply=lambda _: SpokenReply("Goodbye.", True), synthesize=synthesize)
+    holder["runtime"] = runtime
+    runtime.start()
+    runtime.poll()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.poll() == []
+    assert runtime.take_frame() is None and not runtime.finished
+    assert not runtime.end_reason
+
+
+def test_takeover_cancels_a_hang_up_already_planned():
+    runtime = make_runtime(reply=lambda _: SpokenReply("Goodbye.", True))
+    runtime.start()
+    runtime.poll()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    runtime.set_takeover(True)
+    runtime.speak_operator(to_bytes(silence(2)))
+    while runtime.take_frame() is not None:
+        pass
+    assert not runtime.finished
+
+
+def test_hangup_on_hold_is_dropped_even_after_an_outcome():
+    runtime = make_runtime()
+    runtime.start()
+    runtime.outcome = "resolved"
+    runtime.result["status"] = "in transit"
+    runtime.set_line("hold")
+    summary = runtime.summary()
+    assert summary["outcome"] == "dropped" and summary["result"] == {"status": "in transit"}
+
+
+def test_operator_audio_backlog_stays_short():
+    runtime = make_runtime()
+    runtime.set_takeover(True)
+    runtime.speak_operator(to_bytes(silence(200)))
+    assert len(runtime.poll()) == 50
+
+
+def test_live_text_shows_speech_in_progress():
+    runtime = make_runtime(transcribe=lambda audio: f"{len(audio)} samples")
+    registry = RuntimeRegistry()
+    registry.register("call-1", runtime)
+    runtime.push(to_bytes(speech(70)))
+    assert runtime.partial == ""  # off by default: no extra recognition requests
+    assert registry.control("call-1", "live_text", "on") is True
+    runtime.push(to_bytes(speech(5)))
+    wait_for(lambda: runtime.partial != "")
+    assert runtime.status()["partial"].endswith("samples")
+    # The finished utterance replaces the text in progress.
+    runtime.push(to_bytes(silence(40)))
+    assert runtime.partial == "" and runtime.turns[0]["role"] == "user"
+
+
+def test_call_runtime_reports_the_assistants_outcome_and_result():
+    replies = iter(
+        [
+            SpokenReply("One moment.", result={"case_number": "A-100"}),
+            SpokenReply(
+                "Thank you, goodbye.",
+                end_call=True,
+                outcome="callback_promised",
+                result={"deadline": "Friday"},
+            ),
+        ]
+    )
+    runtime = make_runtime(reply=lambda _: next(replies))
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.status()["outcome"] == "" and runtime.status()["result"] == {
+        "case_number": "A-100"
+    }
+    runtime.poll()
+    runtime._echo_until = 0
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.turns[-1]["outcome"] == "callback_promised"
+    summary = runtime.summary()
+    assert summary["outcome"] == "callback_promised" and summary["end_reason"] == "assistant"
+    assert summary["result"] == {"case_number": "A-100", "deadline": "Friday"}
+    assert summary["turns"] == 2
+
+
+def test_call_runtime_outcome_falls_back_to_how_the_call_ended():
+    silent = make_runtime()
+    silent.start()
+    assert silent.summary()["outcome"] == "silent"
+    assert silent.summary()["end_reason"] == "hangup"
+
+    talked = make_runtime()
+    talked.start()
+    talked.push(to_bytes(speech(20) + silence(40)))
+    assert talked.summary()["outcome"] == "hung_up"
+    talked.stop()
+    assert talked.summary()["outcome"] == "stopped"
+    assert talked.summary()["end_reason"] == "operator"
+
+    clock = Clock()
+    limited = make_runtime(clock=clock, max_seconds=10)
+    limited.start()
+    clock.now = 11
+    limited.push(to_bytes(silence(1)))
+    assert limited.finished and limited.summary()["outcome"] == "time_limit"
+
+    held = make_runtime(
+        clock=clock, reply=lambda _: SpokenReply("", line="hold"), max_hold_seconds=5
+    )
+    held.start()
+    held.push(to_bytes(speech(20) + silence(40)))
+    clock.now = 30
+    held.push(to_bytes(silence(1)))
+    assert held.summary()["outcome"] == "hold_limit"
+
+    # An unknown code from the assistant never becomes the outcome.
+    odd = make_runtime(reply=lambda _: SpokenReply("ok", outcome="made_up"))
+    odd.start()
+    odd.push(to_bytes(speech(20) + silence(40)))
+    assert odd.outcome == "" and "outcome" not in odd.turns[-1]
+
+
+def test_call_runtime_hangs_up_on_a_survey_without_a_goodbye():
+    runtime = make_runtime(
+        reply=lambda _: SpokenReply(
+            "", end_call=True, line="survey", outcome="resolved", result={"survey": "declined"}
+        )
+    )
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.turns[0]["line"] == "survey" and runtime.status()["line"] == "survey"
+    assert runtime.take_frame() is None and runtime.finished
+    assert runtime.summary()["outcome"] == "resolved"
+    assert runtime.summary()["result"] == {"survey": "declined"}
+
+
+def test_runtime_registry_passes_the_outcome_to_the_dial():
+    ended: list[tuple] = []
+
+    class Dial:
+        key = "call-1"
+        connected = False
+
+        def end(self, *args):
+            ended.append(args)
+
+    registry = RuntimeRegistry()
+    registry.dial = Dial()
+    registry.register("call-1", make_runtime())
+    registry.drop("call-1", "resolved")
+    assert ended == [("finished", "resolved")]
+
+
+def test_voice_call_runtime_reads_outcome_and_result_from_the_model():
+    voice = KeypadVoice(
+        [
+            json.dumps(
+                {
+                    "text": "Thanks, goodbye.",
+                    "end_call": True,
+                    "outcome": "resolved",
+                    "result": {
+                        "case_number": 4417,
+                        "staff_name": "Anna",
+                        "offers": ["10% off", {"bad": 1}, ""],
+                        "confirmed": True,
+                        "Bad Key": "x",
+                        "empty": "  ",
+                        "secret": "code 555-0100",
+                    },
+                }
+            )
+        ]
+    )
+    guard = SimpleNamespace(apply=lambda text: text.replace("555-0100", "[скрыто]"))
+    reply = VoiceCallRuntime(voice, "account", guard=guard).factory(None).reply("Done.")
+    assert reply.outcome == "resolved" and reply.end_call
+    assert reply.result == {
+        "case_number": "4417",
+        "staff_name": "Anna",
+        "offers": ["10% off"],
+        "confirmed": True,
+        "secret": "code [скрыто]",
+    }
+    prompt = voice.messages[0][0]["content"]
+    assert '"outcome"' in prompt and '"survey"' in prompt
+
+
+def test_voice_call_runtime_rates_a_survey_beyond_the_menu_limit():
+    replies = [json.dumps({"text": "", "dtmf": "1"})] * 3 + [
+        json.dumps({"text": "", "dtmf": "5", "line": "survey"}),
+        json.dumps({"text": "", "dtmf": "4"}),
+    ]
+    runtime = VoiceCallRuntime(KeypadVoice(replies), "account").factory(None)
+    sent: list[str] = []
+    runtime.send_dtmf = sent.append
+    for _ in replies:
+        runtime.push(to_bytes(speech(20) + silence(40)))
+    # The menu budget is spent; a rating survey has its own few presses.
+    assert sent == ["1", "1", "1", "5"]
+
+
+def test_voice_call_runtime_only_hangs_up_silently_on_a_survey():
+    replies = [
+        json.dumps({"text": "", "end_call": True, "line": "person"}),
+        json.dumps({"text": "", "end_call": True, "line": "survey"}),
+    ]
+    runtime = VoiceCallRuntime(KeypadVoice(replies), "account").factory(None)
+    assert runtime.reply("Anything else?").end_call is False
+    assert runtime.reply("Please rate us from 1 to 5.").end_call is True
+
+
+def test_operator_alerts_reach_the_status_the_transcript_and_the_summary():
+    voice = KeypadVoice(
+        [
+            json.dumps(
+                {
+                    "text": "One moment, please.",
+                    "line": "person",
+                    "alert": "code",
+                    "note": "They ask for the SMS code.",
+                }
+            ),
+            json.dumps({"text": "", "line": "hold", "alert": "made_up"}),
+            json.dumps({"text": "", "line": "person", "alert": "holder"}),
+        ]
+    )
+    runtime = VoiceCallRuntime(voice, "account").factory(None)
+    runtime.start()
+    assert runtime.status()["alert"] is None
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    alert = runtime.status()["alert"]
+    assert alert["code"] == "code" and alert["seq"] == 1
+    assert alert["note"] == "They ask for the SMS code."
+    assert runtime.turns[-1]["alert"] == "code"
+    runtime.poll()
+    runtime._echo_until = 0
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    # An unknown code is ignored; the previous alert stays.
+    assert runtime.status()["alert"]["seq"] == 1 and "alert" not in runtime.turns[-1]
+    runtime.poll()
+    runtime._echo_until = 0
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    # A silent reply with an alert is still recorded for the operator.
+    assert runtime.turns[-1] == {"role": "agent", "text": "", "turn": 2, "alert": "holder"}
+    assert runtime.status()["alert"]["code"] == "holder"
+    assert runtime.summary()["alerts"] == ["code", "holder"]
+
+
+def test_malformed_codes_in_the_model_reply_are_ignored():
+    reply = json.dumps(
+        {"text": "One moment.", "alert": [], "outcome": {"x": 1}, "line": ["person"]}
+    )
+    runtime = VoiceCallRuntime(KeypadVoice([reply]), "account").factory(None)
+    spoken = runtime.reply("Hello?")
+    assert (spoken.text, spoken.alert, spoken.outcome, spoken.line) == ("One moment.", "", "", "")
+
+
+def test_voice_call_runtime_hangs_up_on_voicemail_and_closed_recordings():
+    replies = [
+        json.dumps({"text": "", "end_call": True, "line": "ivr", "outcome": "voicemail"}),
+        json.dumps(
+            {
+                "text": "",
+                "end_call": True,
+                "line": "ivr",
+                "outcome": "closed",
+                "result": {"hours": "Mon-Fri 9-18"},
+            }
+        ),
+        json.dumps({"text": "", "end_call": True, "line": "ivr", "outcome": "resolved"}),
+    ]
+    runtime = VoiceCallRuntime(KeypadVoice(replies), "account").factory(None)
+    voicemail = runtime.reply("Please leave a message after the tone.")
+    assert voicemail.end_call and voicemail.outcome == "voicemail"
+    closed = runtime.reply("Our office is closed. We are open Monday to Friday, 9 to 6.")
+    assert closed.end_call and closed.result == {"hours": "Mon-Fri 9-18"}
+    # Other outcomes still need a goodbye to end the call.
+    assert runtime.reply("Done.").end_call is False
+
+
+def test_call_runtime_ends_after_a_voicemail_greeting():
+    runtime = make_runtime(
+        reply=lambda _: SpokenReply("", end_call=True, line="ivr", outcome="voicemail")
+    )
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.take_frame() is None and runtime.finished
+    summary = runtime.summary()
+    assert summary["outcome"] == "voicemail" and summary["end_reason"] == "assistant"
+
+
+def test_hold_music_skips_speech_recognition_but_speech_does_not():
+    heard: list[int] = []
+    clock = Clock()
+
+    def transcribe(utterance):
+        heard.append(len(utterance))
+        return "music"
+
+    runtime = make_runtime(
+        clock=clock, transcribe=transcribe, reply=lambda _: SpokenReply("", line="hold")
+    )
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))  # "please hold"
+    assert runtime.line == "hold" and len(heard) == 1
+    music = speech(100) + silence(40)
+    runtime.push(to_bytes(music))  # the first music-like sound is still checked
+    assert len(heard) == 2
+    for _ in range(3):
+        clock.now += 5
+        runtime.push(to_bytes(music))
+    assert len(heard) == 2 and runtime.status()["music_skipped"] == 3
+    # Words with gaps between them always reach speech recognition.
+    words = array("h")
+    for _ in range(10):
+        words.extend(speech(8) + silence(3))
+    runtime.push(to_bytes(words + silence(40)))
+    assert len(heard) == 3
+    # Once a minute a music-like sound is checked again for announcements.
+    clock.now += 60
+    runtime.push(to_bytes(music))
+    assert len(heard) == 4
+
+
+def test_quiet_share_ignores_trailing_silence():
+    frame = FRAME_SAMPLES
+    assert quiet_share(speech(50) + silence(20), frame, 400) == 0
+    gaps = array("h")
+    for _ in range(5):
+        gaps.extend(speech(4) + silence(2))
+    assert quiet_share(gaps, frame, 400) > 0.25
+
+
+def test_a_hangup_during_a_hold_is_a_dropped_call():
+    runtime = make_runtime(reply=lambda _: SpokenReply("", line="hold"))
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.summary()["outcome"] == "dropped"

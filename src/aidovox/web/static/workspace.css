@@ -2022,3 +2022,195 @@ button.ui-select.ui-invalid {
 #workspace .section-fields > label.wide {
   grid-column: 1 / -1;
 }
+
+/* Live call → phone keypad */
+#live-keypad { display: grid; gap: var(--s-2); }
+#live-keypad .keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 56px);
+  gap: var(--s-2);
+}
+#live-keypad .keypad button {
+  min-height: 44px;
+  padding: 0;
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Live call → operator translation under the original line */
+#live-translate { display: grid; gap: var(--s-2); }
+
+/* Conversation as a messenger: the other side left, our side right */
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: var(--s-1);
+}
+.chat-bubble {
+  max-width: 78%;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.chat-bubble.them { align-self: flex-start; border-bottom-left-radius: var(--s-1); }
+.chat-bubble.us { align-self: flex-end; background: var(--accent-soft); border-bottom-right-radius: var(--s-1); }
+.chat-bubble.operator { align-self: flex-end; background: var(--success-soft); border-bottom-right-radius: var(--s-1); }
+.chat-bubble.chat-ivr,
+.chat-bubble.chat-hold,
+.chat-bubble.chat-survey {
+  background: transparent;
+  border: 1px dashed var(--border-strong);
+  color: var(--muted);
+}
+.chat-bubble.chat-partial { opacity: 0.7; font-style: italic; }
+.chat-who { display: block; margin-bottom: 2px; color: var(--muted); font-size: var(--text-xs); }
+.chat-translation {
+  margin-top: var(--s-1);
+  padding-top: var(--s-1);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
+.chat-event { align-self: center; color: var(--muted); font-size: var(--text-xs); text-align: center; }
+.chat-event.chat-outcome { color: var(--text); font-weight: 600; }
+.call-result { margin-bottom: var(--s-4); }
+.call-result h3 { display: flex; align-items: center; gap: var(--s-2); margin: 0 0 var(--s-2); }
+.call-result p { margin: 2px 0; }
+/* New call wizard: case cards, then the questions. */
+#case-panel .page-head p {
+  max-width: 62ch;
+}
+.case-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+  margin: 18px 0;
+}
+.case-card {
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  gap: 6px;
+  padding: 16px;
+  min-height: 128px;
+  text-align: left;
+  white-space: normal;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.case-card:hover {
+  border-color: var(--accent);
+}
+.case-card svg {
+  color: var(--accent);
+}
+.case-card strong {
+  font-size: 16px;
+}
+.case-card span {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.case-form {
+  display: grid;
+  gap: 18px;
+  max-width: 720px;
+}
+.case-question {
+  display: grid;
+  gap: 6px;
+}
+.case-ask {
+  margin: 0;
+  font-weight: 600;
+}
+.case-required {
+  color: var(--danger);
+  display: none;
+}
+.case-question.required .case-required {
+  display: inline;
+}
+.case-hint,
+.case-error {
+  margin: 0;
+  font-size: 13px;
+}
+.case-error {
+  color: var(--danger);
+}
+.case-question.invalid input,
+.case-question.invalid textarea,
+.case-question.invalid .case-options {
+  border-color: var(--danger);
+}
+.case-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+.case-option {
+  position: relative;
+  display: inline-flex;
+  padding: 8px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  cursor: pointer;
+  font-weight: 400;
+}
+.case-option input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.case-option:has(input:checked) {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.case-option:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* The assistant asks the operator to step in. */
+.live-alert {
+  position: relative;
+  max-width: 620px;
+  margin: 16px 0 0;
+  padding: 14px 16px;
+  color: #3b2300;
+  background: #fff3d6;
+  border-radius: var(--radius-sm);
+}
+.live-alert p {
+  margin: 4px 0 0;
+}
+.live-alert .actions {
+  margin: 12px 0 0;
+}
+.live-hero .live-alert button.primary {
+  color: #fff;
+  background: #1b3372;
+}
+.chat-event.chat-alert {
+  color: var(--warning);
+  font-weight: 600;
+}
+/* A finished call that may be repeated after a new review. */
+.retry-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+}

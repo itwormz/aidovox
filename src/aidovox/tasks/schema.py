@@ -170,6 +170,11 @@ class Voicemail(StrictModel):
     mode: Literal["disabled"]
 
 
+class Survey(StrictModel):
+    # A rating request after the conversation ("rate us from 1 to 5").
+    mode: Literal["decline", "rate"] = "decline"
+
+
 class Retry(StrictModel):
     enabled: bool
     retry_on: list[str]
@@ -194,6 +199,7 @@ class Conversation(StrictModel):
     ivr: Ivr
     hold: Hold
     voicemail: Voicemail
+    survey: Survey = Field(default_factory=Survey)
     retry: Retry
     exception_templates: ExceptionTemplates
 

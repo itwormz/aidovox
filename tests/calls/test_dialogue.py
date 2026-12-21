@@ -8,6 +8,8 @@ from aidovox.calls.dialogue import (
     build_system_prompt,
     forbidden_values,
 )
+from aidovox.calls.prompts import DEFAULTS
+from aidovox.calls.voice_runtime import clean_result
 from aidovox.tasks.policy import PolicySnapshot, ResolvedDisclosure
 from aidovox.tasks.schema import TaskDocument
 
@@ -66,6 +68,14 @@ def test_disclosure_guard_redacts_forbidden_values():
     assert redacted.count("[скрыто]") == 2
 
 
+def test_result_values_are_redacted_before_they_are_cut():
+    guard = DisclosureGuard(["SECRET-TOKEN-42"])
+    value = "x" * 290 + " SECRET-TOKEN-42"
+    result = clean_result({"note": value, "items": ["y" * 190 + " SECRET-TOKEN-42"]}, guard.apply)
+    assert "SECRET" not in result["note"] and result["note"].endswith("[скрыто]")
+    assert "SECRET" not in result["items"][0]
+
+
 def test_disclosure_guard_inactive_without_values():
     assert DisclosureGuard([]).active is False
 
@@ -88,3 +98,52 @@ def test_forbidden_values_from_context_only():
             raise AssertionError("vault must not be queried for context values")
 
     assert forbidden_values(Vault(), "a1", snapshot) == ["ABC-1234"]
+
+
+def test_prompt_lists_keypad_rules_and_preferred_menu_options():
+    task = TaskDocument.from_yaml(TEMPLATE)
+    prompt = build_system_prompt(task)
+    assert '"dtmf"' in prompt
+    assert "at most 2 times" in prompt
+    assert "Prefer these menu options: returns; customer service" in prompt
+    assert TaskDialogue(task).keypad_limit == 2
+
+
+def test_prompt_omits_keypad_rules_when_menus_are_not_allowed():
+    raw = TaskDocument.from_yaml(TEMPLATE).model_dump(mode="json")
+    raw["conversation"]["ivr"] = {"preferred_departments": [], "max_navigation_attempts": 0}
+    assert '"dtmf"' not in build_system_prompt(TaskDocument.model_validate(raw))
+
+
+def test_keypad_rules_skip_the_menu_line_without_preferences():
+    raw = TaskDocument.from_yaml(TEMPLATE).model_dump(mode="json")
+    raw["conversation"]["ivr"]["preferred_departments"] = []
+    prompt = build_system_prompt(TaskDocument.model_validate(raw))
+    assert '"dtmf"' in prompt and "Prefer these menu options" not in prompt
+
+
+def test_prompt_asks_for_the_outcome_and_the_scenario_fields():
+    prompt = build_system_prompt(TaskDocument.from_yaml(TEMPLATE))
+    assert '"outcome"' in prompt and '"callback_promised"' in prompt
+    assert '"return_steps" (list[string])' in prompt
+    assert '"survey": "declined"' in prompt
+
+
+def test_prompt_covers_common_situations_with_custom_text():
+    task = TaskDocument.from_yaml(TEMPLATE)
+    prompt = build_system_prompt(task)
+    for rule in ('"ai_refused"', '"closed"', "After a transfer", '"alert": "code"'):
+        assert rule in prompt
+    custom = DEFAULTS.model_copy(update={"playbook": 'Synthetic playbook rule with "alert".'})
+    prompt = build_system_prompt(task, custom)
+    assert "Synthetic playbook rule" in prompt and "After a transfer" not in prompt
+
+
+def test_survey_rule_follows_the_scenario():
+    raw = TaskDocument.from_yaml(TEMPLATE).model_dump(mode="json")
+    raw["conversation"]["survey"] = {"mode": "rate"}
+    prompt = build_system_prompt(TaskDocument.model_validate(raw))
+    assert "Answer it honestly" in prompt and '"survey": "declined"' not in prompt
+    # Documents saved before the survey setting existed decline by default.
+    del raw["conversation"]["survey"]
+    assert TaskDocument.model_validate(raw).conversation.survey.mode == "decline"
