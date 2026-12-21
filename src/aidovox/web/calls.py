@@ -24,7 +24,7 @@ from ..calls.prompts import DEFAULTS, Prompts, load_prompts
 from ..calls.voice_runtime import LANGUAGE_NAMES, transcript_language
 from ..tasks.schema import TaskDocument
 from ..tasks.store import TaskConflictError, TaskNotFoundError, TaskValidationError
-from ..telephony.runtime import DTMF_KEYS
+from ..telephony.runtime import DTMF_KEYS, KeypadError
 
 # One second of 8 kHz PCM16 per microphone message is plenty.
 MAX_MICROPHONE_CHUNK = 16_000
@@ -353,7 +353,13 @@ def build_calls_router() -> APIRouter:
             runtime = request.app.state.runtime_registry.get(key)
             if runtime is not None and runtime.send_dtmf is None:
                 raise HTTPException(status_code=409, detail={"code": "keypad_unavailable"})
-        if not request.app.state.runtime_registry.control(key, body.action, body.text):
+        registry = request.app.state.runtime_registry
+        # Handing back waits for the operator's last phrase to be transcribed.
+        try:
+            done = await asyncio.to_thread(registry.control, key, body.action, body.text)
+        except KeypadError as error:
+            raise HTTPException(502, {"code": "dtmf_failed", "sent": error.sent}) from None
+        if not done:
             raise HTTPException(status_code=404, detail={"code": "call_not_found"})
         return {"key": key, "action": body.action}
 
@@ -382,13 +388,17 @@ def build_calls_router() -> APIRouter:
             while (frame := await listener.get()) is not None:
                 await websocket.send_bytes(frame)
 
+        spoke = False  # this connection carried the operator's microphone
+
         async def receive() -> None:
+            nonlocal spoke
             while True:
                 message = await websocket.receive()
                 if message["type"] == "websocket.disconnect":
                     return
                 data = message.get("bytes")
                 if data and len(data) <= MAX_MICROPHONE_CHUNK:
+                    spoke = spoke or runtime.takeover
                     runtime.speak_operator(data)
 
         tasks = [asyncio.create_task(send()), asyncio.create_task(receive())]
@@ -398,6 +408,10 @@ def build_calls_router() -> APIRouter:
             for task in tasks:
                 task.cancel()
             runtime.unlisten(listener)
+            # A closed tab cannot hand back: release the takeover it held, or the call
+            # would stay silent with nobody left to speak.
+            if runtime.takeover and (spoke or not runtime.listeners):
+                await asyncio.to_thread(runtime.set_takeover, False)
             with suppress(RuntimeError, WebSocketDisconnect):
                 await websocket.close()
 

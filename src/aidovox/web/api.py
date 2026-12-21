@@ -15,7 +15,14 @@ from aidovox.auth import Principal, get_principal
 from aidovox.calls.evidence import EvidenceClaim
 from aidovox.calls.fakes import TestDecision
 from aidovox.calls.service import CallError
-from aidovox.tasks.cases import CaseError, apply_case, get_case, list_cases
+from aidovox.tasks.cases import (
+    CaseError,
+    DraftShapeError,
+    answer_fields,
+    apply_case,
+    get_case,
+    list_cases,
+)
 from aidovox.tasks.schema import TaskDocument
 from aidovox.tasks.transfer import ScenarioImportError, export_scenario, import_scenario
 
@@ -125,11 +132,14 @@ def build_api_router() -> APIRouter:
         except CaseError as error:
             detail = {"code": "invalid_case_answers", "fields": error.fields}
             raise HTTPException(422, detail) from None
+        except DraftShapeError as error:
+            raise HTTPException(422, {"code": "invalid_document", "path": error.path}) from None
         try:
             draft = TaskDocument.model_validate(document)
-        except ValidationError:
+        except ValidationError as error:
             # For example a title that grows past its limit with a long organization name.
-            raise HTTPException(422, {"code": "invalid_case_answers", "fields": {}}) from None
+            fields = answer_fields(case_id, body.locale, error.errors())
+            raise HTTPException(422, {"code": "invalid_case_answers", "fields": fields}) from None
         return {"document": draft.model_dump(mode="json")}
 
     @router.get("/tasks")

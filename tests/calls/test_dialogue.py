@@ -9,6 +9,7 @@ from aidovox.calls.dialogue import (
     forbidden_values,
 )
 from aidovox.calls.prompts import DEFAULTS
+from aidovox.calls.voice_runtime import clean_result
 from aidovox.tasks.policy import PolicySnapshot, ResolvedDisclosure
 from aidovox.tasks.schema import TaskDocument
 
@@ -65,6 +66,14 @@ def test_disclosure_guard_redacts_forbidden_values():
     assert "12345678Z" not in redacted
     assert "SECRET-TOKEN-42" not in redacted
     assert redacted.count("[скрыто]") == 2
+
+
+def test_result_values_are_redacted_before_they_are_cut():
+    guard = DisclosureGuard(["SECRET-TOKEN-42"])
+    value = "x" * 290 + " SECRET-TOKEN-42"
+    result = clean_result({"note": value, "items": ["y" * 190 + " SECRET-TOKEN-42"]}, guard.apply)
+    assert "SECRET" not in result["note"] and result["note"].endswith("[скрыто]")
+    assert "SECRET" not in result["items"][0]
 
 
 def test_disclosure_guard_inactive_without_values():

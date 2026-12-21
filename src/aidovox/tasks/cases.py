@@ -16,10 +16,10 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aidovox.tasks.brief import deep_merge
+from aidovox.tasks.schema import E164
 
 LOCALES = ("ru", "en")
 PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
-PHONE = re.compile(r"\+[1-9]\d{6,14}")
 KEY = re.compile(r"[a-z][a-z0-9_]{0,39}")
 MAX_TEXT = 500
 MAX_LINES = 10
@@ -55,7 +55,7 @@ class Question(BaseModel):
     hint: Text | None = None
     kind: Literal["text", "lines", "phone", "choice"] = "text"
     required: bool = False
-    required_when: dict[str, str] = Field(default_factory=dict)
+    required_when: dict[str, str | list[str]] = Field(default_factory=dict)
     path: str | None = None
     fact: bool = False
     private: bool = False
@@ -68,6 +68,13 @@ class Question(BaseModel):
         if (self.kind == "choice") != bool(self.options):
             raise ValueError(f"{self.key}: choice questions and only they have options")
         return self
+
+    def needed_by(self, answers: dict[str, Any]) -> bool:
+        """Required by the other answers: each listed key has the value (or one of them)."""
+        return bool(self.required_when) and all(
+            answers.get(key) in (value if isinstance(value, list) else [value])
+            for key, value in self.required_when.items()
+        )
 
     def view(self, locale: str) -> dict[str, Any]:
         """What the wizard shows for this question in ``locale``."""
@@ -120,6 +127,18 @@ class Case(BaseModel):
         """The document patch for ``locale`` with the answers filled in."""
         return _render(self.document[locale], answers)
 
+    def sources(self, locale: str, parts: list[str], common: tuple[Question, ...]) -> set[str]:
+        """Question keys whose answers end up in the document field at ``parts``."""
+        path = ".".join(parts)
+        keys = _placeholders(self.document[locale], parts)
+        for question in (*common, *self.questions):
+            if question.path == path:
+                keys.add(question.key)
+            for option in question.options:
+                choice = getattr(option, locale)
+                keys |= _placeholders(choice.set, parts) | _placeholders(choice.add, parts)
+        return keys
+
 
 class CaseError(ValueError):
     """Answers that cannot shape a draft; ``fields`` maps question keys to problems."""
@@ -127,6 +146,14 @@ class CaseError(ValueError):
     def __init__(self, fields: dict[str, str]):
         super().__init__("invalid_case_answers")
         self.fields = fields
+
+
+class DraftShapeError(ValueError):
+    """The draft has a value of the wrong kind where a case writes, e.g. ``target: null``."""
+
+    def __init__(self, path: str):
+        super().__init__("invalid_document")
+        self.path = path
 
 
 class Catalog(BaseModel):
@@ -212,7 +239,7 @@ def _clean(question: Question, value: Any) -> str | list[str] | None:
         raise ValueError("too_long")
     if question.kind == "phone":
         text = re.sub(r"[\s()-]", "", text)
-        if not PHONE.fullmatch(text):
+        if not E164.fullmatch(text):
             raise ValueError("invalid_phone")
     if question.kind == "choice" and text not in {option.value for option in question.options}:
         raise ValueError("invalid_choice")
@@ -233,9 +260,7 @@ def validate_answers(case: Case, answers: dict[str, Any]) -> dict[str, str | lis
         if value is not None:
             clean[question.key] = value
     for question in questions:
-        needed = question.required or any(
-            clean.get(key) == value for key, value in question.required_when.items()
-        )
+        needed = question.required or question.needed_by(clean)
         if needed and question.key not in clean and question.key not in problems:
             problems[question.key] = "required"
     if problems:
@@ -285,11 +310,19 @@ def _render(value: Any, answers: dict[str, str | list[str]]) -> Any:
     return copy.deepcopy(value)
 
 
+def _section(node: dict, key: str, path: str, kind: type = dict) -> Any:
+    """``node[key]``, created empty when absent; a value of another kind is an error."""
+    value = node.setdefault(key, kind())
+    if not isinstance(value, kind):
+        raise DraftShapeError(path)
+    return value
+
+
 def _container(document: dict, path: str) -> tuple[dict, str]:
     *parents, last = path.split(".")
     node = document
-    for key in parents:
-        node = node.setdefault(key, {})
+    for depth, key in enumerate(parents, 1):
+        node = _section(node, key, ".".join(parents[:depth]))
     return node, last
 
 
@@ -298,11 +331,14 @@ def apply_case(
 ) -> dict[str, Any]:
     """Return ``document`` shaped by the case and the user's answers.
 
-    Raises ``KeyError`` for an unknown case and ``CaseError`` for invalid answers.
+    Raises ``KeyError`` for an unknown case, ``CaseError`` for invalid answers and
+    ``DraftShapeError`` when the draft holds a value of the wrong kind where a case writes.
     """
     case = get_case(case_id)
     locale = pick_locale(locale)
     clean = validate_answers(case, answers)
+    if not isinstance(document, dict):
+        raise DraftShapeError("")
     patch = case.patch(locale, clean)
     result = deep_merge(copy.deepcopy(document), patch)  # never change the caller's draft
     questions = (*CATALOG.common, *case.questions)
@@ -316,10 +352,15 @@ def apply_case(
                 node[key] = item
             for path, items in _render(choice.add, clean).items():
                 node, key = _container(result, path)
-                node[key] = [*node.get(key, []), *(i for i in items if i not in node.get(key, []))]
-    context = result.setdefault("context", {})
-    facts = context.setdefault("facts", {})
-    disclosure = result.setdefault("disclosure", {}).setdefault("fields", [])
+                present = _section(node, key, path, list)
+                node[key] = [*present, *(i for i in items if i not in present)]
+    context = _section(result, "context", "context")
+    facts = _section(context, "facts", "context.facts")
+    disclosure = _section(
+        _section(result, "disclosure", "disclosure"), "fields", "disclosure.fields", list
+    )
+    if not all(isinstance(entry, dict) for entry in disclosure):
+        raise DraftShapeError("disclosure.fields")
     private_lines = []
     for question in questions:
         value = clean.get(question.key)
@@ -340,7 +381,36 @@ def apply_case(
     if private_lines:
         notes = [context.get("private_notes") or "", *private_lines]
         context["private_notes"] = "\n".join(line for line in notes if line)
-    tags = result.setdefault("metadata", {}).setdefault("tags", [])
+    tags = _section(_section(result, "metadata", "metadata"), "tags", "metadata.tags", list)
     if f"case:{case.id}" not in tags:
         tags.append(f"case:{case.id}")
     return result
+
+
+def _placeholders(value: Any, parts: list[str]) -> set[str]:
+    """Answer keys used by a document patch at the dotted ``parts`` and below."""
+    if parts and isinstance(value, dict):
+        # Patches nest ({"metadata": {"title": ...}}) or use dotted keys ("objective.primary").
+        found: set[str] = set()
+        for key, item in value.items():
+            keys = key.split(".")
+            if keys == parts[: len(keys)]:
+                found |= _placeholders(item, parts[len(keys) :])
+        return found
+    if parts and isinstance(value, list):
+        return set().union(*(_placeholders(item, parts) for item in value))
+    return {key for text in _strings(value) for key in PLACEHOLDER.findall(text)}
+
+
+def answer_fields(case_id: str, locale: str | None, errors: list[dict]) -> dict[str, str]:
+    """Map document validation errors back to the questions whose answers caused them."""
+    case = get_case(case_id)
+    locale = pick_locale(locale)
+    fields: dict[str, str] = {}
+    for error in errors:
+        parts = [str(part) for part in error.get("loc", ()) if isinstance(part, str)]
+        keys = case.sources(locale, parts, CATALOG.common)
+        code = "too_long" if "too_long" in str(error.get("type", "")) else "invalid"
+        for key in keys:
+            fields.setdefault(key, code)
+    return fields

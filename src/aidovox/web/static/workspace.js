@@ -359,16 +359,19 @@ window.Workspace = (() => {
       cases,
       blank: () => openDraft(blank()),
       back: () => run(() => (from === "task-list" ? loadTasks() : home())),
-      draft: (id, answers, { button, showErrors }) =>
+      draft: (id, answers, { button, showErrors, current }) =>
         run(async () => {
+          // A late answer must not replace a draft the user has moved on to.
+          const stale = () => !current() || viewId !== "case-panel";
           try {
             const shaped = await api(`/api/cases/${encodeURIComponent(id)}/draft`, {
               document: blank(),
               answers,
               locale: language,
             });
-            openDraft(shaped.document);
+            if (!stale()) openDraft(shaped.document);
           } catch (error) {
+            if (stale()) return;
             if (error.fields) showErrors(error.fields);
             throw error;
           }
@@ -1221,8 +1224,10 @@ window.Workspace = (() => {
     if (!live) return;
     $("send-tip").disabled = false;
     const text = $("live-text");
-    const translated = c.messages.filter((m) => m.translation).length + !!c.greeting_translation;
-    const marker = [c.key, c.messages.length, translated, c.translation, c.partial, language].join();
+    // The translations themselves are part of the marker: a new target language replaces
+    // them without changing how many there are.
+    const translated = [c.greeting_translation, ...c.messages.map((m) => m.translation)].map((text) => text || "").join("\u0001");
+    const marker = [c.key, c.messages.length, c.translation, c.partial, language, translated].join("\u0002");
     if (text.dataset.marker !== marker || !text.children.length) {
       text.dataset.marker = marker;
       const previous = text.querySelector(".chat");

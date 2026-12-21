@@ -8,7 +8,8 @@
 # no answer is left out; {"if": key, "item": ...} adds an item only when key is answered.
 # Choice options patch the document per locale: "set" replaces values, "add" appends to lists.
 # A list item that is only a "lines" placeholder becomes one item per line.
-# required_when makes a question required when another answer has the given value.
+# required_when makes a question required when another answer has the given value
+# (or one of the listed values).
 
 common:
   - key: organization
@@ -50,15 +51,19 @@ cases:
             label: {ru: "Отменить запись", en: "Cancel the appointment"}
             ru:
               set: {objective.primary: "Отменить запись: {service}"}
-              add: {objective.success_criteria: ["Отмена подтверждена"]}
+              add:
+                objective.success_criteria: ["Отмена подтверждена"]
+                authority.allowed_actions: ["cancel_appointment"]
             en:
               set: {objective.primary: "Cancel the appointment: {service}"}
-              add: {objective.success_criteria: ["The cancellation is confirmed"]}
+              add:
+                objective.success_criteria: ["The cancellation is confirmed"]
+                authority.allowed_actions: ["cancel_appointment"]
       - key: service
         required: true
         ask: {ru: "К кому и на какую услугу?", en: "With whom and for what service?"}
       - key: windows
-        required: true
+        required_when: {action: [book, reschedule]}
         ask: {ru: "Какие дни и время подходят?", en: "Which days and times suit you?"}
         hint: {ru: "Например: будни после 17:00, не позже следующей пятницы.", en: "For example: weekdays after 5 pm, no later than next Friday."}
       - key: current_booking
@@ -69,7 +74,7 @@ cases:
         ask: {ru: "Номер записи или карты клиента, если есть (назовёт, если спросят)", en: "Booking or client number, if any (said when asked)"}
       - key: confirm
         kind: choice
-        required: true
+        required_when: {action: [book, reschedule]}
         ask: {ru: "Можно ли сразу подтвердить подходящее время?", en: "May the assistant confirm a suitable time right away?"}
         options:
           - value: within_windows

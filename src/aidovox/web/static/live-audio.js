@@ -13,6 +13,7 @@ const LiveAudio = (() => {
   let panners = [];
   let playhead = [0, 0];
   let mic = null;
+  let starting = null; // the microphone startup in progress, shared by every caller
   let changed = () => {};
 
   function play(side, frame) {
@@ -44,15 +45,17 @@ const LiveAudio = (() => {
     });
     playhead = [0, 0];
     const scheme = location.protocol === "https:" ? "wss" : "ws";
-    socket = new WebSocket(`${scheme}://${location.host}/api/calls/runtime/${encodeURIComponent(key)}/live`);
-    socket.binaryType = "arraybuffer";
-    socket.onmessage = ({ data }) => {
+    const own = new WebSocket(`${scheme}://${location.host}/api/calls/runtime/${encodeURIComponent(key)}/live`);
+    socket = own;
+    own.binaryType = "arraybuffer";
+    own.onmessage = ({ data }) => {
       if (!(data instanceof ArrayBuffer) || data.byteLength < 3) return;
       const bytes = new Uint8Array(data);
       play(bytes[0] ? 1 : 0, bytes.subarray(1));
     };
-    socket.onclose = () => {
-      if (socket) stop();
+    own.onclose = () => {
+      // A socket replaced by a newer listen() must not stop its successor.
+      if (socket === own) stop();
     };
     changed();
   }
@@ -81,40 +84,73 @@ const LiveAudio = (() => {
     };
   }
 
+  function release(capture) {
+    capture.stream?.getTracks().forEach((track) => track.stop());
+    capture.source?.disconnect();
+    capture.node?.disconnect();
+    capture.sink?.disconnect();
+  }
+
+  async function capture(own, audio) {
+    const parts = {};
+    try {
+      parts.stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      if (socket !== own) throw new Error("not_listening"); // stopped while asking
+      await audio.audioWorklet.addModule("/assets/mic-capture.js");
+      if (socket !== own) throw new Error("not_listening");
+      parts.source = audio.createMediaStreamSource(parts.stream);
+      parts.node = new AudioWorkletNode(audio, "mic-capture");
+      const convert = resampler(audio.sampleRate);
+      parts.node.port.onmessage = ({ data }) => {
+        if (own.readyState === WebSocket.OPEN) own.send(convert(data).buffer);
+      };
+      // A silent output keeps the capture node running in every browser.
+      parts.sink = new GainNode(audio, { gain: 0 });
+      parts.source.connect(parts.node).connect(parts.sink).connect(audio.destination);
+      return parts;
+    } catch (error) {
+      release(parts); // never leave a microphone open after a failed start
+      throw error;
+    }
+  }
+
   async function talk(on) {
     if (!on) {
+      starting = null; // a startup still in progress releases itself
       if (mic) {
-        mic.stream.getTracks().forEach((track) => track.stop());
-        mic.source.disconnect();
-        mic.node.disconnect();
+        release(mic);
         mic = null;
       }
       changed();
       return;
     }
+    if (mic) return; // one microphone at a time
+    if (starting) return starting.promise;
     if (!socket || !context) throw new Error("not_listening");
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("microphone_unavailable");
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
-    await context.audioWorklet.addModule("/assets/mic-capture.js");
-    const source = context.createMediaStreamSource(stream);
-    const node = new AudioWorkletNode(context, "mic-capture");
-    const convert = resampler(context.sampleRate);
-    node.port.onmessage = ({ data }) => {
-      if (socket?.readyState === WebSocket.OPEN) socket.send(convert(data).buffer);
-    };
-    // A silent output keeps the capture node running in every browser.
-    const sink = new GainNode(context, { gain: 0 });
-    source.connect(node).connect(sink).connect(context.destination);
-    mic = { stream, source, node };
-    changed();
+    const attempt = { promise: null };
+    attempt.promise = capture(socket, context)
+      .then((parts) => {
+        if (starting !== attempt) {
+          release(parts); // handed back or stopped while the microphone started
+          return;
+        }
+        mic = parts;
+        changed();
+      })
+      .finally(() => {
+        if (starting === attempt) starting = null;
+      });
+    starting = attempt;
+    return attempt.promise;
   }
 
   function stop() {
     const open = socket;
     socket = null;
-    if (mic) talk(false);
+    if (mic || starting) talk(false);
     open?.close();
     context?.close();
     context = null;

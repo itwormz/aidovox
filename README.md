@@ -278,7 +278,8 @@ Text simulation never dials.
   **When to offer a repeat** (no connection, the line dropped on hold, closed,
   callback promised and others), the finished call, the dial strip and the
   history offer **Call again** with the suggested time: after the retry interval
-  and inside the scenario's calling window, while attempts are left. The button
+  (counted from the end of the call) and, when the retry respects the schedule,
+  inside the scenario's calling window, while attempts are left. The button
   opens a new review; AidoVox never dials a repeat by itself.
 - 🔔 **Alerts.** When they ask for a one-time code or PIN, want the account
   holder, refuse to talk to AI or ask something only you can answer, the

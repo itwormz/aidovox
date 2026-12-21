@@ -90,6 +90,22 @@ def test_runtime_supervision_api(calls):
     assert client.post(keypad, json={"action": "dtmf", "text": "1x"}).status_code == 422
     assert client.post(keypad, json={"action": "dtmf", "text": "0#"}).status_code == 200
     assert sent == ["0#"] and client.get("/api/calls/runtime").json()["calls"][0]["keypad"]
+    from concurrent.futures import Future
+
+    from aidovox.telephony.ami import DtmfError
+
+    def rejected(keys: str) -> Future:
+        future: Future = Future()
+        future.set_exception(DtmfError(""))
+        return future
+
+    runtime.send_dtmf = rejected
+    failed = client.post(keypad, json={"action": "dtmf", "text": "5"})
+    assert failed.status_code == 502 and failed.json()["detail"] == {
+        "code": "dtmf_failed",
+        "sent": "",
+    }
+    runtime.send_dtmf = sent.append
 
     assert client.post(keypad, json={"action": "translate", "text": "fr"}).status_code == 422
     assert client.post(keypad, json={"action": "translate", "text": "ru"}).status_code == 404
@@ -111,6 +127,13 @@ def test_runtime_supervision_api(calls):
             time.sleep(0.01)
         else:
             pytest.fail("microphone audio did not reach the call")
+    # The operator's tab closed without handing back: the assistant gets the call again.
+    for _ in range(100):
+        if not runtime.takeover:
+            break
+        time.sleep(0.01)
+    else:
+        pytest.fail("a closed operator connection kept the takeover")
     for url, headers in [
         ("/api/calls/runtime/call-1/live", {"origin": "http://elsewhere.example"}),
         ("/api/calls/runtime/call-1/live", {}),
@@ -224,9 +247,18 @@ def test_real_audio_session_saves_redacted_transcript_to_history(calls, agent_ha
         voice, NoTasks(), None, account_id, artifacts=app.state.artifacts
     )
 
+    pressed: list[str] = []
+
+    async def keypad(_channel: str, keys: str) -> None:
+        pressed.append(keys)
+
     async def call():
         server = AudioSocketServer(
-            "127.0.0.1", 0, coordinator.factory, registry=app.state.runtime_registry
+            "127.0.0.1",
+            0,
+            coordinator.factory,
+            registry=app.state.runtime_registry,
+            dtmf_sender=keypad,
         )
         await server.start()
         try:
@@ -270,6 +302,7 @@ def test_real_audio_session_saves_redacted_transcript_to_history(calls, agent_ha
     path = f"/api/calls/runtime/history/{artifact_id}"
     # Long key sequences are redacted like spoken numbers.
     keys = {} if agent_hangs_up else {"dtmf": "[…]#"}
+    assert pressed == ([] if agent_hangs_up else ["2025550123#"])
     assert client.get(path).json() == [
         {"role": "user", "text": "Call […]", "turn": 1},
         {"role": "agent", "text": "I heard you.", "turn": 1, **keys},
@@ -345,6 +378,7 @@ def test_recording_and_prompt_from_confirmed_scenario(calls):
     runtime.reply("Okay")
     assert "in Spanish" in requests[-1][0]["content"]
     app.state.runtime_registry.drop("language")
+    voice.transcribe = lambda *_: "Hello?"
 
     async def record():
         server = AudioSocketServer("127.0.0.1", 0, coordinator.factory)
@@ -374,7 +408,7 @@ def test_recording_and_prompt_from_confirmed_scenario(calls):
     assert [
         turn["text"] for turn in client.get(root + "/history/" + item["transcript_id"]).json()
     ] == [
-        "Hablemos en español.",
+        "Hello?",
         "Good morning.",
     ]
     # The other side hung up before the assistant reported an outcome.

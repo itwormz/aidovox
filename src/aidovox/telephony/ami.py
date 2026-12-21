@@ -8,6 +8,14 @@ class AmiError(RuntimeError):
     pass
 
 
+class DtmfError(AmiError):
+    """Keypad tones stopped part-way; ``sent`` holds the digits that went through."""
+
+    def __init__(self, sent: str):
+        super().__init__("dtmf_rejected")
+        self.sent = sent
+
+
 async def _read_message(reader: asyncio.StreamReader, timeout: float) -> dict[str, str]:
     fields: dict[str, str] = {}
     while True:

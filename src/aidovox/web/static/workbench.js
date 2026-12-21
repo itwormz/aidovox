@@ -1111,7 +1111,7 @@ function resultView(summary) {
 // A repeat is a new review of the task; the user still places the call.
 function retryText(advice, now = Date.now()) {
   const when = new Date(advice.after);
-  const at = when - now < 120_000 ? t("retrySoon") : `${t("retryAfter")} ${when.toLocaleString(language === "ru" ? "ru-RU" : "en-GB", {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})}`;
+  const at = when <= now ? t("retrySoon") : `${t("retryAfter")} ${when.toLocaleString(language === "ru" ? "ru-RU" : "en-GB", {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})}`;
   return `${outcomeText(advice.reason)} · ${at} · ${t("retryLeft")} ${advice.left}`;
 }
 

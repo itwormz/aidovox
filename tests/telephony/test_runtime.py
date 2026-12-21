@@ -19,6 +19,7 @@ from aidovox.telephony.audiosocket import (
 from aidovox.telephony.runtime import (
     AudioSocketServer,
     CallRuntime,
+    KeypadError,
     RuntimeRegistry,
     SpeechSegmenter,
     SpokenReply,
@@ -522,6 +523,17 @@ def test_voice_call_runtime_opens_at_once_for_a_short_hello():
     assert runtime.turns[0]["line"] == "person"
 
 
+def test_voice_call_runtime_asks_the_model_about_a_short_recording():
+    voice = MenuVoice(
+        ["Please hold."], [json.dumps({"text": "", "line": "hold", "note": "On hold."})]
+    )
+    runtime = VoiceCallRuntime(voice, "account", greeting="Good morning.").factory(None)
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert len(voice.messages) == 1 and runtime.greeting_pending
+    assert runtime.turns[0]["line"] == "hold"
+
+
 def test_voice_call_runtime_walks_a_menu_then_greets_the_person():
     voice = MenuVoice(
         ["Welcome. For billing press 1, for support press 2.", "Hello, support, Anna speaking."],
@@ -598,6 +610,75 @@ def test_operator_takeover_speaks_records_and_hands_back():
     assert runtime.coach_notes == [
         "The operator spoke with the other side directly; continue from there."
     ]
+
+
+def test_hand_back_keeps_the_operators_last_phrase():
+    remembered: list[tuple[str, str]] = []
+    runtime = make_runtime(
+        transcribe=lambda _: "Thanks, the assistant continues.",
+        remember=lambda role, text: remembered.append((role, text)),
+    )
+    runtime.start()
+    runtime.set_takeover(True)
+    # The operator hands back while still speaking: no closing silence reached the segmenter.
+    runtime.speak_operator(to_bytes(speech(20)))
+    runtime.set_takeover(False)
+    assert remembered == [("operator", "Thanks, the assistant continues.")]
+    assert runtime.turns[-1]["role"] == "operator"
+
+
+def test_a_reply_overtaken_by_the_operator_is_not_spoken():
+    holder: dict[str, CallRuntime] = {}
+
+    def reply(_text: str) -> SpokenReply:
+        holder["runtime"].set_takeover(True)  # the operator takes over while the model thinks
+        return SpokenReply("I will speak over the operator.", dtmf="1")
+
+    runtime = make_runtime(reply=reply)
+    holder["runtime"] = runtime
+    pressed: list[str] = []
+    runtime.send_dtmf = pressed.append
+    runtime.start()
+    runtime.poll()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.poll() == [] and pressed == []
+    assert [turn["role"] for turn in runtime.turns] == ["user"]
+
+
+def test_keypad_presses_count_only_the_digits_that_went_through():
+    from concurrent.futures import Future
+
+    from aidovox.telephony.ami import DtmfError
+
+    def failing(keys: str) -> Future:
+        future: Future = Future()
+        future.set_exception(DtmfError(keys[:1]))
+        return future
+
+    runtime = make_runtime(reply=lambda _: SpokenReply("", dtmf="12", line="ivr"))
+    runtime.send_dtmf = failing
+    runtime.start()
+    runtime.poll()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.turns[-1]["dtmf"] == "1"
+    assert "do not press the digits already sent again" in runtime.coach_notes[-1]
+
+    registry = RuntimeRegistry()
+    registry.register("call-1", runtime)
+    with pytest.raises(KeypadError) as error:
+        registry.control("call-1", "dtmf", "34")
+    assert error.value.sent == "3"
+    assert runtime.coach_notes[-1] == "The operator pressed 3 on the keypad."
+
+
+def test_hangup_on_hold_is_dropped_even_after_an_outcome():
+    runtime = make_runtime()
+    runtime.start()
+    runtime.outcome = "resolved"
+    runtime.result["status"] = "in transit"
+    runtime.set_line("hold")
+    summary = runtime.summary()
+    assert summary["outcome"] == "dropped" and summary["result"] == {"status": "in transit"}
 
 
 def test_operator_audio_backlog_stays_short():

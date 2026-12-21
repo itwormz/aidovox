@@ -76,6 +76,20 @@ SILENT_OUTCOMES = {"voicemail", "closed"}
 RESULT_KEY = re.compile(r"[a-z][a-z0-9_]{0,39}")
 # A first answer this short is a person ("Hello?"), not a menu or a hold message.
 SHORT_ANSWER_MS = 1800
+# Words a live person answers the phone with; a short "Please hold" is not one of them.
+GREETING_WORDS = {
+    "hello", "hallo", "hi", "hey", "yes", "yeah", "yep", "speaking", "good", "morning",
+    "afternoon", "evening", "алло", "алле", "аллё", "ало", "алё", "да", "слушаю",
+    "привет", "здравствуйте", "добрый", "доброе", "день", "вечер", "утро",
+}  # fmt: skip
+
+
+def is_greeting(text: str) -> bool:
+    """A short "Hello?" or "Yes, speaking" from a person picking up the phone."""
+    words = re.findall(r"\w+", text.lower())
+    return 0 < len(words) <= 4 and all(word in GREETING_WORDS for word in words)
+
+
 PENDING_OPENING = (
     'The opening line has not been spoken yet. If a person is speaking now, set "line": '
     '"person" and leave "text" empty: the opening line is spoken for you.'
@@ -120,12 +134,13 @@ def clean_result(value, redact=lambda text: text) -> dict[str, object]:
         if isinstance(item, bool):
             result[key] = item
         elif isinstance(item, int | float | str):
-            text = str(item).strip()[:300]
+            # Redact whole values first: a cut-off secret no longer matches the guard.
+            text = redact(str(item).strip())[:300]
             if text:
-                result[key] = redact(text)
+                result[key] = text
         elif isinstance(item, list):
             items = [
-                redact(str(entry).strip()[:200])
+                redact(str(entry).strip())[:200]
                 for entry in item[:10]
                 if isinstance(entry, int | float | str)
                 and not isinstance(entry, bool)
@@ -217,7 +232,7 @@ class VoiceCallRuntime:
             history.append({"role": "user", "content": text})
             del history[: -self.history_limit]
             opening = runtime.greeting if runtime.greeting_pending else None
-            if opening and runtime.last_utterance_ms < SHORT_ANSWER_MS:
+            if opening and runtime.last_utterance_ms < SHORT_ANSWER_MS and is_greeting(text):
                 # A short "Hello?" is a person: open without asking the model.
                 history.append({"role": "assistant", "content": opening})
                 return SpokenReply(opening, line="person")
