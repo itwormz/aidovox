@@ -2203,3 +2203,14 @@ button.ui-select.ui-invalid {
   color: var(--warning);
   font-weight: 600;
 }
+/* A finished call that may be repeated after a new review. */
+.retry-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+}

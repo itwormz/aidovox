@@ -71,6 +71,8 @@ SWITCH_TARGETS = {
 KEYPAD_LIMIT = 3
 # Rating surveys may take a few presses on top of the menu limit.
 SURVEY_PRESSES = 5
+# Recordings nobody listens to: the call may end without a spoken goodbye.
+SILENT_OUTCOMES = {"voicemail", "closed"}
 RESULT_KEY = re.compile(r"[a-z][a-z0-9_]{0,39}")
 # A first answer this short is a person ("Hello?"), not a menu or a hold message.
 SHORT_ANSWER_MS = 1800
@@ -240,8 +242,11 @@ class VoiceCallRuntime:
                 text_value = decision.get("text")
                 answer = text_value.strip() if isinstance(text_value, str) else ""
                 line = _pick(decision.get("line"), LINE_KINDS)
-                # Only a survey or a recording may be left without a goodbye.
-                end_call = decision.get("end_call") is True and (bool(answer) or line == "survey")
+                outcome = _pick(decision.get("outcome"), OUTCOMES)
+                # Only a survey, voicemail or a "we are closed" recording ends without a goodbye.
+                end_call = decision.get("end_call") is True and (
+                    bool(answer) or line == "survey" or outcome in SILENT_OUTCOMES
+                )
                 if line == "survey":
                     keys = self._keys(decision.get("dtmf"), survey_presses, SURVEY_PRESSES)
                     survey_presses += bool(keys)
@@ -249,7 +254,6 @@ class VoiceCallRuntime:
                     keys = self._keys(decision.get("dtmf"), presses)
                     presses += bool(keys)
                 note = decision.get("note") if isinstance(decision.get("note"), str) else ""
-                outcome = _pick(decision.get("outcome"), OUTCOMES)
                 alert = _pick(decision.get("alert"), ALERTS)
                 redact = self.guard.apply if self.guard is not None else lambda text: text
                 result = clean_result(decision.get("result"), redact)

@@ -23,6 +23,7 @@ from aidovox.telephony.runtime import (
     SpeechSegmenter,
     SpokenReply,
     pcm16_to_wav,
+    quiet_share,
 )
 
 
@@ -820,3 +821,86 @@ def test_malformed_codes_in_the_model_reply_are_ignored():
     runtime = VoiceCallRuntime(KeypadVoice([reply]), "account").factory(None)
     spoken = runtime.reply("Hello?")
     assert (spoken.text, spoken.alert, spoken.outcome, spoken.line) == ("One moment.", "", "", "")
+
+
+def test_voice_call_runtime_hangs_up_on_voicemail_and_closed_recordings():
+    replies = [
+        json.dumps({"text": "", "end_call": True, "line": "ivr", "outcome": "voicemail"}),
+        json.dumps(
+            {
+                "text": "",
+                "end_call": True,
+                "line": "ivr",
+                "outcome": "closed",
+                "result": {"hours": "Mon-Fri 9-18"},
+            }
+        ),
+        json.dumps({"text": "", "end_call": True, "line": "ivr", "outcome": "resolved"}),
+    ]
+    runtime = VoiceCallRuntime(KeypadVoice(replies), "account").factory(None)
+    voicemail = runtime.reply("Please leave a message after the tone.")
+    assert voicemail.end_call and voicemail.outcome == "voicemail"
+    closed = runtime.reply("Our office is closed. We are open Monday to Friday, 9 to 6.")
+    assert closed.end_call and closed.result == {"hours": "Mon-Fri 9-18"}
+    # Other outcomes still need a goodbye to end the call.
+    assert runtime.reply("Done.").end_call is False
+
+
+def test_call_runtime_ends_after_a_voicemail_greeting():
+    runtime = make_runtime(
+        reply=lambda _: SpokenReply("", end_call=True, line="ivr", outcome="voicemail")
+    )
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.take_frame() is None and runtime.finished
+    summary = runtime.summary()
+    assert summary["outcome"] == "voicemail" and summary["end_reason"] == "assistant"
+
+
+def test_hold_music_skips_speech_recognition_but_speech_does_not():
+    heard: list[int] = []
+    clock = Clock()
+
+    def transcribe(utterance):
+        heard.append(len(utterance))
+        return "music"
+
+    runtime = make_runtime(
+        clock=clock, transcribe=transcribe, reply=lambda _: SpokenReply("", line="hold")
+    )
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))  # "please hold"
+    assert runtime.line == "hold" and len(heard) == 1
+    music = speech(100) + silence(40)
+    runtime.push(to_bytes(music))  # the first music-like sound is still checked
+    assert len(heard) == 2
+    for _ in range(3):
+        clock.now += 5
+        runtime.push(to_bytes(music))
+    assert len(heard) == 2 and runtime.status()["music_skipped"] == 3
+    # Words with gaps between them always reach speech recognition.
+    words = array("h")
+    for _ in range(10):
+        words.extend(speech(8) + silence(3))
+    runtime.push(to_bytes(words + silence(40)))
+    assert len(heard) == 3
+    # Once a minute a music-like sound is checked again for announcements.
+    clock.now += 60
+    runtime.push(to_bytes(music))
+    assert len(heard) == 4
+
+
+def test_quiet_share_ignores_trailing_silence():
+    frame = FRAME_SAMPLES
+    assert quiet_share(speech(50) + silence(20), frame, 400) == 0
+    gaps = array("h")
+    for _ in range(5):
+        gaps.extend(speech(4) + silence(2))
+    assert quiet_share(gaps, frame, 400) > 0.25
+
+
+def test_a_hangup_during_a_hold_is_a_dropped_call():
+    runtime = make_runtime(reply=lambda _: SpokenReply("", line="hold"))
+    runtime.start()
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    assert runtime.summary()["outcome"] == "dropped"

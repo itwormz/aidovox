@@ -13,6 +13,19 @@ from .service import CallError, SimulationService
 
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 TERMINAL_CALL_STATES = {"completed", "failed", "cancelled"}
+# Outcomes a scenario may retry on (conversation.retry.retry_on); older names map to new ones.
+RETRY_OUTCOMES = {
+    "no_connection",  # the dial failed: busy, no answer or a network error
+    "dropped",  # the line dropped during a hold or transfer
+    "closed",
+    "callback_promised",
+    "hung_up",
+    "silent",
+    "hold_limit",
+    "ivr_failed",
+    "voicemail",
+}
+RETRY_ALIASES = {"disconnected_during_hold": "dropped"}
 
 
 def _timestamp() -> str:
@@ -172,6 +185,45 @@ class SchedulerService:
                 account_id, attempt.id, state="blocked_busy", reason="instance_busy"
             )
         return self.finish_attempt(account_id, attempt.id, state="dispatching", call_id=call["id"])
+
+    def retry_advice(self, account_id: str, task_id: str) -> dict | None:
+        """Whether the task's last real call may be repeated, why and from when.
+
+        A repeat still needs a new review and the user's confirmation; this only advises.
+        """
+        rows = self.db.connection.execute(
+            "SELECT reason, call_id FROM call_attempts WHERE account_id = ? AND task_id = ? "
+            "AND state IN ('finished', 'failed') AND call_id IS NOT NULL ORDER BY created_at",
+            (account_id, task_id),
+        ).fetchall()
+        if not rows:
+            return None
+        last = rows[-1]
+        reason = last["reason"] or ""
+        outcome = "no_connection" if reason == "outbound_failed" else reason
+        document = self.tasks.get(account_id, task_id).revision.document
+        retry = document.conversation.retry
+        wanted = {RETRY_ALIASES.get(code, code) for code in retry.retry_on}
+        left = retry.max_additional_attempts - (len(rows) - 1)
+        if not retry.enabled or outcome not in RETRY_OUTCOMES & wanted or left <= 0:
+            return None
+        after = self.clock() + timedelta(seconds=retry.interval_seconds)
+        decision = evaluate_schedule(document.schedule, after)
+        if decision.state == "expired":
+            return None
+        if decision.state == "not_before" or (
+            decision.state == "outside_window" and retry.respect_schedule_window
+        ):
+            if decision.next_allowed is None:
+                return None
+            after = _aware(decision.next_allowed)
+        return {
+            "task_id": task_id,
+            "call_id": last["call_id"],
+            "reason": outcome,
+            "after": after.isoformat(timespec="seconds"),
+            "left": left,
+        }
 
     def begin_attempt(self, account_id: str, task_id: str) -> AttemptView:
         now = self.clock()

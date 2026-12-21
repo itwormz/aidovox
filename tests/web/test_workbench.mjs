@@ -1002,3 +1002,16 @@ test("operator alerts show in the chat and in the call result", () => {
   assert.ok(lines.includes("Alerts: They ask for a code, password or PIN · They want the account holder"));
   assert.equal(ui.context.alertText("new_kind"), "new_kind");
 });
+
+test("a call that may be repeated offers a new review with the suggested time", () => {
+  const ui = workbench();
+  ui.execute("language = 'en'");
+  const now = Date.parse("2026-01-05T10:00:00Z");
+  const soon = {task_id: "t1", reason: "dropped", after: "2026-01-05T10:01:00Z", left: 2};
+  assert.equal(ui.context.retryText(soon, now), "The line dropped on hold · you can call again now · attempts left: 2");
+  const later = ui.context.retryText({...soon, reason: "closed", after: "2026-01-06T09:00:00Z"}, now);
+  assert.match(later, /^Closed now · call again from .+ · attempts left: 2$/);
+  const view = ui.context.retryView(soon);
+  assert.equal(view.className, "retry-offer");
+  assert.equal(view.children.at(-1).textContent, "↻ Call again");
+});

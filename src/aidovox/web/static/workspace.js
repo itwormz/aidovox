@@ -1067,6 +1067,7 @@ window.Workspace = (() => {
           button(tr("Закрыть", "Dismiss"), () => (box.hidden = true)),
         ),
       );
+      if (dial.retry) box.append(retryView(dial.retry));
     }
   }
   async function selectSnapshot(id) {
@@ -1147,6 +1148,7 @@ window.Workspace = (() => {
           ),
           button(t("callHistory"), loadHistory),
         );
+        if (lastDial?.retry) $("live-header").append(retryView(lastDial.retry));
         $("live-policy").replaceChildren();
         delete $("live-policy").dataset.key;
         $("send-tip").disabled = true;

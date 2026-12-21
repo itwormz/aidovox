@@ -232,7 +232,9 @@ Text simulation never dials.
 - ⏳ **Holds and transfers.** On hold music, "please hold" or a transfer the model
   waits silently and, when a person picks up, greets them and restates the request.
   The call header shows the hold time. After the scenario's **Notify human about
-  hold after** you get a warning; **Maximum hold** ends the call.
+  hold after** you get a warning; **Maximum hold** ends the call. Hold music is
+  recognised by its sound and skipped before speech recognition, so a long wait
+  costs little; once a minute it is still checked for announcements.
 - 🌐 **Translation for you.** Pick a language under **Translation for you** during
   a call, and each line appears translated under the original. Only you see it.
   Lines already in that language are not sent; every other line is a separate
@@ -268,6 +270,16 @@ Text simulation never dials.
   that it calls for a person when they refuse to talk to AI. It never says a
   one-time code or PIN, declines offers it may not accept and notes where to go
   when the matter needs another channel. Each case ends with a matching outcome.
+- 📼 **Voicemail and closed offices.** On an answering machine the assistant
+  leaves no message and hangs up at once with the **Voicemail or answering machine** outcome. On a
+  "we are closed" recording it notes the business hours in the result and hangs
+  up with **Closed now**, without speaking to the recording.
+- ↻ **Call again.** When a call ends with a reason listed in the scenario's
+  **When to offer a repeat** (no connection, the line dropped on hold, closed,
+  callback promised and others), the finished call, the dial strip and the
+  history offer **Call again** with the suggested time: after the retry interval
+  and inside the scenario's calling window, while attempts are left. The button
+  opens a new review; AidoVox never dials a repeat by itself.
 - 🔔 **Alerts.** When they ask for a one-time code or PIN, want the account
   holder, refuse to talk to AI or ask something only you can answer, the
   assistant asks them to hold and alerts you. The live call shows the reason with

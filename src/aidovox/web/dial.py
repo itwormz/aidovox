@@ -125,14 +125,21 @@ class Dial:
         registry = self.state.runtime_registry
         registry.dial = None
         registry.closed_dials.append(self.key)
-        registry.last_dial = {"id": self.key, "state": status, "outcome": outcome}
-        self.state.scheduler.finish_attempt(
+        scheduler = self.state.scheduler
+        attempt = scheduler.finish_attempt(
             self.account,
             self.attempt,
             state=status,
             call_id=self.key,
             reason=outcome or "outbound_" + status,
         )
+        registry.last_dial = {
+            "id": self.key,
+            "state": status,
+            "outcome": outcome,
+            "task_id": attempt.task_id,
+            "retry": scheduler.retry_advice(self.account, attempt.task_id),
+        }
 
     async def originate(self, channel, caller, address):
         try:

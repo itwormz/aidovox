@@ -141,6 +141,20 @@ def build_calls_router() -> APIRouter:
             else:
                 group.update(item)
                 group["transcript_id"] = item["id"]
+        # Only the task's latest call offers a repeat.
+        scheduler = request.app.state.scheduler
+        advice = {}
+        for group in grouped.values():
+            task_id = group.get("task_id")
+            if task_id and task_id not in advice:
+                try:
+                    advice[task_id] = scheduler.retry_advice(principal.account_id, task_id)
+                except TaskNotFoundError:  # the task was deleted
+                    advice[task_id] = None
+            found = advice.get(task_id) if task_id else None
+            group["retry"] = (
+                found if found and found["call_id"] == group.get("session_id") else None
+            )
         return list(grouped.values())
 
     @router.get("/audio/{artifact_id}")
