@@ -368,8 +368,9 @@ class TelephonyService:
         for index, digit in enumerate(keys):
             try:
                 status = (await self.play_dtmf(channel, digit))["status"]
-            except (AmiError, OSError) as error:
-                raise DtmfError(keys[:index]) from error
+            except (AmiError, OSError, TimeoutError) as error:
+                # Sent but unanswered: the digit may have played.
+                raise DtmfError(keys[:index], uncertain=True) from error
             if status != "Success":
                 raise DtmfError(keys[:index])
             await asyncio.sleep(gap)

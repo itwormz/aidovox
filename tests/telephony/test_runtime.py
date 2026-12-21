@@ -709,22 +709,80 @@ def test_keypad_timeout_reports_the_uncertain_digit_and_stops_the_rest(monkeypat
         thread.join(1)
 
 
-def test_takeover_before_the_keys_stops_the_assistants_keypad_turn():
-    runtime = make_runtime(reply=lambda _: SpokenReply("One moment.", dtmf="1", line="ivr"))
+def test_a_reply_that_lost_the_call_changes_no_call_state():
+    holder: dict[str, CallRuntime] = {}
+
+    def reply(_text: str) -> SpokenReply:
+        holder["runtime"].set_takeover(True)
+        return SpokenReply(
+            "", True, dtmf="1", line="hold", outcome="resolved", alert="code", result={"a": 1}
+        )
+
+    runtime = make_runtime(reply=reply)
+    holder["runtime"] = runtime
     pressed: list[str] = []
     runtime.send_dtmf = pressed.append
-    original = runtime.set_line
-
-    def set_line(line: str) -> None:  # runs after the reply check, before the keys
-        runtime.set_takeover(True)
-        original(line)
-
-    runtime.set_line = set_line
     runtime.start()
     runtime.poll()
     runtime.push(to_bytes(speech(20) + silence(40)))
-    assert pressed == [] and runtime.poll() == []
-    assert [turn["role"] for turn in runtime.turns] == ["user"]
+    # A stale "hold" would start the hold timer and could end the call during the takeover.
+    assert runtime.line != "hold" and runtime.hold_since is None
+    assert runtime.outcome == "" and runtime.alerts == [] and runtime.result == {}
+    assert pressed == [] and not runtime.end_reason
+
+
+def test_keys_are_not_dispatched_for_a_turn_the_operator_took_over():
+    runtime = make_runtime()
+    pressed: list[str] = []
+    runtime.send_dtmf = pressed.append
+    runtime.start()
+    epoch = runtime._epoch
+    runtime.set_takeover(True)
+    assert runtime.send_keys("1", epoch=epoch) is None and pressed == []
+    assert runtime.send_keys("1").sent == "1"  # the operator's own keys still go
+
+
+def run_keypad(sender, keys: str):
+    """Send ``keys`` through the AudioSocket keypad queue on a background loop."""
+    import threading
+
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    try:
+        server = AudioSocketServer("127.0.0.1", 0, lambda _session: None, dtmf_sender=sender)
+        runtime = make_runtime()
+        runtime.send_dtmf = server._keypad("call-1", loop)
+        return runtime.send_keys(keys)
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(1)
+
+
+def test_a_rejected_digit_is_not_played_but_an_unanswered_one_may_be():
+    from aidovox.telephony.ami import DtmfError
+
+    def sender(uncertain: bool):
+        async def send(_channel: str, digit: str) -> None:
+            if digit == "2":
+                raise DtmfError("", uncertain=uncertain)
+
+        return send
+
+    rejected = run_keypad(sender(False), "123")
+    assert (rejected.sent, rejected.uncertain) == ("1", "")
+    unknown = run_keypad(sender(True), "123")
+    assert (unknown.sent, unknown.uncertain) == ("1", "2")
+
+
+def test_keypad_progress_is_one_consistent_snapshot():
+    job = KeypadJob("12")
+    assert job.begin()
+    job.played()
+    assert job.begin()
+    assert job.stop() == (1, True)  # the second digit is in flight when the wait ends
+    job.played()  # a late confirmation after the snapshot changes nothing that was reported
+    assert job.begin() is False  # and nothing more starts
 
 
 def test_takeover_during_synthesis_cancels_the_assistants_hang_up():
