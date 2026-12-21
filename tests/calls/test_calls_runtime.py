@@ -475,3 +475,23 @@ def test_recording_history_groups_independent_artifacts(calls):
     [item] = client.get(path).json()
     assert item["transcript_id"] is None and item["outcome"]["outcome"] == "resolved"
     assert client.get(path + "/" + result).status_code == 404
+
+
+def test_saved_custom_playbook_survives_migration_and_the_next_save(calls):
+    app, client = calls
+    account = client.get("/auth/me").json()["account"]["id"]
+    root = "/api/calls/runtime"
+    stored = client.get(root + "/prompts").json()["settings"]
+    custom = "Common situations:\n" + "Keep it short. " * 790
+    stored["playbook"] = custom
+    with app.state.database.transaction() as connection:
+        connection.execute(
+            "INSERT OR REPLACE INTO assistant_preferences VALUES(?,?)",
+            (account, json.dumps(stored)),
+        )
+    settings = client.get(root + "/prompts").json()["settings"]
+    assert settings["playbook"].startswith(custom.rstrip()) and '"alert"' in settings["playbook"]
+    settings["coach"] = "Operator says: {note}"
+    assert client.put(root + "/prompts", json=settings).status_code == 200
+    saved = client.get(root + "/prompts").json()["settings"]
+    assert saved["playbook"].startswith(custom.rstrip()) and saved["coach"] == settings["coach"]

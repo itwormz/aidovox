@@ -25,6 +25,8 @@ SURVEY_RATE_DEFAULT = json.loads(SOURCE)["survey_rate"]
 PLAYBOOK_DEFAULT = json.loads(SOURCE)["playbook"]
 # The rule that tells the model when to add "alert"; saved custom playbooks get it appended.
 ALERT_RULE = next(line for line in PLAYBOOK_DEFAULT.splitlines() if '"alert"' in line)
+# A playbook has room for that rule on top of the usual limit, so migration keeps custom text.
+PLAYBOOK_MAX = MAX_TEXT + len(ALERT_RULE) + 1
 # Shipped playbooks from before "alert" (sha256); saved copies get the current text.
 SHIPPED_PLAYBOOKS = {"e39e74cea3c041caab2b63c2d4506ed68d4da8a73af3db432f170203c8da3a1a"}
 
@@ -45,7 +47,7 @@ class Prompts(BaseModel):
     survey: str = Field(default=SURVEY_DEFAULT)
     survey_rate: str = Field(default=SURVEY_RATE_DEFAULT)
     # Reactions to common situations: transfers, menus, refusals, closed offices.
-    playbook: str = Field(default=PLAYBOOK_DEFAULT)
+    playbook: str = Field(default=PLAYBOOK_DEFAULT, max_length=PLAYBOOK_MAX)
     language: str
     coach: str
     translate: str = Field(default=TRANSLATE_DEFAULT)
@@ -129,11 +131,8 @@ def migrate(settings: dict) -> dict:
     """
     playbook = settings.get("playbook")
     if isinstance(playbook, str) and '"alert"' not in playbook:
-        extended = playbook.rstrip() + "\n" + ALERT_RULE
-        shipped = hashlib.sha256(playbook.encode()).hexdigest() in SHIPPED_PLAYBOOKS
-        if shipped or len(extended) > MAX_TEXT:
-            # A custom text with no room for the rule gives way to the shipped one.
+        if hashlib.sha256(playbook.encode()).hexdigest() in SHIPPED_PLAYBOOKS:
             settings = {k: v for k, v in settings.items() if k != "playbook"}
         else:
-            settings = {**settings, "playbook": extended}
+            settings = {**settings, "playbook": playbook.rstrip() + "\n" + ALERT_RULE}
     return settings
