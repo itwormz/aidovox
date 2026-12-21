@@ -426,6 +426,7 @@ async function api(path, body, method = body === undefined ? "GET" : "POST") {
     const detail = data?.detail;
     const error = new Error(typeof detail === "object" ? detail?.code || "invalid_request" : detail || `HTTP ${response.status}`);
     error.status = response.status;
+    if (detail?.fields && typeof detail.fields === "object") error.fields = detail.fields;
     error.issues = detail?.issues?.map(issue => ({...issue, path:issue.path.replace(/^body\.(?:document\.)?/, "")}));
     throw error;
   }

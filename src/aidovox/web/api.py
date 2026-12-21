@@ -3,18 +3,19 @@ from __future__ import annotations
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from aidovox import __version__
 from aidovox.auth import Principal, get_principal
 from aidovox.calls.evidence import EvidenceClaim
 from aidovox.calls.fakes import TestDecision
 from aidovox.calls.service import CallError
+from aidovox.tasks.cases import CaseError, apply_case, get_case, list_cases
 from aidovox.tasks.schema import TaskDocument
 from aidovox.tasks.transfer import ScenarioImportError, export_scenario, import_scenario
 
@@ -25,6 +26,14 @@ class Body(BaseModel):
 
 class ScenarioFile(Body):
     yaml: str = Field(min_length=1)
+
+
+class CaseDraft(Body):
+    # The draft the case shapes, often still empty; only the result must be a valid
+    # document. It is returned for review, not saved.
+    document: dict[str, Any]
+    answers: dict[str, str | list[str] | None] = Field(default_factory=dict, max_length=40)
+    locale: str | None = Field(default=None, max_length=16)
 
 
 class TaskWrite(Body):
@@ -98,6 +107,30 @@ def build_api_router() -> APIRouter:
     @router.get("/tasks/template")
     async def template(p: Annotated[Principal, Depends(access("tasks:read"))]):
         return template_document().model_dump(mode="json")
+
+    @router.get("/cases")
+    async def cases(p: Annotated[Principal, Depends(access("tasks:read"))], locale: str = ""):
+        return list_cases(locale)
+
+    @router.post("/cases/{case_id}/draft")
+    async def case_draft(
+        case_id: str, body: CaseDraft, p: Annotated[Principal, Depends(access("tasks:read"))]
+    ):
+        try:
+            get_case(case_id)
+        except KeyError:
+            raise HTTPException(404, {"code": "case_not_found"}) from None
+        try:
+            document = apply_case(body.document, case_id, body.answers, body.locale)
+        except CaseError as error:
+            detail = {"code": "invalid_case_answers", "fields": error.fields}
+            raise HTTPException(422, detail) from None
+        try:
+            draft = TaskDocument.model_validate(document)
+        except ValidationError:
+            # For example a title that grows past its limit with a long organization name.
+            raise HTTPException(422, {"code": "invalid_case_answers", "fields": {}}) from None
+        return {"document": draft.model_dump(mode="json")}
 
     @router.get("/tasks")
     async def tasks(request: Request, p: Annotated[Principal, Depends(access("tasks:read"))]):

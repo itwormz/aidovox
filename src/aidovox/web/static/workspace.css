@@ -2080,3 +2080,102 @@ button.ui-select.ui-invalid {
 .call-result { margin-bottom: var(--s-4); }
 .call-result h3 { display: flex; align-items: center; gap: var(--s-2); margin: 0 0 var(--s-2); }
 .call-result p { margin: 2px 0; }
+/* New call wizard: case cards, then the questions. */
+#case-panel .page-head p {
+  max-width: 62ch;
+}
+.case-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+  margin: 18px 0;
+}
+.case-card {
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  gap: 6px;
+  padding: 16px;
+  min-height: 128px;
+  text-align: left;
+  white-space: normal;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.case-card:hover {
+  border-color: var(--accent);
+}
+.case-card svg {
+  color: var(--accent);
+}
+.case-card strong {
+  font-size: 16px;
+}
+.case-card span {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.case-form {
+  display: grid;
+  gap: 18px;
+  max-width: 720px;
+}
+.case-question {
+  display: grid;
+  gap: 6px;
+}
+.case-ask {
+  margin: 0;
+  font-weight: 600;
+}
+.case-required {
+  color: var(--danger);
+  display: none;
+}
+.case-question.required .case-required {
+  display: inline;
+}
+.case-hint,
+.case-error {
+  margin: 0;
+  font-size: 13px;
+}
+.case-error {
+  color: var(--danger);
+}
+.case-question.invalid input,
+.case-question.invalid textarea,
+.case-question.invalid .case-options {
+  border-color: var(--danger);
+}
+.case-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+.case-option {
+  position: relative;
+  display: inline-flex;
+  padding: 8px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  cursor: pointer;
+  font-weight: 400;
+}
+.case-option input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.case-option:has(input:checked) {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.case-option:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

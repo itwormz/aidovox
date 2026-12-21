@@ -13,6 +13,8 @@ window.Workspace = (() => {
     callsHome: ["Звонки", "Calls"],
     newCall: ["Новый звонок", "New call"],
     newScenario: ["Новый сценарий", "New scenario"],
+    invalid_case_answers: ["Проверьте ответы в отмеченных полях", "Check the answers in the marked fields"],
+    case_not_found: ["Такого кейса нет — обновите страницу", "This case no longer exists: reload the page"],
     importScenario: ["Импорт сценария", "Import scenario"],
     exportScenario: ["Экспорт в YAML", "Export as YAML"],
     drafts: ["Черновики", "Drafts"],
@@ -197,7 +199,7 @@ window.Workspace = (() => {
     $("live-tip").value = viewId === id ? $("live-tip").value : "";
     if (viewId === "setup-panel" && id !== "setup-panel") $("setup-panel").replaceChildren();
     viewId = id;
-    for (const name of ["home", "live", "storage", "assistant", "agents", "about", "monitor", "setup"])
+    for (const name of ["home", "live", "storage", "assistant", "agents", "about", "monitor", "setup", "case"])
       $(name + "-panel").hidden = id !== name + "-panel";
     const settings = [
       "setup-panel",
@@ -342,49 +344,82 @@ window.Workspace = (() => {
       note("unsaved");
       return;
     }
-    const d = copy ? structuredClone(task.document) : await api("/api/tasks/template");
-    if (copy) d.metadata.title += " · " + tr("Копия", "Copy");
-    else {
-      d.metadata.title = t("newCall");
-      d.metadata.tags = [];
-      d.target.organization = "";
-      d.target.phone_number = "";
-      d.participants.caller.person_profile_id =
-        catalog.people.find((p) => p.kind === "owner")?.id || catalog.people[0]?.id;
-      d.objective = {
-        primary: "",
-        success_criteria: [tr("Получен ответ на вопрос", "Question answered")],
-        acceptable_outcomes: [tr("Уточнён следующий шаг", "Next step agreed")],
-      };
-      d.authority.allowed_actions = ["request_information"];
-      d.authority.requires_approval = ["make_commitment"];
-      d.identity.ai_disclosure.text = null;
-      d.context = { facts: {}, assumptions: [], unknowns: [], private_notes: "", shareable_notes: "" };
-      d.disclosure = { fields: [], groups: [] };
-      d.verification.fields = [];
-      Object.assign(d.schedule, {
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Etc/UTC",
-        expires_at: new Date(Date.now() + 7 * 86400 * 1000).toISOString(),
-      });
-      Object.assign(d.schedule.allowed_window, {
-        days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
-        start_local: "00:00",
-        end_local: "23:59",
-      });
-      d.conversation.language.primary_locale = assistant?.settings.initial_language || language;
-      d.conversation.language.allowed_fallback_locales = Object.keys(langs).filter(
-        (k) => k !== d.conversation.language.primary_locale,
-      );
-      Object.assign(d.conversation, { opening: "", strategy: [], required_questions: [] });
-      d.conversation.ivr.preferred_departments = [];
-      d.conversation.retry.enabled = false;
-      d.runtime.telephony_profile = phoneLines.find((l) => l.default)?.id || "default";
-      for (const money of [d.safety.max_call_cost, d.safety.max_task_total_cost, d.authority.monetary_limit])
-        Object.assign(money, { amount: 0, currency: "XXX" });
-      d.safety.max_call_duration_seconds = 300;
-      d.written_followup = { mode: "disabled", channels: [], request: [], capture_promised_timeframe: false };
-      d.output = { summary_language: language, fields: { status: "string" } };
+    if (copy) {
+      const d = structuredClone(task.document);
+      d.metadata.title += " · " + tr("Копия", "Copy");
+      return openDraft(d);
     }
+    const from = viewId;
+    const [template, cases] = await Promise.all([
+      api("/api/tasks/template"),
+      api("/api/cases?locale=" + encodeURIComponent(language)),
+    ]);
+    const blank = () => blankDraft(structuredClone(template));
+    window.Cases.render($("case-panel"), {
+      cases,
+      blank: () => openDraft(blank()),
+      back: () => run(() => (from === "task-list" ? loadTasks() : home())),
+      draft: (id, answers, { button, showErrors }) =>
+        run(async () => {
+          try {
+            const shaped = await api(`/api/cases/${encodeURIComponent(id)}/draft`, {
+              document: blank(),
+              answers,
+              locale: language,
+            });
+            openDraft(shaped.document);
+          } catch (error) {
+            if (error.fields) showErrors(error.fields);
+            throw error;
+          }
+        }, button),
+    });
+    show("case-panel");
+  }
+  // An empty scenario for this installation: its owner, line, time zone and languages.
+  function blankDraft(d) {
+    d.metadata.title = t("newCall");
+    d.metadata.tags = [];
+    d.target.organization = "";
+    d.target.phone_number = "";
+    d.participants.caller.person_profile_id =
+      catalog.people.find((p) => p.kind === "owner")?.id || catalog.people[0]?.id;
+    d.objective = {
+      primary: "",
+      success_criteria: [tr("Получен ответ на вопрос", "Question answered")],
+      acceptable_outcomes: [tr("Уточнён следующий шаг", "Next step agreed")],
+    };
+    d.authority.allowed_actions = ["request_information"];
+    d.authority.requires_approval = ["make_commitment"];
+    d.identity.ai_disclosure.text = null;
+    d.context = { facts: {}, assumptions: [], unknowns: [], private_notes: "", shareable_notes: "" };
+    d.disclosure = { fields: [], groups: [] };
+    d.verification.fields = [];
+    Object.assign(d.schedule, {
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Etc/UTC",
+      expires_at: new Date(Date.now() + 7 * 86400 * 1000).toISOString(),
+    });
+    Object.assign(d.schedule.allowed_window, {
+      days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+      start_local: "00:00",
+      end_local: "23:59",
+    });
+    d.conversation.language.primary_locale = assistant?.settings.initial_language || language;
+    d.conversation.language.allowed_fallback_locales = Object.keys(langs).filter(
+      (k) => k !== d.conversation.language.primary_locale,
+    );
+    Object.assign(d.conversation, { opening: "", strategy: [], required_questions: [] });
+    d.conversation.ivr.preferred_departments = [];
+    d.conversation.retry.enabled = false;
+    d.runtime.telephony_profile = phoneLines.find((l) => l.default)?.id || "default";
+    for (const money of [d.safety.max_call_cost, d.safety.max_task_total_cost, d.authority.monetary_limit])
+      Object.assign(money, { amount: 0, currency: "XXX" });
+    d.safety.max_call_duration_seconds = 300;
+    d.written_followup = { mode: "disabled", channels: [], request: [], capture_promised_timeframe: false };
+    d.output = { summary_language: language, fields: { status: "string" } };
+    return d;
+  }
+  function openDraft(d) {
     task = { document: d, id: null, revision: 0, title: d.metadata.title };
     $("scenario-form").replaceChildren();
     editTask();
