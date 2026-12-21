@@ -20,6 +20,7 @@ HOLD_DEFAULT = json.loads(SOURCE)["hold"]
 OUTCOME_DEFAULT = json.loads(SOURCE)["outcome"]
 SURVEY_DEFAULT = json.loads(SOURCE)["survey"]
 SURVEY_RATE_DEFAULT = json.loads(SOURCE)["survey_rate"]
+PLAYBOOK_DEFAULT = json.loads(SOURCE)["playbook"]
 
 
 class Prompts(BaseModel):
@@ -35,6 +36,8 @@ class Prompts(BaseModel):
     outcome: str = Field(default=OUTCOME_DEFAULT)
     survey: str = Field(default=SURVEY_DEFAULT)
     survey_rate: str = Field(default=SURVEY_RATE_DEFAULT)
+    # Reactions to common situations: transfers, menus, refusals, closed offices.
+    playbook: str = Field(default=PLAYBOOK_DEFAULT)
     language: str
     coach: str
     translate: str = Field(default=TRANSLATE_DEFAULT)
@@ -87,10 +90,10 @@ class Prompts(BaseModel):
         return self.render(values, self.ivr)
 
     def report(self, fields: dict[str, str], survey: str = "decline") -> str:
-        """How the model reports the call's outcome and answers a rating request."""
+        """Common situations, how the model reports the outcome and answers a rating request."""
         values = {"fields": ", ".join(f'"{name}" ({kind})' for name, kind in fields.items())}
         rating = self.survey_rate if survey == "rate" else self.survey
-        return "\n".join([self.render(values, self.outcome), rating])
+        return "\n".join([self.playbook, self.render(values, self.outcome), rating])
 
     def compose(self, system: str, language: str) -> str:
         language_rule = self.language.replace("{language}", language)

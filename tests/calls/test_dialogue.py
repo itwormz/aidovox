@@ -8,6 +8,7 @@ from aidovox.calls.dialogue import (
     build_system_prompt,
     forbidden_values,
 )
+from aidovox.calls.prompts import DEFAULTS
 from aidovox.tasks.policy import PolicySnapshot, ResolvedDisclosure
 from aidovox.tasks.schema import TaskDocument
 
@@ -117,6 +118,16 @@ def test_prompt_asks_for_the_outcome_and_the_scenario_fields():
     assert '"outcome"' in prompt and '"callback_promised"' in prompt
     assert '"return_steps" (list[string])' in prompt
     assert '"survey": "declined"' in prompt
+
+
+def test_prompt_covers_common_situations_with_custom_text():
+    task = TaskDocument.from_yaml(TEMPLATE)
+    prompt = build_system_prompt(task)
+    for rule in ('"ai_refused"', '"closed"', "After a transfer", "one-time code"):
+        assert rule in prompt
+    custom = DEFAULTS.model_copy(update={"playbook": "Synthetic playbook rule."})
+    prompt = build_system_prompt(task, custom)
+    assert "Synthetic playbook rule." in prompt and "After a transfer" not in prompt
 
 
 def test_survey_rule_follows_the_scenario():
