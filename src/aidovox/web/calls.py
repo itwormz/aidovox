@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from contextlib import suppress
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -422,7 +423,9 @@ def build_calls_router() -> APIRouter:
             if runtime.takeover and (
                 owner is connection or (owner is None and not runtime.listeners)
             ):
-                await asyncio.to_thread(runtime.set_takeover, False)
+                # Not awaited: a closing socket may cancel this handler, the release must
+                # still happen. Hand-back may wait for transcription, so off the loop.
+                threading.Thread(target=runtime.set_takeover, args=(False,), daemon=True).start()
             with suppress(RuntimeError, WebSocketDisconnect):
                 await websocket.close()
 

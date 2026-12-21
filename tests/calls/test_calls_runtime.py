@@ -138,7 +138,7 @@ def test_runtime_supervision_api(calls):
         pytest.fail("a closed operator connection kept the takeover")
 
     def until(check) -> None:
-        for _ in range(200):
+        for _ in range(500):  # up to five seconds on a slow runner
             if check():
                 return
             time.sleep(0.01)
