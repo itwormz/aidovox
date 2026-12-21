@@ -400,7 +400,13 @@ def build_calls_router() -> APIRouter:
                 # The page says when its microphone starts and stops for a takeover.
                 if message.get("text") == "mic:on":
                     runtime.mic_owner = connection
-                elif message.get("text") == "mic:off" and runtime.mic_owner is connection:
+                elif (
+                    message.get("text") == "mic:off"
+                    and runtime.mic_owner is connection
+                    and not runtime.takeover
+                ):
+                    # During a takeover the owner stays until the hand-back completes:
+                    # a tab closing in between must still release it.
                     runtime.mic_owner = None
                 data = message.get("bytes")
                 if data and len(data) <= MAX_MICROPHONE_CHUNK:

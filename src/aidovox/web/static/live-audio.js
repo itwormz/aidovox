@@ -123,8 +123,11 @@ const LiveAudio = (() => {
     }
   }
 
+  // Tell the server about the microphone; a socket still connecting sends it once open.
   function announce(text) {
-    if (socket?.readyState === WebSocket.OPEN) socket.send(text);
+    const own = socket;
+    if (own?.readyState === WebSocket.OPEN) own.send(text);
+    else if (own?.readyState === WebSocket.CONNECTING) own.addEventListener("open", () => own.send(text), { once: true });
   }
 
   async function talk(on) {

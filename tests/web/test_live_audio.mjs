@@ -6,7 +6,7 @@ import vm from "node:vm";
 const source = readFileSync(new URL("../../src/aidovox/web/static/live-audio.js", import.meta.url), "utf8");
 
 // Just enough of the browser audio stack to drive LiveAudio.
-function browser({ failModule = false, holdModule = false } = {}) {
+function browser({ failModule = false, holdModule = false, connecting = false } = {}) {
   const sockets = [];
   const tracks = [];
   const pending = [];
@@ -17,12 +17,21 @@ function browser({ failModule = false, holdModule = false } = {}) {
     disconnect() {}
   }
   class WebSocket {
+    static CONNECTING = 0;
     static OPEN = 1;
     constructor(url) {
       this.url = url;
-      this.readyState = 1;
+      this.readyState = connecting ? 0 : 1;
       this.sent = [];
+      this.listeners = [];
       sockets.push(this);
+    }
+    addEventListener(type, listener) {
+      if (type === "open") this.listeners.push(listener);
+    }
+    open() {
+      this.readyState = 1;
+      this.listeners.splice(0).forEach((listener) => listener());
     }
     send(data) {
       this.sent.push(data);
@@ -137,4 +146,15 @@ test("a replaced socket closing late does not stop the new one", async () => {
   sockets[0].onclose();
   assert.equal(audio.listening, true);
   assert.equal(audio.key, "call-1");
+});
+
+test("a microphone started before the socket opens is announced once it does", async () => {
+  const { audio, sockets, grant } = browser({ connecting: true });
+  await audio.listen("call-1");
+  const starting = audio.talk(true);
+  await grant();
+  await starting;
+  assert.deepEqual(sockets[0].sent, []);
+  sockets[0].open();
+  assert.deepEqual(sockets[0].sent, ["mic:on"]);
 });

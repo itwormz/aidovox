@@ -167,6 +167,17 @@ def test_runtime_supervision_api(calls):
         time.sleep(0.1)
         assert runtime.takeover is True  # the first tab closed; the second still speaks
     until(lambda: not runtime.takeover)
+    # Hand-back stops the microphone first; the tab closes before takeover-off arrives.
+    with client.websocket_connect(live, headers=origin) as listener:
+        with client.websocket_connect(live, headers=origin) as operator:
+            operator.send_text("mic:on")
+            until(lambda: runtime.mic_owner is not None)
+            runtime.set_takeover(True)
+            operator.send_text("mic:off")
+            time.sleep(0.1)
+            assert runtime.mic_owner is not None  # kept until the hand-back completes
+        until(lambda: not runtime.takeover)
+        assert listener is not None
     for url, headers in [
         ("/api/calls/runtime/call-1/live", {"origin": "http://elsewhere.example"}),
         ("/api/calls/runtime/call-1/live", {}),
