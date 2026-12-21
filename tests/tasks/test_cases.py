@@ -294,21 +294,25 @@ def test_cases_api_lists_and_shapes_drafts(instance):
     )
     assert broken.status_code == 422
     assert broken.json()["detail"] == {"code": "invalid_document", "path": "target"}
-    notes = copy.deepcopy(draft)
-    notes["context"]["private_notes"] = ["unexpected"]
-    budget = client.post(
-        "/api/cases/price_check/draft",
-        json={
-            "document": notes,
-            "answers": {
-                "organization": "Example Shop",
-                "phone_number": PHONE,
-                **price_check_answers(),
+    for value in (["unexpected"], []):  # an empty list is not text either
+        notes = copy.deepcopy(draft)
+        notes["context"]["private_notes"] = value
+        budget = client.post(
+            "/api/cases/price_check/draft",
+            json={
+                "document": notes,
+                "answers": {
+                    "organization": "Example Shop",
+                    "phone_number": PHONE,
+                    **price_check_answers(),
+                },
             },
-        },
-    )
-    assert budget.status_code == 422, budget.text
-    assert budget.json()["detail"] == {"code": "invalid_document", "path": "context.private_notes"}
+        )
+        assert budget.status_code == 422, budget.text
+        assert budget.json()["detail"] == {
+            "code": "invalid_document",
+            "path": "context.private_notes",
+        }
     missing = client.post("/api/cases/nothing/draft", json={"document": draft, "answers": {}})
     assert missing.status_code == 404
 
