@@ -25,7 +25,9 @@ send a hint, pause the call, resume it or end it.
 - 📝 **Call scenario**: whom to call, what to achieve, what may be shared and promised.
 - ✅ **Review before calling**: you see the final plan and confirm every call.
 - 🎙️ **Live conversation**: speech recognition, model reply and speech synthesis in real time.
-- 🕹️ **Control during the call**: hint, pause, resume and end the call.
+- 🕹️ **Control during the call**: hint, pause, resume, press phone keys and end the call.
+- 🔢 **Phone menus and holds**: the assistant recognises a menu, presses keys (DTMF) and waits through holds and transfers.
+- 🌐 **Live translation**: read every line of the call in your language.
 - 🔒 **Your data stays with you**: accounts, keys and recordings remain on your server.
 - 🤖 **AI agent workflow**: Claude Code, Codex and other MCP clients prepare the call for you.
 
@@ -209,6 +211,27 @@ Text simulation never dials.
 - ☎️ **Lines.** **Settings → Telephony** can store several SIP lines, including
   ones set up through Telnyx, and pick the default. Asterisk uses one active
   line. Check registration after switching. [SIP setup](docs/integrations/generic-sip.md)
+- 👂 **Who answered.** AidoVox listens first. A short "Hello?" gets the opening
+  line at once; if nobody speaks for two seconds, it opens anyway. A longer first
+  message goes to the model, which marks each line as a person, an automated menu
+  or a hold. The opening line is spoken when a person answers.
+- 🔢 **Phone menus (IVR).** In a menu the model presses keys (DTMF) and stays
+  silent while the options are read. The scenario's **Preferred IVR departments**
+  guide its choice; without them it picks the closest option and explains the
+  choice in an assistant note in the transcript. **Maximum IVR navigation
+  attempts** limits key presses per call (0 turns menu navigation off). Key
+  sequences that contain protected data are blocked. You can also press keys
+  yourself on the keypad next to the hint field.
+- ⏳ **Holds and transfers.** On hold music, "please hold" or a transfer the model
+  waits silently and, when a person picks up, greets them and restates the request.
+  The call header shows the hold time. After the scenario's **Notify human about
+  hold after** you get a warning; **Maximum hold** ends the call.
+- 🌐 **Translation for you.** Pick a language under **Translation for you** during
+  a call, and each line appears translated under the original. Only you see it.
+  Lines already in that language are not sent; every other line is a separate
+  model request. The choice is remembered for the next calls.
+- 📝 **Templates.** Menu, hold and translation rules are in **Settings → Assistant
+  → Templates and response format**.
 - ⏱️ **Limits.** A conversation lasts no longer than the smaller of two values:
   the scenario's and the server's (300 seconds by default). Scenario money
   limits do not stop billing, so set limits with your providers.

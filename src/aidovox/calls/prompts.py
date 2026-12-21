@@ -5,13 +5,18 @@ import re
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 TOKEN = re.compile(r"\{([a-z_]+)\}")
 
 
 SOURCE = Path(__file__).with_name("prompts.json").read_text(encoding="utf-8")
 TOKENS = set(TOKEN.findall(json.loads(SOURCE)["scenario"]))
+IVR_TOKENS = {"attempts", "departments"}
+# Settings saved before these templates existed get the shipped text.
+IVR_DEFAULT = json.loads(SOURCE)["ivr"]
+TRANSLATE_DEFAULT = json.loads(SOURCE)["translate"]
+HOLD_DEFAULT = json.loads(SOURCE)["hold"]
 
 
 class Prompts(BaseModel):
@@ -22,8 +27,11 @@ class Prompts(BaseModel):
     farewells: dict[str, str]
     scenario: str
     turn: str
+    ivr: str = Field(default=IVR_DEFAULT)
+    hold: str = Field(default=HOLD_DEFAULT)
     language: str
     coach: str
+    translate: str = Field(default=TRANSLATE_DEFAULT)
     fallback: str
     loopback: str
 
@@ -34,12 +42,18 @@ class Prompts(BaseModel):
                 not v.strip() for v in phrases.values()
             ):
                 raise ValueError("Provide four language variants")
-        if "{language}" not in self.language or "{note}" not in self.coach:
+        if any("{language}" not in text for text in (self.language, self.translate)) or (
+            "{note}" not in self.coach
+        ):
             raise ValueError("Missing language or note placeholder")
         if "text" not in self.turn or "end_call" not in self.turn:
             raise ValueError("Missing text or end_call")
         if set(TOKEN.findall(self.scenario)) != TOKENS:
             raise ValueError("Keep the scenario placeholders")
+        if "dtmf" not in self.ivr or set(TOKEN.findall(self.ivr)) != IVR_TOKENS:
+            raise ValueError("Keep dtmf and the keypad placeholders")
+        if '"line"' not in self.hold or '"hold"' not in self.hold:
+            raise ValueError('Keep the "line" and "hold" fields')
         return self
 
     def greeting(self, code: str) -> str:
@@ -48,15 +62,23 @@ class Prompts(BaseModel):
     def farewell(self, code: str) -> str:
         return self.farewells.get(code, self.farewells["en"])
 
-    def render(self, values: dict) -> str:
+    def render(self, values: dict, template: str | None = None) -> str:
         lines = []
-        for line in self.scenario.splitlines():
+        for line in (self.scenario if template is None else template).splitlines():
             if line.strip() and all(values.get(key) for key in TOKEN.findall(line)):
                 lines.append(TOKEN.sub(lambda match: values[match[1]], line))
         return "\n".join(lines)
 
+    def keypad(self, attempts: int, departments: list[str]) -> str:
+        """Keypad rules for menus; empty when the scenario allows no key presses."""
+        if attempts <= 0:
+            return ""
+        values = {"attempts": str(attempts), "departments": "; ".join(departments)}
+        return self.render(values, self.ivr)
+
     def compose(self, system: str, language: str) -> str:
-        return "\n".join([system, self.turn, self.language.replace("{language}", language)])
+        language_rule = self.language.replace("{language}", language)
+        return "\n".join([system, self.turn, self.hold, language_rule])
 
 
 DEFAULTS = Prompts.model_validate_json(SOURCE)

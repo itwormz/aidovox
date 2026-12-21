@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import secrets
@@ -356,9 +357,18 @@ class TelephonyService:
         response = await self._ami().action("Hangup", Channel=channel)
         return {"status": response.get("Response", "unknown")}
 
-    async def play_dtmf(self, channel: str, digit: str) -> dict:
-        response = await self._ami().action("PlayDTMF", Channel=channel, Digit=digit)
+    async def play_dtmf(self, channel: str, digit: str, duration_ms: int = 250) -> dict:
+        response = await self._ami().action(
+            "PlayDTMF", Channel=channel, Digit=digit, Duration=str(duration_ms)
+        )
         return {"status": response.get("Response", "unknown")}
+
+    async def send_dtmf(self, channel: str, keys: str, gap: float = 0.15) -> None:
+        """Press keys one by one; ``channel`` may be the call's channel id."""
+        for digit in keys:
+            if (await self.play_dtmf(channel, digit))["status"] != "Success":
+                raise AmiError("dtmf_rejected")
+            await asyncio.sleep(gap)
 
     def endpoint(self, account_id: str) -> str:
         # Only the managed PBX can acknowledge an exact line after a config reload.

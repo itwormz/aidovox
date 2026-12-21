@@ -88,3 +88,25 @@ def test_forbidden_values_from_context_only():
             raise AssertionError("vault must not be queried for context values")
 
     assert forbidden_values(Vault(), "a1", snapshot) == ["ABC-1234"]
+
+
+def test_prompt_lists_keypad_rules_and_preferred_menu_options():
+    task = TaskDocument.from_yaml(TEMPLATE)
+    prompt = build_system_prompt(task)
+    assert '"dtmf"' in prompt
+    assert "at most 2 times" in prompt
+    assert "Prefer these menu options: returns; customer service" in prompt
+    assert TaskDialogue(task).keypad_limit == 2
+
+
+def test_prompt_omits_keypad_rules_when_menus_are_not_allowed():
+    raw = TaskDocument.from_yaml(TEMPLATE).model_dump(mode="json")
+    raw["conversation"]["ivr"] = {"preferred_departments": [], "max_navigation_attempts": 0}
+    assert '"dtmf"' not in build_system_prompt(TaskDocument.model_validate(raw))
+
+
+def test_keypad_rules_skip_the_menu_line_without_preferences():
+    raw = TaskDocument.from_yaml(TEMPLATE).model_dump(mode="json")
+    raw["conversation"]["ivr"]["preferred_departments"] = []
+    prompt = build_system_prompt(TaskDocument.model_validate(raw))
+    assert '"dtmf"' in prompt and "Prefer these menu options" not in prompt

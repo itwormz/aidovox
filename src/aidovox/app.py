@@ -131,6 +131,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     resolved_settings.runtime_port,
                     coordinator.factory,
                     registry=app.state.runtime_registry,
+                    dtmf_sender=app.state.telephony.send_dtmf,
                 )
                 await runtime_server.start()
                 app.state.runtime_server = runtime_server

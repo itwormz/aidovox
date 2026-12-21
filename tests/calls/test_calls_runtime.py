@@ -81,6 +81,20 @@ def test_runtime_supervision_api(calls):
     missing = client.post("/api/calls/runtime/other/control", json={"action": "pause"})
     assert missing.status_code == 404
 
+    keypad = "/api/calls/runtime/call-1/control"
+    assert client.post(keypad, json={"action": "dtmf", "text": "1"}).status_code == 409
+    sent: list[str] = []
+    runtime.send_dtmf = sent.append
+    assert client.post(keypad, json={"action": "dtmf", "text": "1x"}).status_code == 422
+    assert client.post(keypad, json={"action": "dtmf", "text": "0#"}).status_code == 200
+    assert sent == ["0#"] and client.get("/api/calls/runtime").json()["calls"][0]["keypad"]
+
+    assert client.post(keypad, json={"action": "translate", "text": "fr"}).status_code == 422
+    assert client.post(keypad, json={"action": "translate", "text": "ru"}).status_code == 404
+    runtime.translate = lambda text, _language: text.upper()
+    assert client.post(keypad, json={"action": "translate", "text": "ru"}).status_code == 200
+    assert client.get("/api/calls/runtime").json()["calls"][0]["translation"] == "ru"
+
     stopped = client.post("/api/calls/runtime/call-1/control", json={"action": "stop"})
     assert stopped.status_code == 200 and runtime.finished is True
 
@@ -173,7 +187,9 @@ def test_real_audio_session_saves_redacted_transcript_to_history(calls, agent_ha
     voice = SimpleNamespace(
         transcribe=lambda *_: "Call 202 555 0123",
         chat=lambda *_: (
-            '{"text":"I heard you.","end_call":true}' if agent_hangs_up else "I heard you."
+            '{"text":"I heard you.","end_call":true}'
+            if agent_hangs_up
+            else '{"text":"I heard you.","dtmf":"2025550123#"}'
         ),
         synthesize=lambda *_: array("h", [1000] * 480).tobytes(),
     )
@@ -225,9 +241,11 @@ def test_real_audio_session_saves_redacted_transcript_to_history(calls, agent_ha
     assert len(history) == 1
     artifact_id = history[0]["id"]
     path = f"/api/calls/runtime/history/{artifact_id}"
+    # Long key sequences are redacted like spoken numbers.
+    keys = {} if agent_hangs_up else {"dtmf": "[…]#"}
     assert client.get(path).json() == [
-        {"role": "user", "text": "Call […]"},
-        {"role": "agent", "text": "I heard you."},
+        {"role": "user", "text": "Call […]", "turn": 1},
+        {"role": "agent", "text": "I heard you.", "turn": 1, **keys},
     ]
     assert client.delete(f"/api/artifacts/{artifact_id}").status_code == 204
     assert client.get(path).status_code == 404
@@ -309,9 +327,12 @@ def test_recording_and_prompt_from_confirmed_scenario(calls):
                 "127.0.0.1", server.sockets[0].getsockname()[1]
             )
             writer.write(encode_frame(TYPE_UUID, bytes(16)))
-            writer.write(encode_frame(TYPE_PCM_8K, array("h", [1100] * 160).tobytes()))
+            # A short "hello" opens the conversation without a model request.
+            hello = [array("h", [1100] * 160).tobytes()] * 20 + [bytes(320)] * 31
+            for frame in hello:
+                writer.write(encode_frame(TYPE_PCM_8K, frame))
             await writer.drain()
-            await asyncio.sleep(0.09)
+            await asyncio.sleep(0.3)
             writer.write(encode_frame(TYPE_TERMINATE))
             await writer.drain()
             await asyncio.wait_for(reader.read(), 2)
@@ -322,7 +343,13 @@ def test_recording_and_prompt_from_confirmed_scenario(calls):
 
     asyncio.run(record())
     [item] = client.get(root + "/history").json()
-    assert item["transcript_id"] is None
+    # The deferred opening line is part of the transcript once spoken.
+    assert [
+        turn["text"] for turn in client.get(root + "/history/" + item["transcript_id"]).json()
+    ] == [
+        "Hablemos en español.",
+        "Good morning.",
+    ]
     audio = item["audio"]
     assert audio["expires_at"] - audio["created_at"] == 604800
     path = root + "/audio/" + audio["id"]
@@ -336,6 +363,7 @@ def test_recording_and_prompt_from_confirmed_scenario(calls):
         client.get(path + "?download=true").headers["content-disposition"].startswith("attachment")
     )
     assert client.get(root + "/history/" + audio["id"]).status_code == 404
+    assert client.delete("/api/artifacts/" + item["transcript_id"]).status_code == 204
     prefs["audio"]["policy"] = "discard_after_call"
     assert client.put("/api/artifacts/preferences", json=prefs).status_code == 200
     assert coordinator.factory(MediaSession()).recording is None

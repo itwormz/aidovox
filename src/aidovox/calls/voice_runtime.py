@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
 from array import array
@@ -19,6 +20,8 @@ from aidovox.tasks.store import (
 from aidovox.telephony.audiosocket import MediaSession, resample_pcm16
 from aidovox.telephony.runtime import (
     DEFAULT_TTS_RATE,
+    DTMF_KEYS,
+    LINE_KINDS,
     MODEL_RATE,
     SAMPLE_RATE,
     CallRuntime,
@@ -62,8 +65,17 @@ SWITCH_TARGETS = {
     "Ukrainian": ("ukrainian", "украинск", "українськ", "ucraniano"),
     "Spanish": ("spanish", "испанск", "іспанськ", "espa"),
 }
+# Key presses allowed per call when no scenario sets its own IVR limit.
+KEYPAD_LIMIT = 3
+# A first answer this short is a person ("Hello?"), not a menu or a hold message.
+SHORT_ANSWER_MS = 1800
+PENDING_OPENING = (
+    'The opening line has not been spoken yet. If a person is speaking now, set "line": '
+    '"person" and leave "text" empty: the opening line is spoken for you.'
+)
 CONTACT_PATTERN = re.compile(r"[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}|(?<!\w)\+?\d(?:[ ().-]*\d){6,}(?!\w)")
 DetectorFactory.seed = 0
+logger = logging.getLogger("uvicorn.error")
 
 
 def transcript_language(text: str) -> str | None:
@@ -117,7 +129,12 @@ class VoiceCallRuntime:
         self.prompts = (
             dialogue.prompts if dialogue else load_prompts(getattr(voice, "db", None), account_id)
         )
+        self.keypad_limit = dialogue.keypad_limit if dialogue else KEYPAD_LIMIT
         self.system_prompt = system_prompt or self.prompts.fallback
+        if dialogue is None:
+            keypad = self.prompts.keypad(self.keypad_limit, [])
+            self.system_prompt = "\n".join(p for p in (self.system_prompt, keypad) if p)
+        self.hold = dialogue.task.conversation.hold if dialogue else None
         self.max_seconds = max_seconds
         self.history_limit = history_limit
         self.on_turn = on_turn
@@ -126,6 +143,7 @@ class VoiceCallRuntime:
     def factory(self, _session: MediaSession, **call) -> CallRuntime:
         """Build the call loop; ``call`` carries extra ``CallRuntime`` options."""
         history: list[dict[str, str]] = []
+        presses = 0
         policy = self.language_policy
         mode = policy.when_other_language if policy else "ask_and_switch"
         initial = (
@@ -148,6 +166,7 @@ class VoiceCallRuntime:
             return self.voice.transcribe(self.account_id, wav)
 
         def reply(text: str) -> SpokenReply:
+            nonlocal presses
             requested = requested_language(text)
             if requested and requested != runtime.language and mode == "end_call":
                 code = next(k for k, v in LANGUAGE_NAMES.items() if v == runtime.language)
@@ -157,29 +176,61 @@ class VoiceCallRuntime:
             reply_language = runtime.language
             history.append({"role": "user", "content": text})
             del history[: -self.history_limit]
+            opening = runtime.greeting if runtime.greeting_pending else None
+            if opening and runtime.last_utterance_ms < SHORT_ANSWER_MS:
+                # A short "Hello?" is a person: open without asking the model.
+                history.append({"role": "assistant", "content": opening})
+                return SpokenReply(opening, line="person")
             prompt = self.prompts.compose(self.system_prompt, reply_language)
             messages = [{"role": "system", "content": prompt}, *history]
             for note in runtime.coach_notes:
                 messages.append(
                     {"role": "system", "content": self.prompts.coach.replace("{note}", note)}
                 )
+            if opening:
+                messages.append({"role": "system", "content": PENDING_OPENING})
             runtime.record_request(messages)
             answer = self.voice.chat(self.account_id, messages)
             end_call = False
+            keys = line = note = ""
             try:
                 decision = json.loads(answer)
             except ValueError:
                 decision = None
-            if isinstance(decision, dict) and isinstance(decision.get("text"), str):
-                answer = decision["text"].strip()
+            if isinstance(decision, dict) and ({"text", "dtmf", "line"} & decision.keys()):
+                text_value = decision.get("text")
+                answer = text_value.strip() if isinstance(text_value, str) else ""
                 end_call = bool(answer) and decision.get("end_call") is True
-            if self.guard is not None:
+                keys = self._keys(decision.get("dtmf"), presses)
+                presses += bool(keys)
+                line = decision.get("line") if decision.get("line") in LINE_KINDS else ""
+                note = decision.get("note") if isinstance(decision.get("note"), str) else ""
+            if opening and line == "person" and not keys:
+                answer, end_call = opening, False  # the configured opening is spoken verbatim
+            elif self.guard is not None:
                 answer = self.guard.apply(answer)
-            history.append({"role": "assistant", "content": answer})
-            return SpokenReply(answer, end_call)
+            if self.guard is not None:
+                note = self.guard.apply(note)
+            if keys:
+                content = json.dumps({"text": answer, "dtmf": keys}, ensure_ascii=False)
+                history.append({"role": "assistant", "content": content})
+            elif answer:
+                history.append({"role": "assistant", "content": answer})
+            return SpokenReply(answer, end_call, keys, line, note.strip()[:500])
 
         def synthesize(text: str) -> array:
             return samples_from_pcm(self.voice.synthesize(self.account_id, text, "pcm"))
+
+        def translate(text: str, code: str) -> str:
+            language = LANGUAGE_NAMES[code]
+            if transcript_language(text) == language:
+                return text  # already readable: no billable request
+            instruction = self.prompts.translate.replace("{language}", language)
+            messages = [
+                {"role": "system", "content": instruction},
+                {"role": "user", "content": text},
+            ]
+            return self.voice.chat(self.account_id, messages)
 
         stream_method = getattr(self.voice, "synthesize_stream", None)
 
@@ -207,9 +258,29 @@ class VoiceCallRuntime:
             language=initial,
             languages=sorted(allowed),
             prompt=lambda language: self.prompts.compose(self.system_prompt, language),
+            translate=translate,
+            greet_on_answer=False,
+            max_hold_seconds=self.hold.max_hold_seconds if self.hold else 0,
+            hold_alert_seconds=self.hold.announce_to_human_after_seconds if self.hold else 0,
             **call,
         )
         return runtime
+
+    def _keys(self, value, presses: int) -> str:
+        """Accept a model's key presses only within the scenario's limits."""
+        if not isinstance(value, str) or not value.strip():
+            return ""
+        keys = value.strip()
+        if not DTMF_KEYS.fullmatch(keys):
+            logger.warning("Ignored malformed keypad input from the model")
+            return ""
+        if presses >= self.keypad_limit:
+            logger.warning("Ignored key presses beyond the scenario limit")
+            return ""
+        if self.guard is not None and self.guard.apply(keys) != keys:
+            logger.warning("Blocked key presses containing protected data")
+            return ""
+        return keys
 
 
 class RuntimeCoordinator:
@@ -343,15 +414,22 @@ class RuntimeCoordinator:
                 ttl = ISO_DURATION.validate_python(transcript.ttl).total_seconds()
 
             def save_text(turns: list[dict[str, str]]) -> None:
-                if voice_runtime.greeting:
-                    turns = [{"role": "agent", "text": voice_runtime.greeting}, *turns]
+                # The opening line is a turn once spoken; a call that never reached
+                # a person has none.
                 if content != "full":
+
+                    def redact(value: str) -> str:
+                        return CONTACT_PATTERN.sub("[…]", guard.apply(value) if guard else value)
+
+                    # Long key sequences may be account or phone numbers.
                     turns = [
                         {
-                            "role": turn["role"],
-                            "text": CONTACT_PATTERN.sub(
-                                "[…]", guard.apply(turn["text"]) if guard else turn["text"]
-                            ),
+                            **turn,
+                            **{
+                                key: redact(turn[key])
+                                for key in ("text", "dtmf", "note")
+                                if key in turn
+                            },
                         }
                         for turn in turns
                     ]

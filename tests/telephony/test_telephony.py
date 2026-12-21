@@ -185,6 +185,8 @@ def test_ami_originate_hangup_and_playdtmf(telephony):
                     return
                 if fields.get("Action") == "Logoff":
                     return
+                if fields.get("Action") == "PlayDTMF":
+                    digits.append((fields["Channel"], fields["Digit"], fields["Duration"]))
                 writer.write(b"Response: Success\r\nMessage: accepted\r\n\r\n")
                 await writer.drain()
 
@@ -197,12 +199,19 @@ def test_ami_originate_hangup_and_playdtmf(telephony):
                 await service.originate("Local/s@test", "Milliwatt"),
                 await service.hangup("Local/s@test"),
                 await service.play_dtmf("Local/s@test", "5"),
+                await service.send_dtmf("call-id", "1#", gap=0),
             )
 
-    originate, hangup, dtmf = asyncio.run(scenario())
+    digits: list[tuple[str, str, str]] = []
+    originate, hangup, dtmf, _ = asyncio.run(scenario())
     assert originate["status"] == "Success"
     assert hangup["status"] == "Success"
     assert dtmf["status"] == "Success"
+    assert digits == [
+        ("Local/s@test", "5", "250"),
+        ("call-id", "1", "250"),
+        ("call-id", "#", "250"),
+    ]
 
 
 def test_sip_profile_is_write_only_and_registration_defaults(telephony):

@@ -84,7 +84,9 @@ def build_system_prompt(task: TaskDocument, prompts: Prompts = DEFAULTS) -> str:
         "redirects": str(task.conversation.off_topic.redirect_attempts),
         "hangup": "; ".join(task.safety.hangup_when),
     }
-    return prompts.base + "\n" + prompts.render(values)
+    ivr = task.conversation.ivr
+    keypad = prompts.keypad(ivr.max_navigation_attempts, ivr.preferred_departments)
+    return "\n".join(part for part in (prompts.base, prompts.render(values), keypad) if part)
 
 
 @dataclass(frozen=True)
@@ -102,3 +104,7 @@ class TaskDialogue:
     @property
     def system_prompt(self) -> str:
         return build_system_prompt(self.task, self.prompts)
+
+    @property
+    def keypad_limit(self) -> int:
+        return self.task.conversation.ivr.max_navigation_attempts
