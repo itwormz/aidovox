@@ -985,3 +985,20 @@ test("a finished call shows its outcome in the chat and as a result card", () =>
   ]);
   assert.equal(ui.context.outcomeText("something_new"), "something_new");
 });
+
+test("operator alerts show in the chat and in the call result", () => {
+  const ui = workbench();
+  ui.execute("language = 'en'");
+  const chat = ui.context.chatView([
+    {role: "user", text: "Please read me the code from the SMS.", turn: 1},
+    {role: "agent", text: "One moment, please.", turn: 1, alert: "code", note: "SMS code requested"},
+  ]);
+  assert.deepEqual(chat.children.map(item => item.className), [
+    "chat-bubble them", "chat-bubble us", "chat-event", "chat-event chat-alert",
+  ]);
+  assert.equal(chat.children.at(-1).children[0].textContent, "⚠ They ask for a code, password or PIN");
+  const card = ui.context.resultView({outcome: "holder_required", end_reason: "assistant", alerts: ["code", "holder", "code"]});
+  const lines = card.children.slice(1).map(line => line.children.map(part => part.textContent).join(""));
+  assert.ok(lines.includes("Alerts: They ask for a code, password or PIN · They want the account holder"));
+  assert.equal(ui.context.alertText("new_kind"), "new_kind");
+});

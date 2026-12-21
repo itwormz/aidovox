@@ -100,7 +100,9 @@ const messages = {
     end_assistant: "помощник", end_operator: "оператор", end_hangup: "другая сторона",
     end_hold_limit: "лимит ожидания", end_time_limit: "лимит длительности",
     result_case_number: "Номер обращения", result_staff_name: "Сотрудник", result_next_step: "Следующий шаг",
-    result_deadline: "Срок", result_offers: "Предложения", result_survey: "Оценка качества", result_hours: "Часы работы", holdAlert: "Долго ждём на линии — проверьте звонок.",
+    result_deadline: "Срок", result_offers: "Предложения", result_survey: "Оценка качества", result_hours: "Часы работы", callAlerts: "Сигналы",
+    alert_code: "Просят код, пароль или PIN", alert_holder: "Просят владельца договора",
+    alert_ai_refused: "Не хотят говорить с ИИ", alert_question: "Вопрос, на который ответить можете только вы", holdAlert: "Долго ждём на линии — проверьте звонок.",
     deleteTranscript: "Удалить расшифровку", confirmDeleteTranscript: "Удалить расшифровку этого звонка?",
     saved: "Версия сохранена. Выполните проверку заново.", valid: "Сценарий проверен. Можно открыть preflight.", invalid: "Исправьте указанные поля.",
     unsaved: "Есть несохранённые изменения. Сначала сохраните их.", error: "Действие не выполнено", lost: "Соединение потеряно. Автоматическая повторная проверка состояния…",
@@ -282,7 +284,9 @@ const messages = {
     end_assistant: "assistant", end_operator: "operator", end_hangup: "other side",
     end_hold_limit: "hold limit", end_time_limit: "length limit",
     result_case_number: "Case number", result_staff_name: "Staff member", result_next_step: "Next step",
-    result_deadline: "Deadline", result_offers: "Offers", result_survey: "Satisfaction survey", result_hours: "Business hours", holdAlert: "A long hold — check the call.",
+    result_deadline: "Deadline", result_offers: "Offers", result_survey: "Satisfaction survey", result_hours: "Business hours", callAlerts: "Alerts",
+    alert_code: "They ask for a code, password or PIN", alert_holder: "They want the account holder",
+    alert_ai_refused: "They refuse to talk to AI", alert_question: "A question only you can answer", holdAlert: "A long hold — check the call.",
     deleteTranscript: "Delete transcript", confirmDeleteTranscript: "Delete this call transcript?",
     saved: "Revision saved. Validate it again.", valid: "Scenario validated. Preflight review is available.", invalid: "Fix the listed fields.",
     unsaved: "There are unsaved changes. Save them first.", error: "Action failed", lost: "Connection lost. Retrying state refresh…",
@@ -1048,6 +1052,7 @@ function chatView(turns, { translation = "", partial = "" } = {}) {
     }
     if (turn.dtmf) add("chat-event", ["span", null, `⌨ ${t("keypadPressed")} ${turn.dtmf}`]);
     if (turn.note) add("chat-event", ["span", null, `📝 ${t("agentNote")}: ${turn.note}`]);
+    if (turn.alert) add("chat-event chat-alert", ["span", null, `⚠ ${alertText(turn.alert)}`]);
     if (turn.outcome) add("chat-event chat-outcome", ["span", null, `🏁 ${t("callOutcome")}: ${outcomeText(turn.outcome)}`]);
   }
   if (partial) add("chat-bubble them chat-partial", ["small", "chat-who", t("transcriptCallee")], ["div", null, `${partial}…`]);
@@ -1057,6 +1062,13 @@ function chatView(turns, { translation = "", partial = "" } = {}) {
 // Outcome codes come from the server; an unknown one is shown as is.
 function outcomeText(code) {
   const key = `outcome_${code}`;
+  const text = t(key);
+  return text === key ? String(code) : text;
+}
+
+// Moments when the assistant asks the person behind the call to step in.
+function alertText(code) {
+  const key = `alert_${code}`;
   const text = t(key);
   return text === key ? String(code) : text;
 }
@@ -1081,6 +1093,7 @@ function resultView(summary) {
   const reason = t(`end_${summary.end_reason}`);
   if (summary.end_reason) summaryLine(box, t("endReason"), reason === `end_${summary.end_reason}` ? summary.end_reason : reason);
   if (summary.seconds) summaryLine(box, t("callLength"), `${Math.floor(summary.seconds / 60)}:${String(summary.seconds % 60).padStart(2, "0")}`);
+  if (summary.alerts?.length) summaryLine(box, t("callAlerts"), [...new Set(summary.alerts)].map(alertText));
   for (const [key, value] of Object.entries(summary.result || {})) {
     const label = t(`result_${key}`);
     summaryLine(box, label === `result_${key}` ? key : label, typeof value === "boolean" ? (value ? "✓" : "✗") : value);

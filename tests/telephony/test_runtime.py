@@ -774,3 +774,49 @@ def test_voice_call_runtime_only_hangs_up_silently_on_a_survey():
     runtime = VoiceCallRuntime(KeypadVoice(replies), "account").factory(None)
     assert runtime.reply("Anything else?").end_call is False
     assert runtime.reply("Please rate us from 1 to 5.").end_call is True
+
+
+def test_operator_alerts_reach_the_status_the_transcript_and_the_summary():
+    voice = KeypadVoice(
+        [
+            json.dumps(
+                {
+                    "text": "One moment, please.",
+                    "line": "person",
+                    "alert": "code",
+                    "note": "They ask for the SMS code.",
+                }
+            ),
+            json.dumps({"text": "", "line": "hold", "alert": "made_up"}),
+            json.dumps({"text": "", "line": "person", "alert": "holder"}),
+        ]
+    )
+    runtime = VoiceCallRuntime(voice, "account").factory(None)
+    runtime.start()
+    assert runtime.status()["alert"] is None
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    alert = runtime.status()["alert"]
+    assert alert["code"] == "code" and alert["seq"] == 1
+    assert alert["note"] == "They ask for the SMS code."
+    assert runtime.turns[-1]["alert"] == "code"
+    runtime.poll()
+    runtime._echo_until = 0
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    # An unknown code is ignored; the previous alert stays.
+    assert runtime.status()["alert"]["seq"] == 1 and "alert" not in runtime.turns[-1]
+    runtime.poll()
+    runtime._echo_until = 0
+    runtime.push(to_bytes(speech(20) + silence(40)))
+    # A silent reply with an alert is still recorded for the operator.
+    assert runtime.turns[-1] == {"role": "agent", "text": "", "turn": 2, "alert": "holder"}
+    assert runtime.status()["alert"]["code"] == "holder"
+    assert runtime.summary()["alerts"] == ["code", "holder"]
+
+
+def test_malformed_codes_in_the_model_reply_are_ignored():
+    reply = json.dumps(
+        {"text": "One moment.", "alert": [], "outcome": {"x": 1}, "line": ["person"]}
+    )
+    runtime = VoiceCallRuntime(KeypadVoice([reply]), "account").factory(None)
+    spoken = runtime.reply("Hello?")
+    assert (spoken.text, spoken.alert, spoken.outcome, spoken.line) == ("One moment.", "", "", "")

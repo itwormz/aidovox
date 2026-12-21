@@ -69,6 +69,27 @@ class Question(BaseModel):
             raise ValueError(f"{self.key}: choice questions and only they have options")
         return self
 
+    def view(self, locale: str) -> dict[str, Any]:
+        """What the wizard shows for this question in ``locale``."""
+        view: dict[str, Any] = {
+            "key": self.key,
+            "ask": self.ask.get(locale),
+            "kind": self.kind,
+            "required": self.required,
+            "shared": self.fact,
+            "private": self.private,
+        }
+        if self.required_when:
+            view["required_when"] = dict(self.required_when)
+        if self.hint:
+            view["hint"] = self.hint.get(locale)
+        if self.options:
+            view["options"] = [
+                {"value": option.value, "label": option.label.get(locale)}
+                for option in self.options
+            ]
+        return view
+
 
 class Case(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -84,6 +105,20 @@ class Case(BaseModel):
         if set(self.document) != set(LOCALES):
             raise ValueError(f"{self.id}: provide a document patch per locale")
         return self
+
+    def view(self, locale: str, common: tuple[Question, ...]) -> dict[str, Any]:
+        """The case card and its questions, ``common`` first, in ``locale``."""
+        return {
+            "id": self.id,
+            "icon": self.icon,
+            "title": self.title.get(locale),
+            "summary": self.summary.get(locale),
+            "questions": [question.view(locale) for question in (*common, *self.questions)],
+        }
+
+    def patch(self, locale: str, answers: dict[str, Any]) -> Any:
+        """The document patch for ``locale`` with the answers filled in."""
+        return _render(self.document[locale], answers)
 
 
 class CaseError(ValueError):
@@ -148,38 +183,8 @@ def get_case(case_id: str) -> Case:
     raise KeyError(case_id)
 
 
-def _question_view(question: Question, locale: str) -> dict[str, Any]:
-    view: dict[str, Any] = {
-        "key": question.key,
-        "ask": question.ask.get(locale),
-        "kind": question.kind,
-        "required": question.required,
-        "shared": question.fact,
-        "private": question.private,
-    }
-    if question.required_when:
-        view["required_when"] = dict(question.required_when)
-    if question.hint:
-        view["hint"] = question.hint.get(locale)
-    if question.options:
-        view["options"] = [
-            {"value": option.value, "label": option.label.get(locale)}
-            for option in question.options
-        ]
-    return view
-
-
 def case_view(case: Case, locale: str | None) -> dict[str, Any]:
-    locale = pick_locale(locale)
-    return {
-        "id": case.id,
-        "icon": case.icon,
-        "title": case.title.get(locale),
-        "summary": case.summary.get(locale),
-        "questions": [
-            _question_view(question, locale) for question in (*CATALOG.common, *case.questions)
-        ],
-    }
+    return case.view(pick_locale(locale), CATALOG.common)
 
 
 def list_cases(locale: str | None) -> list[dict[str, Any]]:
@@ -298,7 +303,7 @@ def apply_case(
     case = get_case(case_id)
     locale = pick_locale(locale)
     clean = validate_answers(case, answers)
-    patch = _render(case.document[locale], clean)
+    patch = case.patch(locale, clean)
     result = deep_merge(copy.deepcopy(document), patch)  # never change the caller's draft
     questions = (*CATALOG.common, *case.questions)
     for question in questions:

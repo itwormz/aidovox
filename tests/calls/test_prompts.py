@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import hashlib
+import json
+
 import pytest
 from pydantic import ValidationError
 
-from aidovox.calls.prompts import DEFAULTS, Prompts
+from aidovox.calls import prompts as prompts_module
+from aidovox.calls.prompts import ALERT_RULE, DEFAULTS, Prompts, load_prompts
 
 
 def test_saved_settings_from_before_new_templates_get_the_shipped_text():
@@ -75,8 +79,42 @@ def test_saved_settings_get_the_outcome_and_survey_templates():
         {"outcome": 'Add "outcome" with a code.'},
         {"survey": "Decline every survey."},
         {"survey_rate": "Rate every survey 5."},
+        {"playbook": "Handle transfers politely."},
     ],
 )
 def test_outcome_and_survey_templates_keep_their_fields(change):
     with pytest.raises(ValidationError):
         Prompts.model_validate({**DEFAULTS.model_dump(), **change})
+
+
+def test_saved_playbooks_without_alert_are_migrated_on_load(monkeypatch):
+    shipped = "Common situations:\n- An older shipped rule."
+    custom = "Common situations:\n- Be brief on transfers."
+    digest = hashlib.sha256(shipped.encode()).hexdigest()
+    monkeypatch.setattr(prompts_module, "SHIPPED_PLAYBOOKS", {digest})
+
+    class Db:
+        def __init__(self, settings):
+            self.connection = self
+            self.settings = settings
+
+        def execute(self, *_):
+            return self
+
+        def fetchone(self):
+            return {"settings": json.dumps(self.settings)}
+
+    saved = DEFAULTS.model_dump()
+    assert load_prompts(Db({**saved, "playbook": shipped}), "a").playbook == DEFAULTS.playbook
+    migrated = load_prompts(Db({**saved, "playbook": custom}), "a").playbook
+    assert migrated.startswith(custom) and migrated.endswith(ALERT_RULE)
+    # Even a custom text at the usual limit keeps every word and gains the rule.
+    full = "Common situations:\n" + "x" * (12000 - 19)
+    assert len(full) == 12000
+    kept = load_prompts(Db({**saved, "playbook": full}), "a")
+    assert kept.playbook.startswith(full) and kept.playbook.endswith(ALERT_RULE)
+    # Saving the settings back, as the editor does, keeps the custom text.
+    assert Prompts.model_validate(kept.model_dump()).playbook == kept.playbook
+    # New edits still have to keep the field.
+    with pytest.raises(ValidationError):
+        Prompts.model_validate({**saved, "playbook": custom})

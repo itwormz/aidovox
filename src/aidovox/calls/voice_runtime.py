@@ -19,6 +19,7 @@ from aidovox.tasks.store import (
 )
 from aidovox.telephony.audiosocket import MediaSession, resample_pcm16
 from aidovox.telephony.runtime import (
+    ALERTS,
     DEFAULT_TTS_RATE,
     DTMF_KEYS,
     LINE_KINDS,
@@ -99,6 +100,11 @@ def requested_language(text: str) -> str | None:
     return next(
         language for language, prefixes in SWITCH_TARGETS.items() if target.startswith(prefixes)
     )
+
+
+def _pick(value: object, known: set[str]) -> str:
+    """A known code from the model's reply; anything else, lists included, is ignored."""
+    return value if isinstance(value, str) and value in known else ""
 
 
 def clean_result(value, redact=lambda text: text) -> dict[str, object]:
@@ -224,7 +230,7 @@ class VoiceCallRuntime:
             runtime.record_request(messages)
             answer = self.voice.chat(self.account_id, messages)
             end_call = False
-            keys = line = note = outcome = ""
+            keys = line = note = outcome = alert = ""
             result: dict[str, object] = {}
             try:
                 decision = json.loads(answer)
@@ -233,7 +239,7 @@ class VoiceCallRuntime:
             if isinstance(decision, dict) and ({"text", "dtmf", "line"} & decision.keys()):
                 text_value = decision.get("text")
                 answer = text_value.strip() if isinstance(text_value, str) else ""
-                line = decision.get("line") if decision.get("line") in LINE_KINDS else ""
+                line = _pick(decision.get("line"), LINE_KINDS)
                 # Only a survey or a recording may be left without a goodbye.
                 end_call = decision.get("end_call") is True and (bool(answer) or line == "survey")
                 if line == "survey":
@@ -243,7 +249,8 @@ class VoiceCallRuntime:
                     keys = self._keys(decision.get("dtmf"), presses)
                     presses += bool(keys)
                 note = decision.get("note") if isinstance(decision.get("note"), str) else ""
-                outcome = decision.get("outcome") if decision.get("outcome") in OUTCOMES else ""
+                outcome = _pick(decision.get("outcome"), OUTCOMES)
+                alert = _pick(decision.get("alert"), ALERTS)
                 redact = self.guard.apply if self.guard is not None else lambda text: text
                 result = clean_result(decision.get("result"), redact)
             if opening and line == "person" and not keys:
@@ -257,7 +264,9 @@ class VoiceCallRuntime:
                 history.append({"role": "assistant", "content": content})
             elif answer:
                 history.append({"role": "assistant", "content": answer})
-            return SpokenReply(answer, end_call, keys, line, note.strip()[:500], outcome, result)
+            return SpokenReply(
+                answer, end_call, keys, line, note.strip()[:500], outcome, result, alert
+            )
 
         def synthesize(text: str) -> array:
             return samples_from_pcm(self.voice.synthesize(self.account_id, text, "pcm"))

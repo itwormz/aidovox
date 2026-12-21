@@ -35,6 +35,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
   and turns the answers into a scenario draft through `GET /api/cases` and
   `POST /api/cases/{id}/draft`; entered identifiers become shareable facts and
   private answers stay in private notes.
+- Operator alerts: the assistant asks the other side to hold and alerts you when
+  they ask for a one-time code, want the account holder, refuse to talk to AI or
+  ask something only you can answer. The live call shows the reason with Speak
+  yourself and Got it, plays two tones and, in a background tab, shows a system
+  notification; alerts are kept in the conversation and the call result.
 - Common situations template: before a transfer the assistant asks for the
   case number and a direct number and sums up the request for the next person;
   it looks for a human in menus without a fitting option and gives up on a
