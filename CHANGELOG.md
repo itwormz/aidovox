@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-21
+
 ### Added
 
 - Phone menus (IVR): the assistant presses keys (DTMF) within the scenario's
@@ -109,6 +111,7 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.2...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.3...dev
+[0.0.3]: https://github.com/itwormz/aidovox/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/itwormz/aidovox/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/itwormz/aidovox/releases/tag/v0.0.1
