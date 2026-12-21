@@ -1,0 +1,638 @@
+# Ready-made call cases: what the wizard asks and how the answers shape a draft.
+#
+# Every case starts with the common questions (where and whom to call). Answers go to:
+#   path: a document field;  fact: context.facts, which the assistant may name when asked;
+#   private: context.private_notes, for decisions only, never said aloud;
+#   (none): used only in {placeholders} below.
+# Strings in a document patch may use {question_key}. A list item whose placeholder has
+# no answer is left out; {"if": key, "item": ...} adds an item only when key is answered.
+# Choice options patch the document per locale: "set" replaces values, "add" appends to lists.
+# A list item that is only a "lines" placeholder becomes one item per line.
+# required_when makes a question required when another answer has the given value.
+
+common:
+  - key: organization
+    path: target.organization
+    required: true
+    ask: {ru: "Куда звоним: организация, служба или человек?", en: "Who are we calling: company, office or person?"}
+  - key: phone_number
+    path: target.phone_number
+    kind: phone
+    required: true
+    ask: {ru: "Номер в международном формате (+код страны)", en: "Number in international format (+country code)"}
+    hint: {ru: "Проверьте номер: помощник позвонит именно туда.", en: "Check the number: this is exactly where the assistant calls."}
+  - key: contact
+    path: target.contact_name
+    ask: {ru: "К кому или в какой отдел обратиться, если есть", en: "A person or department to ask for, if any"}
+
+cases:
+  - id: appointment
+    icon: calendar
+    title: {ru: "Записаться или перенести запись", en: "Book or move an appointment"}
+    summary:
+      ru: "Врач, салон, автосервис, ветеринар: запись, перенос или отмена."
+      en: "Doctor, salon, car service, vet: book, move or cancel."
+    questions:
+      - key: action
+        kind: choice
+        required: true
+        ask: {ru: "Что сделать?", en: "What should be done?"}
+        options:
+          - value: book
+            label: {ru: "Записаться", en: "Book"}
+            ru: {set: {objective.primary: "Записаться: {service}"}}
+            en: {set: {objective.primary: "Book an appointment: {service}"}}
+          - value: reschedule
+            label: {ru: "Перенести запись", en: "Move the appointment"}
+            ru: {set: {objective.primary: "Перенести запись: {service}"}}
+            en: {set: {objective.primary: "Move the appointment: {service}"}}
+          - value: cancel
+            label: {ru: "Отменить запись", en: "Cancel the appointment"}
+            ru:
+              set: {objective.primary: "Отменить запись: {service}"}
+              add: {objective.success_criteria: ["Отмена подтверждена"]}
+            en:
+              set: {objective.primary: "Cancel the appointment: {service}"}
+              add: {objective.success_criteria: ["The cancellation is confirmed"]}
+      - key: service
+        required: true
+        ask: {ru: "К кому и на какую услугу?", en: "With whom and for what service?"}
+      - key: windows
+        required: true
+        ask: {ru: "Какие дни и время подходят?", en: "Which days and times suit you?"}
+        hint: {ru: "Например: будни после 17:00, не позже следующей пятницы.", en: "For example: weekdays after 5 pm, no later than next Friday."}
+      - key: current_booking
+        fact: true
+        ask: {ru: "Если запись уже есть — когда она (помощник назовёт, если спросят)", en: "If there is a booking, when is it (said when asked)"}
+      - key: reference
+        fact: true
+        ask: {ru: "Номер записи или карты клиента, если есть (назовёт, если спросят)", en: "Booking or client number, if any (said when asked)"}
+      - key: confirm
+        kind: choice
+        required: true
+        ask: {ru: "Можно ли сразу подтвердить подходящее время?", en: "May the assistant confirm a suitable time right away?"}
+        options:
+          - value: within_windows
+            label: {ru: "Да, если оно в моих окнах", en: "Yes, if it fits my times"}
+            ru: {add: {authority.allowed_actions: ["confirm_time_within_windows"]}}
+            en: {add: {authority.allowed_actions: ["confirm_time_within_windows"]}}
+          - value: ask_me
+            label: {ru: "Нет, только узнать варианты", en: "No, only collect the options"}
+            ru:
+              add:
+                authority.requires_approval: ["confirm_time"]
+                conversation.strategy: ["Не подтверждай время: запиши предложенные варианты и скажи, что перезвоним."]
+            en:
+              add:
+                authority.requires_approval: ["confirm_time"]
+                conversation.strategy: ["Do not confirm a time: note the offered options and say we will call back."]
+    document:
+      ru:
+        metadata: {title: "Запись · {organization}"}
+        identity: {target_relationship: {value: "клиент"}}
+        objective:
+          success_criteria: ["Подтверждены дата и время", "Известны адрес и что взять с собой"]
+          acceptable_outcomes: ["Получены свободные окна для выбора", "Назван следующий шаг"]
+        conversation:
+          strategy:
+            - "Подходящие дни и время: {windows}."
+            - "Если предлагают время вне этих окон, вежливо откажись и запиши предложенные варианты."
+            - "Повтори дату и время вслух перед завершением."
+          required_questions: ["Какой адрес и кабинет?", "Что нужно взять с собой?"]
+          ivr: {preferred_departments: ["запись", "регистратура"]}
+        authority:
+          allowed_actions: ["request_information"]
+          requires_approval: []
+          forbidden_actions: ["make_payment"]
+        output:
+          fields: {appointment_at: "string|null", location: "string|null", bring: "list[string]", offered_times: "list[string]"}
+      en:
+        metadata: {title: "Appointment · {organization}"}
+        identity: {target_relationship: {value: "client"}}
+        objective:
+          success_criteria: ["The date and time are confirmed", "The address and what to bring are known"]
+          acceptable_outcomes: ["Free times are collected to choose from", "The next step is named"]
+        conversation:
+          strategy:
+            - "Suitable days and times: {windows}."
+            - "If the offered time is outside these, decline politely and note the options."
+            - "Repeat the date and time aloud before ending."
+          required_questions: ["What is the address and room?", "What should be brought?"]
+          ivr: {preferred_departments: ["appointments", "reception"]}
+        authority:
+          allowed_actions: ["request_information"]
+          requires_approval: []
+          forbidden_actions: ["make_payment"]
+        output:
+          fields: {appointment_at: "string|null", location: "string|null", bring: "list[string]", offered_times: "list[string]"}
+
+  - id: price_check
+    icon: tag
+    title: {ru: "Узнать цену и наличие", en: "Ask about price and availability"}
+    summary:
+      ru: "Магазин, мастерская, химчистка: сколько стоит, есть ли и когда."
+      en: "Shop, workshop, dry cleaner: how much, in stock and when."
+    questions:
+      - key: item
+        required: true
+        ask: {ru: "Что именно: товар, услуга, модель, размер", en: "What exactly: product, service, model, size"}
+      - key: details
+        kind: lines
+        ask: {ru: "Что ещё уточнить (срок, гарантия, доставка) — по строке", en: "What else to ask (timing, warranty, delivery), one per line"}
+      - key: budget
+        private: true
+        ask: {ru: "Ориентир по цене — помощник его не называет", en: "Your price ceiling: the assistant never says it"}
+    document:
+      ru:
+        metadata: {title: "Цена · {organization}"}
+        objective:
+          primary: "Узнать цену и наличие: {item}"
+          success_criteria: ["Названа цена", "Понятно, есть ли в наличии и когда"]
+          acceptable_outcomes: ["Нет в наличии, но известен срок", "Цену сообщат позже — записан способ связи"]
+        conversation:
+          strategy:
+            - "Звонок короткий: спроси цену и наличие, личные данные не называй."
+            - "Ничего не заказывай и не резервируй."
+          required_questions: ["{details}"]
+        authority:
+          allowed_actions: ["request_information"]
+          requires_approval: ["reserve_item"]
+          forbidden_actions: ["make_payment", "place_order"]
+        output:
+          fields: {price: "string|null", available: "boolean|null", available_from: "string|null", conditions: "string|null"}
+      en:
+        metadata: {title: "Price · {organization}"}
+        objective:
+          primary: "Ask about price and availability: {item}"
+          success_criteria: ["The price is given", "It is clear whether it is available and when"]
+          acceptable_outcomes: ["Not in stock, but the date is known", "The price will follow: the contact way is noted"]
+        conversation:
+          strategy:
+            - "Keep it short: ask about price and availability and give no personal data."
+            - "Do not order or reserve anything."
+          required_questions: ["{details}"]
+        authority:
+          allowed_actions: ["request_information"]
+          requires_approval: ["reserve_item"]
+          forbidden_actions: ["make_payment", "place_order"]
+        output:
+          fields: {price: "string|null", available: "boolean|null", available_from: "string|null", conditions: "string|null"}
+
+  - id: order_status
+    icon: package
+    title: {ru: "Статус заказа или доставки", en: "Order or delivery status"}
+    summary:
+      ru: "Магазин или сервис по номеру заказа: статус, перенос доставки, отмена."
+      en: "Shop or service by order number: status, delivery rescheduling, cancelling."
+    questions:
+      - key: order_number
+        fact: true
+        required: true
+        ask: {ru: "Номер заказа (назовёт, если спросят)", en: "Order number (said when asked)"}
+      - key: want
+        kind: choice
+        required: true
+        ask: {ru: "Что нужно?", en: "What is needed?"}
+        options:
+          - value: status
+            label: {ru: "Узнать статус и срок", en: "Status and delivery date"}
+            ru: {set: {objective.primary: "Узнать статус заказа {order_number} и срок доставки"}}
+            en: {set: {objective.primary: "Find out the status of order {order_number} and the delivery date"}}
+          - value: reschedule
+            label: {ru: "Перенести доставку", en: "Reschedule the delivery"}
+            ru:
+              set: {objective.primary: "Перенести доставку заказа {order_number}"}
+              add:
+                authority.allowed_actions: ["reschedule_delivery_within_windows"]
+                objective.success_criteria: ["Новая дата доставки подтверждена"]
+            en:
+              set: {objective.primary: "Reschedule the delivery of order {order_number}"}
+              add:
+                authority.allowed_actions: ["reschedule_delivery_within_windows"]
+                objective.success_criteria: ["The new delivery date is confirmed"]
+          - value: cancel
+            label: {ru: "Отменить заказ", en: "Cancel the order"}
+            ru:
+              set: {objective.primary: "Отменить заказ {order_number}"}
+              add:
+                authority.allowed_actions: ["cancel_order"]
+                objective.success_criteria: ["Отмена подтверждена и известен срок возврата денег"]
+            en:
+              set: {objective.primary: "Cancel order {order_number}"}
+              add:
+                authority.allowed_actions: ["cancel_order"]
+                objective.success_criteria: ["The cancellation is confirmed with the refund date"]
+      - key: windows
+        required_when: {want: reschedule}
+        ask: {ru: "Если переносим — когда удобно принять доставку", en: "If rescheduling, when the delivery suits you"}
+    document:
+      ru:
+        metadata: {title: "Заказ {order_number} · {organization}"}
+        identity: {target_relationship: {value: "покупатель"}}
+        objective:
+          success_criteria: ["Известны статус и срок"]
+          acceptable_outcomes: ["Открыто обращение с номером", "Назван следующий шаг"]
+        conversation:
+          strategy:
+            - "Удобное время доставки: {windows}."
+            - "Если меню просит ввести номер заказа, введи его кнопками."
+          ivr: {preferred_departments: ["статус заказа", "доставка"]}
+        authority:
+          allowed_actions: ["request_information", "open_case"]
+          requires_approval: []
+          forbidden_actions: ["make_payment"]
+        output:
+          fields: {status: "string|null", eta: "string|null", refund_due: "string|null"}
+      en:
+        metadata: {title: "Order {order_number} · {organization}"}
+        identity: {target_relationship: {value: "customer"}}
+        objective:
+          success_criteria: ["The status and date are known"]
+          acceptable_outcomes: ["A case is opened with a number", "The next step is named"]
+        conversation:
+          strategy:
+            - "Suitable delivery times: {windows}."
+            - "If the menu asks for the order number, key it in."
+          ivr: {preferred_departments: ["order status", "delivery"]}
+        authority:
+          allowed_actions: ["request_information", "open_case"]
+          requires_approval: []
+          forbidden_actions: ["make_payment"]
+        output:
+          fields: {status: "string|null", eta: "string|null", refund_due: "string|null"}
+
+  - id: parcel_tracking
+    icon: truck
+    title: {ru: "Где посылка по трек-номеру", en: "Track a parcel"}
+    summary:
+      ru: "Служба доставки или магазин: где отправление, когда привезут, почему задержка."
+      en: "Delivery company or shop: where the parcel is, when it arrives, why it is late."
+    questions:
+      - key: tracking
+        fact: true
+        required: true
+        ask: {ru: "Трек-номер (назовёт, если спросят)", en: "Tracking number (said when asked)"}
+        hint:
+          ru: "Помощник продиктует его по символам. Буквы кнопками не ввести: в таком меню он попросит оператора."
+          en: "The assistant spells it out. Letters cannot be keyed in: in such a menu it asks for an agent."
+      - key: who
+        kind: choice
+        required: true
+        ask: {ru: "Кому звоним?", en: "Who are we calling?"}
+        options:
+          - value: carrier
+            label: {ru: "Службе доставки", en: "The delivery company"}
+            ru:
+              set: {identity.target_relationship.value: "получатель"}
+              add: {conversation.ivr.preferred_departments: ["отслеживание", "статус отправления"]}
+            en:
+              set: {identity.target_relationship.value: "recipient"}
+              add: {conversation.ivr.preferred_departments: ["tracking", "parcel status"]}
+          - value: shop
+            label: {ru: "Магазину-отправителю", en: "The shop that sent it"}
+            ru:
+              set: {identity.target_relationship.value: "покупатель"}
+              add:
+                conversation.ivr.preferred_departments: ["доставка", "статус заказа"]
+                conversation.strategy: ["Если магазин отсылает в службу доставки, узнай её название, телефон и номер отправления у неё."]
+            en:
+              set: {identity.target_relationship.value: "customer"}
+              add:
+                conversation.ivr.preferred_departments: ["delivery", "order status"]
+                conversation.strategy: ["If the shop refers you to the carrier, note its name, phone and its own tracking number."]
+      - key: problem
+        kind: choice
+        required: true
+        ask: {ru: "Что с посылкой?", en: "What is the situation?"}
+        options:
+          - value: where
+            label: {ru: "Узнать, где она и когда привезут", en: "Where it is and when it arrives"}
+          - value: stuck
+            label: {ru: "Давно не двигается или срок прошёл", en: "Stuck or overdue"}
+            ru:
+              add:
+                authority.allowed_actions: ["open_case"]
+                objective.success_criteria: ["Названа причина задержки или открыт розыск с номером обращения"]
+                conversation.strategy: ["Статус давно не меняется: спроси причину и попроси проверить отправление. Если его не найти — попроси открыть розыск и запиши номер обращения."]
+            en:
+              add:
+                authority.allowed_actions: ["open_case"]
+                objective.success_criteria: ["The reason for the delay is given or a trace is opened with a case number"]
+                conversation.strategy: ["The status has not changed for a while: ask why and ask them to check. If it cannot be found, ask to open a trace and note the case number."]
+          - value: not_received
+            label: {ru: "Отмечена врученной, но я её не получал(а)", en: "Marked delivered but not received"}
+            ru:
+              add:
+                authority.allowed_actions: ["open_case"]
+                authority.forbidden_actions: ["confirm_receipt"]
+                objective.success_criteria: ["Известны время, место и получатель вручения", "Открыта претензия с номером обращения"]
+                conversation.strategy: ["Отправление отмечено врученным, но не получено: попроси данные о вручении (когда, где, кому) и открой претензию. Не подтверждай получение."]
+            en:
+              add:
+                authority.allowed_actions: ["open_case"]
+                authority.forbidden_actions: ["confirm_receipt"]
+                objective.success_criteria: ["The time, place and receiver of the delivery are known", "A claim is opened with a case number"]
+                conversation.strategy: ["It is marked delivered but was not received: ask for the delivery details (when, where, to whom) and open a claim. Never confirm receipt."]
+      - key: recipient
+        fact: true
+        ask: {ru: "Имя получателя (назовёт, если спросят)", en: "Recipient name (said when asked)"}
+      - key: sent
+        fact: true
+        ask: {ru: "Когда отправлено или какой последний статус, если знаете", en: "When it was sent or the last status, if known"}
+    document:
+      ru:
+        metadata: {title: "Посылка {tracking} · {organization}"}
+        objective:
+          primary: "Узнать, где отправление {tracking} и когда его доставят"
+          success_criteria: ["Известны текущий статус и где сейчас отправление", "Назван срок доставки"]
+          acceptable_outcomes: ["Открыто обращение с номером", "Назван следующий шаг или куда обратиться"]
+        conversation:
+          strategy:
+            - "Диктуй трек-номер по символам, буквы — по одной, и повтори, если переспросят."
+            - "Если меню просит ввести номер кнопками, а в нём есть буквы, попроси соединить с оператором."
+            - "Ничего не переадресовывай и не оплачивай: доставку на другой адрес и платное хранение записывай как предложения."
+          required_questions: ["Где сейчас отправление?", "Когда доставят или до какого дня хранится в пункте выдачи?"]
+        authority:
+          allowed_actions: ["request_information"]
+          requires_approval: ["redirect_delivery"]
+          forbidden_actions: ["make_payment"]
+        output:
+          fields: {status: "string|null", location: "string|null", eta: "string|null", pickup_point: "string|null", stored_until: "string|null", case_number: "string|null"}
+      en:
+        metadata: {title: "Parcel {tracking} · {organization}"}
+        objective:
+          primary: "Find out where parcel {tracking} is and when it arrives"
+          success_criteria: ["The current status and location are known", "The delivery date is given"]
+          acceptable_outcomes: ["A case is opened with a number", "The next step or whom to contact is named"]
+        conversation:
+          strategy:
+            - "Spell the tracking number one character at a time and repeat it if asked."
+            - "If the menu asks to key in the number and it has letters, ask for an agent."
+            - "Do not redirect or pay for anything: note redirection or paid storage as offers."
+          required_questions: ["Where is the parcel now?", "When will it arrive, or until when is it held at the pickup point?"]
+        authority:
+          allowed_actions: ["request_information"]
+          requires_approval: ["redirect_delivery"]
+          forbidden_actions: ["make_payment"]
+        output:
+          fields: {status: "string|null", location: "string|null", eta: "string|null", pickup_point: "string|null", stored_until: "string|null", case_number: "string|null"}
+
+  - id: tech_support
+    icon: wrench
+    title: {ru: "Сообщить о неисправности", en: "Report a fault"}
+    summary:
+      ru: "Интернет, связь, ТВ, коммунальные службы: заявка и визит мастера."
+      en: "Internet, phone, TV, utilities: a ticket and a technician visit."
+    questions:
+      - key: account
+        fact: true
+        required: true
+        ask: {ru: "Номер договора или лицевого счёта (назовёт, если спросят)", en: "Contract or account number (said when asked)"}
+      - key: address
+        fact: true
+        ask: {ru: "Адрес подключения (назовёт, если спросят)", en: "Service address (said when asked)"}
+      - key: problem
+        required: true
+        ask: {ru: "Что не работает и с какого времени?", en: "What does not work and since when?"}
+      - key: tried
+        kind: lines
+        ask: {ru: "Что уже пробовали — по строке", en: "What was already tried, one per line"}
+        hint: {ru: "Помощник скажет это, чтобы не проходить скрипт заново.", en: "The assistant says this to skip the basic script."}
+      - key: visit_windows
+        ask: {ru: "Когда удобен визит мастера", en: "When a technician visit suits you"}
+    document:
+      ru:
+        metadata: {title: "Неисправность · {organization}"}
+        identity: {target_relationship: {value: "абонент"}}
+        objective:
+          primary: "Сообщить о неисправности и получить номер заявки: {problem}"
+          success_criteria: ["Получен номер заявки", "Известен срок устранения или дата визита"]
+          acceptable_outcomes: ["Заявка открыта без срока", "Назван следующий шаг"]
+        conversation:
+          strategy:
+            - "Проблема: {problem}."
+            - "Уже пробовали: {tried}. Если предлагают это снова, скажи, что уже сделано."
+            - "Действия с оборудованием во время звонка выполнить нельзя: попроси открыть заявку."
+            - "Визит мастера подходит только в это время: {visit_windows}."
+          required_questions: ["Какой номер заявки?", "Когда устранят?"]
+          ivr: {preferred_departments: ["техподдержка", "неисправность"]}
+        authority:
+          allowed_actions: ["request_information", "open_ticket", {if: visit_windows, item: "schedule_visit_within_windows"}]
+          requires_approval: ["paid_visit"]
+          forbidden_actions: ["make_payment", "accept_new_contract"]
+        output:
+          fields: {ticket_number: "string|null", visit_at: "string|null", resolve_by: "string|null", compensation: "string|null"}
+      en:
+        metadata: {title: "Fault · {organization}"}
+        identity: {target_relationship: {value: "subscriber"}}
+        objective:
+          primary: "Report a fault and get a ticket number: {problem}"
+          success_criteria: ["A ticket number is received", "The fix date or visit date is known"]
+          acceptable_outcomes: ["A ticket is opened without a date", "The next step is named"]
+        conversation:
+          strategy:
+            - "The problem: {problem}."
+            - "Already tried: {tried}. If they suggest it again, say it is done."
+            - "Nobody can do anything with the equipment during the call: ask to open a ticket."
+            - "A technician visit only suits this time: {visit_windows}."
+          required_questions: ["What is the ticket number?", "When will it be fixed?"]
+          ivr: {preferred_departments: ["technical support", "faults"]}
+        authority:
+          allowed_actions: ["request_information", "open_ticket", {if: visit_windows, item: "schedule_visit_within_windows"}]
+          requires_approval: ["paid_visit"]
+          forbidden_actions: ["make_payment", "accept_new_contract"]
+        output:
+          fields: {ticket_number: "string|null", visit_at: "string|null", resolve_by: "string|null", compensation: "string|null"}
+
+  - id: cancel_service
+    icon: circle-x
+    title: {ru: "Отменить подписку или договор", en: "Cancel a subscription or contract"}
+    summary:
+      ru: "Связь, спортзал, сервисы: отмена с подтверждением, без лишних предложений."
+      en: "Phone, gym, services: a confirmed cancellation without extra offers."
+    questions:
+      - key: service
+        required: true
+        ask: {ru: "Что отменяем: услуга, тариф, подписка", en: "What to cancel: service, plan, subscription"}
+      - key: account
+        fact: true
+        required: true
+        ask: {ru: "Номер договора, лицевого счёта или e-mail аккаунта (назовёт, если спросят)", en: "Contract or account number, or the account e-mail (said when asked)"}
+      - key: effective
+        ask: {ru: "С какой даты отменить (пусто — как можно раньше)", en: "From which date (empty: as soon as possible)"}
+      - key: equipment
+        ask: {ru: "Есть ли оборудование, которое нужно вернуть", en: "Any equipment to return"}
+      - key: offers
+        kind: choice
+        required: true
+        ask: {ru: "Если предложат остаться на других условиях?", en: "If they offer better terms to stay?"}
+        options:
+          - value: decline
+            label: {ru: "Отказаться и отменить", en: "Decline and cancel"}
+            ru:
+              add:
+                conversation.strategy: ["Откажись от предложений остаться, запиши их и вернись к отмене."]
+                authority.forbidden_actions: ["accept_retention_offer"]
+            en:
+              add:
+                conversation.strategy: ["Decline offers to stay, note them and return to the cancellation."]
+                authority.forbidden_actions: ["accept_retention_offer"]
+          - value: accept_if
+            label: {ru: "Согласиться, если условие подходит", en: "Accept if it meets my condition"}
+            ru:
+              add:
+                conversation.strategy: ["Соглашайся остаться только на таких условиях: {offer_condition}. Иначе отменяй."]
+                authority.allowed_actions: ["accept_retention_offer_meeting_condition"]
+            en:
+              add:
+                conversation.strategy: ["Agree to stay only on these terms: {offer_condition}. Otherwise cancel."]
+                authority.allowed_actions: ["accept_retention_offer_meeting_condition"]
+          - value: ask_me
+            label: {ru: "Записать предложения и уточнить у меня", en: "Note the offers and ask me"}
+            ru:
+              add:
+                conversation.strategy: ["Если предлагают остаться, запиши условия, ничего не принимай и не отменяй: скажи, что перезвоним."]
+                authority.requires_approval: ["accept_retention_offer"]
+            en:
+              add:
+                conversation.strategy: ["If they offer terms to stay, note them, accept nothing, do not cancel yet and say we will call back."]
+                authority.requires_approval: ["accept_retention_offer"]
+      - key: offer_condition
+        required_when: {offers: accept_if}
+        ask: {ru: "Какое условие подойдёт вместо отмены (для варианта «согласиться»)", en: "Which terms would do instead of cancelling (for “accept”)"}
+    document:
+      ru:
+        metadata: {title: "Отмена · {organization}"}
+        identity: {target_relationship: {value: "клиент"}}
+        objective:
+          primary: "Отменить: {service}"
+          success_criteria: ["Отмена подтверждена", "Известны дата окончания и номер подтверждения", "Известны остаточные платежи"]
+          acceptable_outcomes: ["Названы канал и шаги, если по телефону отменить нельзя", "Предложения остаться записаны для решения"]
+        conversation:
+          strategy:
+            - "Цель — отмена. Повторяй её спокойно и вежливо, если разговор уходит в сторону."
+            - "Дата отмены: {effective}."
+            - "Оборудование: {equipment}. Узнай, как и куда его вернуть."
+            - "Если отменить можно только онлайн или письменно, запиши канал, адрес и сроки."
+          required_questions: ["Какой номер подтверждения отмены?", "Будут ли ещё списания?"]
+          ivr: {preferred_departments: ["расторжение договора", "отмена", "оператор"]}
+        authority:
+          allowed_actions: ["request_information", "cancel_service", "request_written_confirmation"]
+          requires_approval: []
+          forbidden_actions: ["make_payment", "accept_new_contract"]
+        output:
+          fields: {cancellation_confirmed: "boolean|null", effective_at: "string|null", confirmation_number: "string|null", final_charges: "string|null", retention_offers: "list[string]"}
+      en:
+        metadata: {title: "Cancellation · {organization}"}
+        identity: {target_relationship: {value: "customer"}}
+        objective:
+          primary: "Cancel: {service}"
+          success_criteria: ["The cancellation is confirmed", "The end date and confirmation number are known", "Remaining charges are known"]
+          acceptable_outcomes: ["The channel and steps are known if the phone cannot cancel", "Offers to stay are noted for a decision"]
+        conversation:
+          strategy:
+            - "The goal is cancelling. Restate it calmly and politely whenever the talk drifts."
+            - "Cancellation date: {effective}."
+            - "Equipment: {equipment}. Ask how and where to return it."
+            - "If only online or written cancellation is possible, note the channel, address and deadlines."
+          required_questions: ["What is the cancellation confirmation number?", "Will there be any further charges?"]
+          ivr: {preferred_departments: ["cancellation", "account closure", "operator"]}
+        authority:
+          allowed_actions: ["request_information", "cancel_service", "request_written_confirmation"]
+          requires_approval: []
+          forbidden_actions: ["make_payment", "accept_new_contract"]
+        output:
+          fields: {cancellation_confirmed: "boolean|null", effective_at: "string|null", confirmation_number: "string|null", final_charges: "string|null", retention_offers: "list[string]"}
+
+  - id: lower_bill
+    icon: trending-down
+    title: {ru: "Снизить счёт или сменить тариф", en: "Lower a bill or change the plan"}
+    summary:
+      ru: "Связь, интернет, страховка: скидка, другой тариф, лучшие условия."
+      en: "Phone, internet, insurance: a discount, another plan, better terms."
+    questions:
+      - key: service
+        required: true
+        ask: {ru: "Какая услуга и тариф сейчас", en: "Which service and current plan"}
+      - key: account
+        fact: true
+        required: true
+        ask: {ru: "Номер договора или лицевого счёта (назовёт, если спросят)", en: "Contract or account number (said when asked)"}
+      - key: current_price
+        fact: true
+        ask: {ru: "Сколько платите сейчас (можно назвать)", en: "What you pay now (may be said)"}
+      - key: target
+        required: true
+        ask: {ru: "Какая цена или какие условия вас устроят", en: "Which price or terms would do"}
+      - key: competitor
+        fact: true
+        ask: {ru: "Предложения конкурентов, которые можно упомянуть", en: "Competitor offers that may be mentioned"}
+      - key: leaving
+        kind: choice
+        required: true
+        ask: {ru: "Можно ли сказать, что вы готовы уйти?", en: "May the assistant say you are ready to leave?"}
+        options:
+          - value: say
+            label: {ru: "Да, это правда", en: "Yes, it is true"}
+            ru: {add: {conversation.strategy: ["Можно сказать, что клиент готов перейти к другому оператору."]}}
+            en: {add: {conversation.strategy: ["You may say the customer is ready to switch providers."]}}
+          - value: keep
+            label: {ru: "Нет, не говорить", en: "No, do not say it"}
+            ru: {add: {conversation.strategy: ["Не говори, что клиент собирается уйти."]}}
+            en: {add: {conversation.strategy: ["Do not say the customer plans to leave."]}}
+      - key: commitment
+        kind: choice
+        required: true
+        ask: {ru: "Новый обязательный срок договора", en: "A new minimum contract term"}
+        options:
+          - value: none
+            label: {ru: "Не соглашаться", en: "Do not agree"}
+            ru: {add: {authority.forbidden_actions: ["accept_minimum_term"]}}
+            en: {add: {authority.forbidden_actions: ["accept_minimum_term"]}}
+          - value: ask_me
+            label: {ru: "Уточнить у меня", en: "Ask me"}
+            ru: {add: {authority.requires_approval: ["accept_minimum_term"]}}
+            en: {add: {authority.requires_approval: ["accept_minimum_term"]}}
+    document:
+      ru:
+        metadata: {title: "Снижение счёта · {organization}"}
+        identity: {target_relationship: {value: "клиент"}}
+        objective:
+          primary: "Снизить стоимость: {service}"
+          success_criteria: ["Согласованы новая цена или условия не хуже цели", "Известна дата начала"]
+          acceptable_outcomes: ["Получены предложения для решения", "Назван следующий шаг"]
+        conversation:
+          strategy:
+            - "Устраивает: {target}. Соглашайся только на условия не хуже."
+            - "Сейчас клиент платит: {current_price}."
+            - "Можно упомянуть: {competitor}."
+            - "Перед согласием повтори цену, срок действия и дату начала."
+          required_questions: ["С какой даты действует новая цена?", "Есть ли обязательный срок?"]
+          ivr: {preferred_departments: ["тарифы", "удержание", "оператор"]}
+        authority:
+          allowed_actions: ["request_information", "accept_offer_meeting_target"]
+          requires_approval: ["accept_offer_below_target"]
+          forbidden_actions: ["make_payment", "buy_additional_services"]
+        output:
+          fields: {new_price: "string|null", starts_at: "string|null", commitment_months: "string|null", offers: "list[string]"}
+      en:
+        metadata: {title: "Lower bill · {organization}"}
+        identity: {target_relationship: {value: "customer"}}
+        objective:
+          primary: "Lower the cost: {service}"
+          success_criteria: ["A new price or terms at least as good as the target are agreed", "The start date is known"]
+          acceptable_outcomes: ["Offers are collected for a decision", "The next step is named"]
+        conversation:
+          strategy:
+            - "Acceptable: {target}. Agree only to terms at least this good."
+            - "The customer pays now: {current_price}."
+            - "You may mention: {competitor}."
+            - "Before agreeing, repeat the price, how long it lasts and the start date."
+          required_questions: ["From when does the new price apply?", "Is there a minimum term?"]
+          ivr: {preferred_departments: ["plans", "retention", "operator"]}
+        authority:
+          allowed_actions: ["request_information", "accept_offer_meeting_target"]
+          requires_approval: ["accept_offer_below_target"]
+          forbidden_actions: ["make_payment", "buy_additional_services"]
+        output:
+          fields: {new_price: "string|null", starts_at: "string|null", commitment_months: "string|null", offers: "list[string]"}

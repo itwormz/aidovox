@@ -23,6 +23,7 @@ send a hint, pause the call, resume it or end it.
 ## ✨ Features
 
 - 📝 **Call scenario**: whom to call, what to achieve, what may be shared and promised.
+- 🧭 **Ready-made cases**: pick why you are calling, answer a few questions and get a draft.
 - ✅ **Review before calling**: you see the final plan and confirm every call.
 - 🎙️ **Live conversation**: speech recognition, model reply and speech synthesis in real time.
 - 🕹️ **Control during the call**: hint, pause, resume, press phone keys and end the call.
@@ -193,9 +194,14 @@ timeout of `60`. Enter the model ID and the OpenRouter key, then press
 
 ## 📞 Calls
 
-**Calls** shows upcoming tasks, drafts and history. Create a call from
-scratch or from a saved scenario: set the recipient, the goal, an E.164 number
-and the outbound line. Save the scenario and run the review. On the review
+**Calls** shows upcoming tasks, drafts and history. **New call** starts with
+ready-made cases: an appointment, price and availability, an order, a parcel by
+tracking number, a fault, cancelling a service and lowering a bill. Pick one and
+answer its questions; the draft opens in the editor with the goal, strategy,
+permissions and result fields filled in. Numbers you enter (order, account,
+tracking) become facts the assistant names only when asked; a price ceiling
+stays in private notes. You can also start from scratch or from a saved
+scenario: set the recipient, the goal, an E.164 number and the outbound line. Save the scenario and run the review. On the review
 screen, mark the version as reviewed, press **Call** and confirm the recipient
 and the cost at the provider's rates. You can cancel dialing; after the answer
 you can pause, send hints and end the call. A repeat needs a new review.

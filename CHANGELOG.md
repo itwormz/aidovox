@@ -30,6 +30,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
   deadline, offers and the scenario's result fields. A call that ends without
   one gets the reason it stopped: the other side hung up, the operator stopped
   it, or a hold or length limit. History shows the outcome and a result card.
+- A catalog of ready-made call cases (appointment, price check, order status,
+  parcel tracking, fault report, cancellation, lower bill). Each case lists the questions to ask
+  and turns the answers into a scenario draft through `GET /api/cases` and
+  `POST /api/cases/{id}/draft`; entered identifiers become shareable facts and
+  private answers stay in private notes.
+- New call starts with a case wizard: pick a case, answer its questions and the
+  draft opens in the editor; required answers and wrong numbers are marked next
+  to the question. Starting from scratch is still one click away.
 - Satisfaction surveys after the call are recognised; the scenario chooses
   whether to decline them (the default) or rate honestly by the outcome.
 
