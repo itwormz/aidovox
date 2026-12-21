@@ -355,6 +355,15 @@ def build_calls_router() -> APIRouter:
             if runtime is not None and runtime.send_dtmf is None:
                 raise HTTPException(status_code=409, detail={"code": "keypad_unavailable"})
         registry = request.app.state.runtime_registry
+        if body.action == "takeover" and body.text == "on":
+            # Only a page whose live connection the server knows owns the microphone may
+            # take over: if that connection drops, its close hands the call back.
+            runtime = registry.get(key)
+            if runtime is None:
+                raise HTTPException(status_code=404, detail={"code": "call_not_found"})
+            if not runtime.set_takeover(True, require_owner=True):
+                raise HTTPException(status_code=409, detail={"code": "microphone_not_connected"})
+            return {"key": key, "action": body.action}
         # Handing back waits for the operator's last phrase to be transcribed.
         try:
             done = await asyncio.to_thread(registry.control, key, body.action, body.text)
@@ -390,28 +399,24 @@ def build_calls_router() -> APIRouter:
             while (frame := await listener.get()) is not None:
                 await websocket.send_bytes(frame)
 
-        connection = object()  # who holds the operator's microphone, see runtime.mic_owner
+        connection = object()  # this page's token as the microphone owner
 
         async def receive() -> None:
             while True:
                 message = await websocket.receive()
                 if message["type"] == "websocket.disconnect":
                     return
-                # The page says when its microphone starts and stops for a takeover.
+                # The page says when its microphone starts and stops for a takeover; the
+                # page waits for "mic:owner" before it asks to take over.
                 if message.get("text") == "mic:on":
-                    runtime.mic_owner = connection
-                elif (
-                    message.get("text") == "mic:off"
-                    and runtime.mic_owner is connection
-                    and not runtime.takeover
-                ):
-                    # During a takeover the owner stays until the hand-back completes:
-                    # a tab closing in between must still release it.
-                    runtime.mic_owner = None
+                    runtime.claim_microphone(connection)
+                    await websocket.send_text("mic:owner")
+                elif message.get("text") == "mic:off":
+                    runtime.drop_microphone(connection)
                 data = message.get("bytes")
                 if data and len(data) <= MAX_MICROPHONE_CHUNK:
-                    if runtime.takeover and runtime.mic_owner is None:
-                        runtime.mic_owner = connection
+                    if runtime.takeover:
+                        runtime.claim_microphone(connection, only_unowned=True)
                     runtime.speak_operator(data)
 
         tasks = [asyncio.create_task(send()), asyncio.create_task(receive())]
@@ -423,12 +428,7 @@ def build_calls_router() -> APIRouter:
             runtime.unlisten(listener)
             # A closed tab cannot hand back: release the takeover it held, or the call
             # would stay silent with nobody left to speak. Another operator's stays.
-            owner = runtime.mic_owner
-            if owner is connection:
-                runtime.mic_owner = None
-            if runtime.takeover and (
-                owner is connection or (owner is None and not runtime.listeners)
-            ):
+            if runtime.disconnect(connection):
                 # Not awaited: a closing socket may cancel this handler, the release must
                 # still happen. Hand-back may wait for transcription, so off the loop.
                 threading.Thread(target=runtime.set_takeover, args=(False,), daemon=True).start()

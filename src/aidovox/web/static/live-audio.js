@@ -14,6 +14,8 @@ const LiveAudio = (() => {
   let playhead = [0, 0];
   let mic = null;
   let starting = null; // the microphone startup in progress, shared by every caller
+  let owners = []; // waiting for the server to confirm this connection owns the microphone
+  const OWNER_WAIT_MS = 5000;
   let changed = () => {};
 
   function play(side, frame) {
@@ -49,6 +51,10 @@ const LiveAudio = (() => {
     socket = own;
     own.binaryType = "arraybuffer";
     own.onmessage = ({ data }) => {
+      if (data === "mic:owner") {
+        owners.splice(0).forEach((waiter) => waiter.resolve());
+        return;
+      }
       if (!(data instanceof ArrayBuffer) || data.byteLength < 3) return;
       const bytes = new Uint8Array(data);
       play(bytes[0] ? 1 : 0, bytes.subarray(1));
@@ -56,6 +62,7 @@ const LiveAudio = (() => {
     own.onclose = () => {
       // A socket replaced by a newer listen() must not stop its successor.
       if (socket === own) stop();
+      owners.filter((waiter) => waiter.own === own).forEach((waiter) => waiter.reject(new Error("not_listening")));
     };
     changed();
   }
@@ -124,6 +131,21 @@ const LiveAudio = (() => {
   }
 
   // Tell the server about the microphone; a socket still connecting sends it once open.
+  // The server's "mic:owner": only then may the page ask to take over, so a connection
+  // that fails before it opens never leaves a takeover nobody can hand back.
+  function confirmOwner(own) {
+    return new Promise((resolve, reject) => {
+      const done = (settle) => (value) => {
+        clearTimeout(timer);
+        owners = owners.filter((item) => item !== waiter);
+        settle(value);
+      };
+      const waiter = { own, resolve: done(resolve), reject: done(reject) };
+      const timer = setTimeout(() => waiter.reject(new Error("not_listening")), OWNER_WAIT_MS);
+      owners.push(waiter);
+    });
+  }
+
   function announce(text) {
     const own = socket;
     if (own?.readyState === WebSocket.OPEN) own.send(text);
@@ -151,15 +173,21 @@ const LiveAudio = (() => {
     if (!socket || !context) throw new Error("not_listening");
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("microphone_unavailable");
     const attempt = { promise: null, parts: {}, cancelled: false };
+    const owned = confirmOwner(socket);
+    owned.catch(() => {}); // reported through the startup below
     announce("mic:on"); // this connection holds the takeover from now on
-    attempt.promise = capture(socket, context, attempt)
-      .then((parts) => {
+    attempt.promise = Promise.all([capture(socket, context, attempt), owned])
+      .then(([parts]) => {
         if (starting !== attempt) {
           release(parts); // handed back or stopped while the microphone started
-          return;
+          throw cancelled();
         }
         mic = parts;
         changed();
+      })
+      .catch((error) => {
+        release(attempt.parts); // no owner confirmed or no microphone: nothing stays open
+        throw error;
       })
       .finally(() => {
         if (starting === attempt) starting = null;

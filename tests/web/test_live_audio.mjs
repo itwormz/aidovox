@@ -6,7 +6,7 @@ import vm from "node:vm";
 const source = readFileSync(new URL("../../src/aidovox/web/static/live-audio.js", import.meta.url), "utf8");
 
 // Just enough of the browser audio stack to drive LiveAudio.
-function browser({ failModule = false, holdModule = false, connecting = false } = {}) {
+function browser({ failModule = false, holdModule = false, connecting = false, ackOwner = true } = {}) {
   const sockets = [];
   const tracks = [];
   const pending = [];
@@ -35,6 +35,8 @@ function browser({ failModule = false, holdModule = false, connecting = false } 
     }
     send(data) {
       this.sent.push(data);
+      // The server confirms the microphone owner.
+      if (data === "mic:on" && ackOwner) queueMicrotask(() => this.onmessage({ data: "mic:owner" }));
     }
     close() {
       this.readyState = 3;
@@ -64,6 +66,9 @@ function browser({ failModule = false, holdModule = false, connecting = false } 
       port = {};
     },
     location: { protocol: "http:", host: "example.test" },
+    setTimeout,
+    clearTimeout,
+    queueMicrotask,
     URL,
     navigator: {
       mediaDevices: {
@@ -153,8 +158,21 @@ test("a microphone started before the socket opens is announced once it does", a
   await audio.listen("call-1");
   const starting = audio.talk(true);
   await grant();
-  await starting;
   assert.deepEqual(sockets[0].sent, []);
+  assert.equal(audio.talking, false); // still waiting for the server to confirm the owner
   sockets[0].open();
+  await starting;
   assert.deepEqual(sockets[0].sent, ["mic:on"]);
+  assert.equal(audio.talking, true);
+});
+
+test("a socket that fails before opening never confirms a takeover", async () => {
+  const { audio, sockets, tracks, grant } = browser({ connecting: true, ackOwner: false });
+  await audio.listen("call-1");
+  const starting = assert.rejects(audio.talk(true), /not_listening/);
+  await grant();
+  sockets[0].onclose(); // the connection fails before it opens
+  await starting;
+  assert.equal(tracks[0].stopped, true);
+  assert.equal(audio.talking, false);
 });

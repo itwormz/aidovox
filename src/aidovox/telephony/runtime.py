@@ -566,18 +566,43 @@ class CallRuntime:
             listener.put_nowait(None)
         self.listeners.clear()
 
-    def set_takeover(self, active: bool) -> None:
+    # A live connection owns the operator's microphone; the web layer passes an opaque token.
+    def claim_microphone(self, connection: object, *, only_unowned: bool = False) -> None:
+        with self._lock:
+            if not only_unowned or self.mic_owner is None:
+                self.mic_owner = connection
+
+    def drop_microphone(self, connection: object) -> None:
+        """The page stopped its microphone; during a takeover the hand-back clears it."""
+        with self._lock:
+            if self.mic_owner is connection and not self.takeover:
+                self.mic_owner = None
+
+    def disconnect(self, connection: object) -> bool:
+        """A live connection closed; True when the takeover it held must be handed back."""
+        with self._lock:
+            owner = self.mic_owner
+            if owner is connection:
+                self.mic_owner = None
+            return self.takeover and (owner is connection or (owner is None and not self.listeners))
+
+    def set_takeover(self, active: bool, *, require_owner: bool = False) -> bool:
         """Hand the call to the operator's microphone, or back to the assistant.
 
-        Handing back may wait for speech recognition: call it off the event loop.
+        ``require_owner``: start only while a live connection owns the microphone; a
+        connection that closes clears it under the same lock. Returns whether the call is
+        now in the requested state. Handing back may wait for speech recognition: call it
+        off the event loop.
         """
         if active == self.takeover:
-            return
+            return True
         if active:
-            self.greeting_pending = False
-            self._operator_segmenter = SpeechSegmenter(rate=self.sample_rate)
-            self._operator_carry = b""
             with self._lock:
+                if require_owner and self.mic_owner is None:
+                    return False
+                self.greeting_pending = False
+                self._operator_segmenter = SpeechSegmenter(rate=self.sample_rate)
+                self._operator_carry = b""
                 self._epoch += 1
                 self.takeover = True
                 self._outgoing.clear()
@@ -587,7 +612,7 @@ class CallRuntime:
                     self._ending, self.end_reason = False, ""
                 if self._keypad_job is not None:
                     self._keypad_job.stop()
-            return
+            return True
         # The operator's last phrase belongs to the dialogue before the assistant resumes.
         for thread in self._operator_notes:
             thread.join(OPERATOR_NOTE_SECONDS)
@@ -602,6 +627,7 @@ class CallRuntime:
             self._pending_metrics = None
         if any(turn["role"] == "operator" for turn in self.turns):
             self.coach("The operator spoke with the other side directly; continue from there.")
+        return True
 
     def speak_operator(self, pcm_8k: bytes) -> None:
         """Queue operator microphone audio (8 kHz PCM16) for the other side."""
