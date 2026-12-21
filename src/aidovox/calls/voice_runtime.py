@@ -23,6 +23,7 @@ from aidovox.telephony.runtime import (
     DTMF_KEYS,
     LINE_KINDS,
     MODEL_RATE,
+    OUTCOMES,
     SAMPLE_RATE,
     CallRuntime,
     Recording,
@@ -67,6 +68,9 @@ SWITCH_TARGETS = {
 }
 # Key presses allowed per call when no scenario sets its own IVR limit.
 KEYPAD_LIMIT = 3
+# Rating surveys may take a few presses on top of the menu limit.
+SURVEY_PRESSES = 5
+RESULT_KEY = re.compile(r"[a-z][a-z0-9_]{0,39}")
 # A first answer this short is a person ("Hello?"), not a menu or a hold message.
 SHORT_ANSWER_MS = 1800
 PENDING_OPENING = (
@@ -95,6 +99,33 @@ def requested_language(text: str) -> str | None:
     return next(
         language for language, prefixes in SWITCH_TARGETS.items() if target.startswith(prefixes)
     )
+
+
+def clean_result(value, redact=lambda text: text) -> dict[str, object]:
+    """Keep the short named values a model reports about the call; drop anything else."""
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, object] = {}
+    for key, item in list(value.items())[:20]:
+        if not isinstance(key, str) or not RESULT_KEY.fullmatch(key) or item is None:
+            continue
+        if isinstance(item, bool):
+            result[key] = item
+        elif isinstance(item, int | float | str):
+            text = str(item).strip()[:300]
+            if text:
+                result[key] = redact(text)
+        elif isinstance(item, list):
+            items = [
+                redact(str(entry).strip()[:200])
+                for entry in item[:10]
+                if isinstance(entry, int | float | str)
+                and not isinstance(entry, bool)
+                and str(entry).strip()
+            ]
+            if items:
+                result[key] = items
+    return result
 
 
 def samples_from_pcm(payload: bytes) -> array:
@@ -133,7 +164,8 @@ class VoiceCallRuntime:
         self.system_prompt = system_prompt or self.prompts.fallback
         if dialogue is None:
             keypad = self.prompts.keypad(self.keypad_limit, [])
-            self.system_prompt = "\n".join(p for p in (self.system_prompt, keypad) if p)
+            report = self.prompts.report({})
+            self.system_prompt = "\n".join(p for p in (self.system_prompt, keypad, report) if p)
         self.hold = dialogue.task.conversation.hold if dialogue else None
         self.max_seconds = max_seconds
         self.history_limit = history_limit
@@ -143,7 +175,7 @@ class VoiceCallRuntime:
     def factory(self, _session: MediaSession, **call) -> CallRuntime:
         """Build the call loop; ``call`` carries extra ``CallRuntime`` options."""
         history: list[dict[str, str]] = []
-        presses = 0
+        presses = survey_presses = 0
         policy = self.language_policy
         mode = policy.when_other_language if policy else "ask_and_switch"
         initial = (
@@ -166,7 +198,7 @@ class VoiceCallRuntime:
             return self.voice.transcribe(self.account_id, wav)
 
         def reply(text: str) -> SpokenReply:
-            nonlocal presses
+            nonlocal presses, survey_presses
             requested = requested_language(text)
             if requested and requested != runtime.language and mode == "end_call":
                 code = next(k for k, v in LANGUAGE_NAMES.items() if v == runtime.language)
@@ -192,7 +224,8 @@ class VoiceCallRuntime:
             runtime.record_request(messages)
             answer = self.voice.chat(self.account_id, messages)
             end_call = False
-            keys = line = note = ""
+            keys = line = note = outcome = ""
+            result: dict[str, object] = {}
             try:
                 decision = json.loads(answer)
             except ValueError:
@@ -200,11 +233,19 @@ class VoiceCallRuntime:
             if isinstance(decision, dict) and ({"text", "dtmf", "line"} & decision.keys()):
                 text_value = decision.get("text")
                 answer = text_value.strip() if isinstance(text_value, str) else ""
-                end_call = bool(answer) and decision.get("end_call") is True
-                keys = self._keys(decision.get("dtmf"), presses)
-                presses += bool(keys)
                 line = decision.get("line") if decision.get("line") in LINE_KINDS else ""
+                # Only a survey or a recording may be left without a goodbye.
+                end_call = decision.get("end_call") is True and (bool(answer) or line == "survey")
+                if line == "survey":
+                    keys = self._keys(decision.get("dtmf"), survey_presses, SURVEY_PRESSES)
+                    survey_presses += bool(keys)
+                else:
+                    keys = self._keys(decision.get("dtmf"), presses)
+                    presses += bool(keys)
                 note = decision.get("note") if isinstance(decision.get("note"), str) else ""
+                outcome = decision.get("outcome") if decision.get("outcome") in OUTCOMES else ""
+                redact = self.guard.apply if self.guard is not None else lambda text: text
+                result = clean_result(decision.get("result"), redact)
             if opening and line == "person" and not keys:
                 answer, end_call = opening, False  # the configured opening is spoken verbatim
             elif self.guard is not None:
@@ -216,7 +257,7 @@ class VoiceCallRuntime:
                 history.append({"role": "assistant", "content": content})
             elif answer:
                 history.append({"role": "assistant", "content": answer})
-            return SpokenReply(answer, end_call, keys, line, note.strip()[:500])
+            return SpokenReply(answer, end_call, keys, line, note.strip()[:500], outcome, result)
 
         def synthesize(text: str) -> array:
             return samples_from_pcm(self.voice.synthesize(self.account_id, text, "pcm"))
@@ -272,7 +313,7 @@ class VoiceCallRuntime:
         )
         return runtime
 
-    def _keys(self, value, presses: int) -> str:
+    def _keys(self, value, presses: int, limit: int | None = None) -> str:
         """Accept a model's key presses only within the scenario's limits."""
         if not isinstance(value, str) or not value.strip():
             return ""
@@ -280,7 +321,7 @@ class VoiceCallRuntime:
         if not DTMF_KEYS.fullmatch(keys):
             logger.warning("Ignored malformed keypad input from the model")
             return ""
-        if presses >= self.keypad_limit:
+        if presses >= (self.keypad_limit if limit is None else limit):
             logger.warning("Ignored key presses beyond the scenario limit")
             return ""
         if self.guard is not None and self.guard.apply(keys) != keys:
@@ -450,6 +491,38 @@ class RuntimeCoordinator:
                     task_id=task_id,
                 )
 
+        # The outcome follows the scenario's result rule, otherwise the transcript default.
+        outcome_rule = retention.result if retention else transcript
+        save_result = None
+        if self.artifacts and outcome_rule and outcome_rule.policy != "discard_after_call":
+
+            def save_result(summary: dict) -> None:
+                # Result values are already filtered by the disclosure guard; case and
+                # phone numbers stay readable because they are what the call was for.
+                record = dict(summary)
+                if outcome_rule.content == "metadata_only":
+                    record.pop("result", None)
+                self.artifacts.store(
+                    self.account_id,
+                    "call_result",
+                    json.dumps(record, ensure_ascii=False).encode(),
+                    outcome_rule.policy,
+                    ISO_DURATION.validate_python(outcome_rule.ttl).total_seconds()
+                    if outcome_rule.policy == "duration"
+                    else None,
+                    outcome_rule.content or "redacted",
+                    session_id=session_id,
+                    task_id=task_id,
+                )
+
+        def finish_call(turns: list[dict[str, str]], summary: dict) -> None:
+            try:
+                if save_result:
+                    save_result(summary)
+            finally:
+                if save_text and turns:
+                    save_text(turns)
+
         audio = (
             retention.audio if retention else defaults.audio.effective(True) if defaults else None
         )
@@ -464,11 +537,11 @@ class RuntimeCoordinator:
                 session,
                 description=description,
                 metric_context=metric_context,
-                on_finish=save_text,
+                on_finish=finish_call,
             )
         recording = Recording(voice_runtime.max_seconds)
 
-        def finish(turns):
+        def finish(turns, summary):
             try:
                 if recording.incoming or recording.outgoing:
                     seconds = (
@@ -486,8 +559,7 @@ class RuntimeCoordinator:
                         task_id=task_id,
                     )
             finally:
-                if save_text and turns:
-                    save_text(turns)
+                finish_call(turns, summary)
 
         return voice_runtime.factory(
             session,

@@ -86,7 +86,9 @@ def build_system_prompt(task: TaskDocument, prompts: Prompts = DEFAULTS) -> str:
     }
     ivr = task.conversation.ivr
     keypad = prompts.keypad(ivr.max_navigation_attempts, ivr.preferred_departments)
-    return "\n".join(part for part in (prompts.base, prompts.render(values), keypad) if part)
+    report = prompts.report(task.output.fields, task.conversation.survey.mode)
+    parts = (prompts.base, prompts.render(values), keypad, report)
+    return "\n".join(part for part in parts if part)
 
 
 @dataclass(frozen=True)

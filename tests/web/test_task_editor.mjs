@@ -235,3 +235,11 @@ test("followup chooses only configured email or text fact references without gra
   assert.throws(()=>editor.setFollowup(doc,'output.email',true,catalog));
   assert.equal(editor.setFollowup(next,'participants.caller.contact.email',false,catalog).written_followup.channels.length,0);
 });
+
+test("the survey choice is editable even in documents saved before it existed", () => {
+  const original = {conversation:{voicemail:{mode:"disabled"}}, retention:{mode:"inherit"}};
+  const changed = editor.patch(original, "conversation.survey.mode", "rate");
+  assert.equal(changed.conversation.survey.mode, "rate");
+  assert.equal(original.conversation.survey, undefined);
+  assert.throws(() => editor.patch(original, "conversation.survey.mode", "ignore"));
+});

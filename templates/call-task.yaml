@@ -163,6 +163,8 @@ conversation:
     announce_to_human_after_seconds: 600
   voicemail:
     mode: "disabled" # voicemail не входит в MVP
+  survey:
+    mode: "decline" # decline | rate — просьба оценить разговор после звонка
   retry:
     enabled: true
     retry_on: ["disconnected_during_hold"]

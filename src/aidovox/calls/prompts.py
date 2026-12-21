@@ -17,6 +17,9 @@ IVR_TOKENS = {"attempts", "departments"}
 IVR_DEFAULT = json.loads(SOURCE)["ivr"]
 TRANSLATE_DEFAULT = json.loads(SOURCE)["translate"]
 HOLD_DEFAULT = json.loads(SOURCE)["hold"]
+OUTCOME_DEFAULT = json.loads(SOURCE)["outcome"]
+SURVEY_DEFAULT = json.loads(SOURCE)["survey"]
+SURVEY_RATE_DEFAULT = json.loads(SOURCE)["survey_rate"]
 
 
 class Prompts(BaseModel):
@@ -29,6 +32,9 @@ class Prompts(BaseModel):
     turn: str
     ivr: str = Field(default=IVR_DEFAULT)
     hold: str = Field(default=HOLD_DEFAULT)
+    outcome: str = Field(default=OUTCOME_DEFAULT)
+    survey: str = Field(default=SURVEY_DEFAULT)
+    survey_rate: str = Field(default=SURVEY_RATE_DEFAULT)
     language: str
     coach: str
     translate: str = Field(default=TRANSLATE_DEFAULT)
@@ -54,6 +60,10 @@ class Prompts(BaseModel):
             raise ValueError("Keep dtmf and the keypad placeholders")
         if '"line"' not in self.hold or '"hold"' not in self.hold:
             raise ValueError('Keep the "line" and "hold" fields')
+        if '"outcome"' not in self.outcome or set(TOKEN.findall(self.outcome)) != {"fields"}:
+            raise ValueError('Keep "outcome" and the fields placeholder')
+        if any('"survey"' not in text for text in (self.survey, self.survey_rate)):
+            raise ValueError('Keep the "survey" field')
         return self
 
     def greeting(self, code: str) -> str:
@@ -75,6 +85,12 @@ class Prompts(BaseModel):
             return ""
         values = {"attempts": str(attempts), "departments": "; ".join(departments)}
         return self.render(values, self.ivr)
+
+    def report(self, fields: dict[str, str], survey: str = "decline") -> str:
+        """How the model reports the call's outcome and answers a rating request."""
+        values = {"fields": ", ".join(f'"{name}" ({kind})' for name, kind in fields.items())}
+        rating = self.survey_rate if survey == "rate" else self.survey
+        return "\n".join([self.render(values, self.outcome), rating])
 
     def compose(self, system: str, language: str) -> str:
         language_rule = self.language.replace("{language}", language)

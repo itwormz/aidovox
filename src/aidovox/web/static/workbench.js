@@ -87,7 +87,20 @@ const messages = {
     field: "Поле", amount: "Сумма для проверки лимита", currency: "Валюта", sendTurn: "Отправить реплику и проверить решение",
     result: "Результат прогона", resultHelp: "Это отчёт о проверенных ветках. Он не доказывает достижение цели настоящего звонка. У каждого важного значения есть собственный статус и ссылки на доказательства, если они собраны.",
     backTasks: "К сценариям", open: "Открыть", noTasks: "Сценариев пока нет.", taskRevision: "версия", taskConfirmed: "Готов к звонку", taskDraft: "Черновик", taskNoTarget: "Получатель не указан", noRuns: "История пока пуста.",
-    realCallTranscript: "Расшифровка звонка", transcriptCallee: "Собеседник", transcriptAgent: "AidoVox", keypadPressed: "Нажаты кнопки", keypad: "Кнопки телефона", agentNote: "Заметка помощника", transcriptOperator: "Вы (оператор)", microphone_denied: "Браузер не дал доступ к микрофону.", microphone_unavailable: "Микрофон недоступен в этом браузере.", lineIvr: "автоответчик", lineHold: "ожидание на линии", holdAlert: "Долго ждём на линии — проверьте звонок.",
+    realCallTranscript: "Расшифровка звонка", transcriptCallee: "Собеседник", transcriptAgent: "AidoVox", keypadPressed: "Нажаты кнопки", keypad: "Кнопки телефона", agentNote: "Заметка помощника", transcriptOperator: "Вы (оператор)", microphone_denied: "Браузер не дал доступ к микрофону.", microphone_unavailable: "Микрофон недоступен в этом браузере.", lineIvr: "автоответчик", lineHold: "ожидание на линии", lineSurvey: "опрос о качестве",
+    callResult: "Итог звонка", callOutcome: "Исход", endReason: "Как завершился", callLength: "Длительность",
+    outcome_resolved: "Решено", outcome_partially_resolved: "Решено частично", outcome_not_resolved: "Не решено",
+    outcome_callback_promised: "Обещали перезвонить", outcome_channel_required: "Нужен другой канал",
+    outcome_holder_required: "Нужен владелец договора", outcome_ai_refused: "Отказались говорить с ИИ",
+    outcome_voicemail: "Автоответчик или голосовая почта", outcome_closed: "Не работают сейчас",
+    outcome_ivr_failed: "Не прошли голосовое меню", outcome_wrong_number: "Не туда попали",
+    outcome_hold_limit: "Слишком долгое ожидание", outcome_time_limit: "Лимит длительности",
+    outcome_stopped: "Остановлен оператором", outcome_ended: "Завершён без итога",
+    outcome_hung_up: "Собеседник положил трубку", outcome_silent: "Никто не ответил",
+    end_assistant: "помощник", end_operator: "оператор", end_hangup: "другая сторона",
+    end_hold_limit: "лимит ожидания", end_time_limit: "лимит длительности",
+    result_case_number: "Номер обращения", result_staff_name: "Сотрудник", result_next_step: "Следующий шаг",
+    result_deadline: "Срок", result_offers: "Предложения", result_survey: "Оценка качества", holdAlert: "Долго ждём на линии — проверьте звонок.",
     deleteTranscript: "Удалить расшифровку", confirmDeleteTranscript: "Удалить расшифровку этого звонка?",
     saved: "Версия сохранена. Выполните проверку заново.", valid: "Сценарий проверен. Можно открыть preflight.", invalid: "Исправьте указанные поля.",
     unsaved: "Есть несохранённые изменения. Сначала сохраните их.", error: "Действие не выполнено", lost: "Соединение потеряно. Автоматическая повторная проверка состояния…",
@@ -256,7 +269,20 @@ const messages = {
     field: "Field", amount: "Amount to check against limit", currency: "Currency", sendTurn: "Submit message and check decision",
     result: "Simulation result", resultHelp: "This reports tested branches, not success in a real call. Each important value has its own status and links to evidence when collected.",
     backTasks: "Back to scenarios", open: "Open", noTasks: "No scenarios yet.", taskRevision: "revision", taskConfirmed: "Ready to call", taskDraft: "Draft", taskNoTarget: "No recipient yet", noRuns: "No calls or simulations yet.",
-    realCallTranscript: "Call transcript", transcriptCallee: "Callee", transcriptAgent: "AidoVox", keypadPressed: "Pressed keys", keypad: "Phone keypad", agentNote: "Assistant note", transcriptOperator: "You (operator)", microphone_denied: "The browser denied microphone access.", microphone_unavailable: "No microphone is available in this browser.", lineIvr: "automated menu", lineHold: "on hold", holdAlert: "A long hold — check the call.",
+    realCallTranscript: "Call transcript", transcriptCallee: "Callee", transcriptAgent: "AidoVox", keypadPressed: "Pressed keys", keypad: "Phone keypad", agentNote: "Assistant note", transcriptOperator: "You (operator)", microphone_denied: "The browser denied microphone access.", microphone_unavailable: "No microphone is available in this browser.", lineIvr: "automated menu", lineHold: "on hold", lineSurvey: "satisfaction survey",
+    callResult: "Call result", callOutcome: "Outcome", endReason: "Ended by", callLength: "Duration",
+    outcome_resolved: "Resolved", outcome_partially_resolved: "Partly resolved", outcome_not_resolved: "Not resolved",
+    outcome_callback_promised: "Callback promised", outcome_channel_required: "Another channel required",
+    outcome_holder_required: "Account holder required", outcome_ai_refused: "Refused to talk to AI",
+    outcome_voicemail: "Voicemail or answering machine", outcome_closed: "Closed now",
+    outcome_ivr_failed: "Phone menu dead end", outcome_wrong_number: "Wrong number",
+    outcome_hold_limit: "Hold took too long", outcome_time_limit: "Call length limit",
+    outcome_stopped: "Stopped by the operator", outcome_ended: "Ended without a result",
+    outcome_hung_up: "The other side hung up", outcome_silent: "Nobody answered",
+    end_assistant: "assistant", end_operator: "operator", end_hangup: "other side",
+    end_hold_limit: "hold limit", end_time_limit: "length limit",
+    result_case_number: "Case number", result_staff_name: "Staff member", result_next_step: "Next step",
+    result_deadline: "Deadline", result_offers: "Offers", result_survey: "Satisfaction survey", holdAlert: "A long hold — check the call.",
     deleteTranscript: "Delete transcript", confirmDeleteTranscript: "Delete this call transcript?",
     saved: "Revision saved. Validate it again.", valid: "Scenario validated. Preflight review is available.", invalid: "Fix the listed fields.",
     unsaved: "There are unsaved changes. Save them first.", error: "Action failed", lost: "Connection lost. Retrying state refresh…",
@@ -990,7 +1016,7 @@ function turnText(turn) {
 function speakerLabel(turn) {
   if (turn.role === "agent") return t("transcriptAgent");
   if (turn.role === "operator") return t("transcriptOperator");
-  const kind = {ivr: "lineIvr", hold: "lineHold"}[turn.line];
+  const kind = {ivr: "lineIvr", hold: "lineHold", survey: "lineSurvey"}[turn.line];
   return kind ? `${t("transcriptCallee")} · ${t(kind)}` : t("transcriptCallee");
 }
 
@@ -1013,7 +1039,7 @@ function chatView(turns, { translation = "", partial = "" } = {}) {
   for (const turn of turns) {
     if (turn.text) {
       const side = {user: "them", operator: "operator"}[turn.role] || "us";
-      const kind = ["ivr", "hold"].includes(turn.line) ? ` chat-${turn.line}` : "";
+      const kind = ["ivr", "hold", "survey"].includes(turn.line) ? ` chat-${turn.line}` : "";
       const parts = [["small", "chat-who", speakerLabel(turn)], ["div", null, turn.text]];
       const version = turn.translation;
       if (translation && version?.language === translation && version.text !== turn.text) parts.push(["div", "chat-translation", version.text]);
@@ -1021,9 +1047,44 @@ function chatView(turns, { translation = "", partial = "" } = {}) {
     }
     if (turn.dtmf) add("chat-event", ["span", null, `⌨ ${t("keypadPressed")} ${turn.dtmf}`]);
     if (turn.note) add("chat-event", ["span", null, `📝 ${t("agentNote")}: ${turn.note}`]);
+    if (turn.outcome) add("chat-event chat-outcome", ["span", null, `🏁 ${t("callOutcome")}: ${outcomeText(turn.outcome)}`]);
   }
   if (partial) add("chat-bubble them chat-partial", ["small", "chat-who", t("transcriptCallee")], ["div", null, `${partial}…`]);
   return log;
+}
+
+// Outcome codes come from the server; an unknown one is shown as is.
+function outcomeText(code) {
+  const key = `outcome_${code}`;
+  const text = t(key);
+  return text === key ? String(code) : text;
+}
+
+const OUTCOME_TONES = {
+  resolved: "ok", partially_resolved: "warn", callback_promised: "warn", channel_required: "warn",
+  holder_required: "warn", closed: "warn", not_resolved: "bad", ai_refused: "bad", voicemail: "bad",
+  ivr_failed: "bad", wrong_number: "bad", hold_limit: "bad", hung_up: "bad", silent: "bad",
+};
+
+// What a finished call achieved: outcome, how it ended and the values it reported.
+function resultView(summary) {
+  const box = document.createElement("section");
+  box.className = "call-result";
+  const heading = document.createElement("h3");
+  heading.textContent = t("callResult");
+  const badge = document.createElement("span");
+  badge.className = `badge ${OUTCOME_TONES[summary.outcome] || ""}`.trim();
+  badge.textContent = outcomeText(summary.outcome);
+  heading.append(badge);
+  box.append(heading);
+  const reason = t(`end_${summary.end_reason}`);
+  if (summary.end_reason) summaryLine(box, t("endReason"), reason === `end_${summary.end_reason}` ? summary.end_reason : reason);
+  if (summary.seconds) summaryLine(box, t("callLength"), `${Math.floor(summary.seconds / 60)}:${String(summary.seconds % 60).padStart(2, "0")}`);
+  for (const [key, value] of Object.entries(summary.result || {})) {
+    const label = t(`result_${key}`);
+    summaryLine(box, label === `result_${key}` ? key : label, typeof value === "boolean" ? (value ? "✓" : "✗") : value);
+  }
+  return box;
 }
 
 function summaryLine(parent, label, value) {
@@ -2469,6 +2530,7 @@ async function openCallTranscript(id,item) {
     await loadHistory();
   }, remove);
   $("call-transcript").replaceChildren();
+  if (item?.outcome) $("call-transcript").append(resultView(item.outcome));
   window.Workspace?.audio(item);
   if(id) $("call-transcript").append(heading,list,remove);
   $("call-transcript").scrollIntoView?.({block:"start"});
@@ -2486,7 +2548,7 @@ async function loadHistory() {
   $("call-transcript").replaceChildren();
   const items = [
     ...simulations.map(item => ({at: item.started_at, label: t(item.state), open: () => openCall(item.id)})),
-    ...calls.map(item => ({at: item.created_at, label: [item.title,item.audio?t("recorded"):t("realCallTranscript")].filter(Boolean).join(" · "), open: () => openCallTranscript(item.transcript_id,item)})),
+    ...calls.map(item => ({at: item.created_at, label: [item.title,item.outcome&&outcomeText(item.outcome.outcome),item.audio?t("recorded"):item.transcript_id&&t("realCallTranscript")].filter(Boolean).join(" · "), open: () => openCallTranscript(item.transcript_id,item)})),
   ].sort((a, b) => b.at - a.at);
   for (const item of items) {
     card(history, `${item.label} · ${new Date(item.at * 1000).toLocaleString(language)}`, item.open);

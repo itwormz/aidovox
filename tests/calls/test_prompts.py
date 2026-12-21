@@ -45,3 +45,36 @@ def test_line_rules_reach_every_call_prompt():
     assert saved.hold == DEFAULTS.hold
     with pytest.raises(ValidationError):
         Prompts.model_validate({**DEFAULTS.model_dump(), "hold": "Wait quietly on hold."})
+
+
+def test_outcome_rules_list_scenario_fields_only_when_there_are_some():
+    text = DEFAULTS.report({"refund": "string"})
+    assert '"outcome"' in text and text.count('"refund" (string)') == 1
+    assert "scenario fields" not in DEFAULTS.report({})
+    assert DEFAULTS.survey in DEFAULTS.report({})
+    assert DEFAULTS.survey_rate in DEFAULTS.report({}, "rate")
+
+
+def test_saved_settings_get_the_outcome_and_survey_templates():
+    saved = Prompts.model_validate(
+        DEFAULTS.model_dump(exclude={"outcome", "survey", "survey_rate"})
+    )
+    assert (saved.outcome, saved.survey, saved.survey_rate) == (
+        DEFAULTS.outcome,
+        DEFAULTS.survey,
+        DEFAULTS.survey_rate,
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"outcome": "Report how the call went: {fields}"},
+        {"outcome": 'Add "outcome" with a code.'},
+        {"survey": "Decline every survey."},
+        {"survey_rate": "Rate every survey 5."},
+    ],
+)
+def test_outcome_and_survey_templates_keep_their_fields(change):
+    with pytest.raises(ValidationError):
+        Prompts.model_validate({**DEFAULTS.model_dump(), **change})

@@ -591,6 +591,9 @@ window.Workspace = (() => {
       ["turn", "Формат и завершение", "Format and ending"],
       ["ivr", "Голосовое меню и кнопки", "Phone menus and keypad"],
       ["hold", "Кто на линии и ожидание", "Who answered and holds"],
+      ["outcome", "Исход и итог звонка", "Call outcome and result"],
+      ["survey", "Опрос о качестве: отказаться", "Satisfaction survey: decline"],
+      ["survey_rate", "Опрос о качестве: оценить", "Satisfaction survey: rate"],
       ["language", "Язык ответа", "Response language"],
       ["coach", "Подсказка оператора", "Operator note"],
       ["translate", "Перевод для оператора", "Operator translation"],
@@ -641,6 +644,9 @@ window.Workspace = (() => {
           ["turn", ["text", "end_call"]],
           ["ivr", ["dtmf", "{attempts}", "{departments}"]],
           ["hold", ['"line"', '"hold"']],
+          ["outcome", ['"outcome"', "{fields}"]],
+          ["survey", ['"survey"']],
+          ["survey_rate", ['"survey"']],
           ["language", ["{language}"]],
           ["coach", ["{note}"]],
           ["translate", ["{language}"]],
@@ -979,6 +985,7 @@ window.Workspace = (() => {
       drawDial(reply);
       await home();
     }, $("dial-now"));
+  let lastDial = null;
   function drawDial(dial) {
     const box = $("dial-strip");
     if (!dial) return;
@@ -1015,7 +1022,8 @@ window.Workspace = (() => {
             )
           : dial.state === "cancelled"
             ? tr("Вызов отменён", "Call cancelled")
-            : tr("Звонок завершён", "Call ended");
+            : tr("Звонок завершён", "Call ended") +
+              (dial.outcome ? " · " + outcomeText(dial.outcome) : "");
       box.replaceChildren(
         row(
           node("strong", label),
@@ -1094,7 +1102,10 @@ window.Workspace = (() => {
       $("live-strip").replaceChildren();
       if (live && !$("live-header").querySelector("p")) {
         $("live-header").replaceChildren(
-          info(tr("Звонок завершён", "Call ended")),
+          info(
+            tr("Звонок завершён", "Call ended") +
+              (lastDial?.outcome ? " · " + outcomeText(lastDial.outcome) : ""),
+          ),
           button(t("callHistory"), loadHistory),
         );
         $("live-policy").replaceChildren();
@@ -1112,7 +1123,10 @@ window.Workspace = (() => {
             ? tr("Проходим голосовое меню", "In a phone menu")
             : c.line === "hold"
               ? (c.hold_alert ? "⚠ " : "") + tr("Ждём на линии ", "On hold ") + fmt(c.hold_seconds)
-              : tr("Идёт разговор", "On a call")) +
+              : c.line === "survey"
+                ? tr("Опрос о качестве", "Satisfaction survey")
+                : tr("Идёт разговор", "On a call")) +
+      (c.outcome ? " · " + outcomeText(c.outcome) : "") +
       " · " +
       fmt(c.elapsed) +
       (c.recording ? tr(" · Идёт запись", " · Recording") : "");
@@ -1305,6 +1319,7 @@ window.Workspace = (() => {
           holdAlerted.add(c.key);
           note("holdAlert");
         }
+      lastDial = data.dial || lastDial;
       drawDial(data.dial);
       drawLive();
     } catch (error) {

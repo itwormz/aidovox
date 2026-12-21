@@ -114,7 +114,7 @@ def build_calls_router() -> APIRouter:
             )
         }
         for item in artifacts.list(principal.account_id):
-            if item["kind"] not in ("call_audio", "call_transcript") or (
+            if item["kind"] not in ("call_audio", "call_transcript", "call_result") or (
                 item["expires_at"] is not None and item["expires_at"] <= artifacts.clock()
             ):
                 continue
@@ -125,10 +125,19 @@ def build_calls_router() -> APIRouter:
                     "title": titles.get(item["task_id"]),
                     "audio": None,
                     "transcript_id": None,
+                    "outcome": None,
                 },
             )
             if item["kind"] == "call_audio":
                 group["audio"] = item
+            elif item["kind"] == "call_result":
+                try:
+                    summary = json.loads(
+                        artifacts.read(principal.account_id, item["id"], kind="call_result")
+                    )
+                except ValueError:  # expired or unreadable, including ArtifactError
+                    continue
+                group["outcome"] = {**summary, "id": item["id"]}
             else:
                 group.update(item)
                 group["transcript_id"] = item["id"]

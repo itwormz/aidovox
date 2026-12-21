@@ -377,6 +377,9 @@ def test_recording_and_prompt_from_confirmed_scenario(calls):
         "Hablemos en español.",
         "Good morning.",
     ]
+    # The other side hung up before the assistant reported an outcome.
+    assert item["outcome"]["outcome"] == "hung_up"
+    assert item["outcome"]["end_reason"] == "hangup" and item["outcome"]["turns"] == 1
     audio = item["audio"]
     assert audio["expires_at"] - audio["created_at"] == 604800
     path = root + "/audio/" + audio["id"]
@@ -398,7 +401,7 @@ def test_recording_and_prompt_from_confirmed_scenario(calls):
     app.state.artifacts.clock = lambda: audio["expires_at"] + 1
     assert client.get(path).status_code == 410
     assert client.get(root + "/history").json() == []
-    assert app.state.artifacts.sweep_expired() == 1
+    assert app.state.artifacts.sweep_expired() == 2  # the recording and the outcome
 
 
 def test_selected_scenario_survives_restart_and_stale_prompt_blocks_voice(calls):
@@ -464,3 +467,11 @@ def test_recording_history_groups_independent_artifacts(calls):
     assert client.delete("/api/artifacts/" + audio).status_code == 204
     assert client.get(path).json()[0]["audio"] is None
     assert client.get(path + "/" + text).status_code == 200
+    summary = {"outcome": "resolved", "end_reason": "assistant", "result": {"case_number": "7"}}
+    result = store("call_result", json.dumps(summary).encode())
+    assert client.get(path).json()[0]["outcome"] == {**summary, "id": result}
+    assert client.delete("/api/artifacts/" + text).status_code == 204
+    # The outcome stays in history on its own after the transcript is deleted.
+    [item] = client.get(path).json()
+    assert item["transcript_id"] is None and item["outcome"]["outcome"] == "resolved"
+    assert client.get(path + "/" + result).status_code == 404

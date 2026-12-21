@@ -27,7 +27,7 @@ import threading
 import time
 from array import array
 from collections import deque
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 
@@ -166,9 +166,33 @@ class SpokenReply:
     line: str = ""
     # A remark for the operator only; never spoken.
     note: str = ""
+    # How the call ended up (one of ``OUTCOMES``) and what was learned.
+    outcome: str = ""
+    result: Mapping[str, object] | None = None
 
 
-LINE_KINDS = {"person", "ivr", "hold"}
+LINE_KINDS = {"person", "ivr", "hold", "survey"}
+# Reported by the assistant; the runtime adds its own when the call ends without one.
+OUTCOMES = {
+    "resolved",
+    "partially_resolved",
+    "not_resolved",
+    "callback_promised",
+    "channel_required",
+    "holder_required",
+    "ai_refused",
+    "voicemail",
+    "closed",
+    "ivr_failed",
+    "wrong_number",
+}
+# end_reason -> outcome when the assistant reported none.
+RUNTIME_OUTCOMES = {
+    "hold_limit": "hold_limit",
+    "time_limit": "time_limit",
+    "operator": "stopped",
+    "assistant": "ended",
+}
 
 
 class Recording:
@@ -221,7 +245,7 @@ class CallRuntime:
         description: dict | None = None,
         metric_context: dict | None = None,
         recording: Recording | None = None,
-        on_finish: Callable[[list[dict[str, str]]], None] | None = None,
+        on_finish: Callable[[list[dict[str, str]], dict], None] | None = None,
         translate: Callable[[str, str], str] | None = None,
         greet_on_answer: bool = True,
         greeting_wait: float = 2.0,
@@ -278,6 +302,8 @@ class CallRuntime:
         self.max_hold_seconds = max_hold_seconds
         self.hold_alert_seconds = hold_alert_seconds
         self.end_reason = ""
+        self.outcome = ""
+        self.result: dict[str, object] = {}
         # Live supervision: listeners get tagged 20 ms frames, 0 = other side, 1 = our side.
         self.listeners: set[asyncio.Queue[bytes | None]] = set()
         # While the operator speaks, the assistant only transcribes; ``remember`` keeps
@@ -315,8 +341,9 @@ class CallRuntime:
     def resume(self) -> None:
         self.paused = False
 
-    def stop(self) -> None:
+    def stop(self, reason: str = "operator") -> None:
         """End the call; the server closes the socket so Asterisk hangs up."""
+        self.end_reason = self.end_reason or reason
         self.finished = True
         with self._lock:
             self._outgoing.clear()
@@ -543,6 +570,8 @@ class CallRuntime:
             ),
             "greeting_pending": self.greeting_pending,
             "end_reason": self.end_reason,
+            "outcome": self.outcome,
+            "result": self.result,
             "listeners": len(self.listeners),
             "takeover": self.takeover,
             "live_text": self.live_text,
@@ -564,11 +593,26 @@ class CallRuntime:
             "profiles": self.metric_context.get("profiles", {}),
         }
 
+    def summary(self) -> dict[str, object]:
+        """The call's outcome; a call that ends without one gets the runtime's reason."""
+        reason = self.end_reason or "hangup"
+        outcome = (
+            self.outcome or RUNTIME_OUTCOMES.get(reason) or ("hung_up" if self.turns else "silent")
+        )
+        return {
+            "outcome": outcome,
+            "end_reason": reason,
+            "result": dict(self.result),
+            "seconds": int(self.clock() - self._started) if self._started is not None else 0,
+            "turns": sum(turn.get("role") == "user" for turn in self.turns),
+        }
+
     def push(self, pcm_8k: bytes) -> None:
         if self._started is None:
             self.start()
         elapsed = self.clock() - (self._started if self._started is not None else self.clock())
         if elapsed >= self.max_seconds:
+            self.end_reason = self.end_reason or "time_limit"
             self.finished = True
         if self.max_hold_seconds and self.hold_seconds >= self.max_hold_seconds:
             logger.info("Ending the call after the scenario's hold limit")
@@ -666,13 +710,26 @@ class CallRuntime:
         if spoken.line in LINE_KINDS:
             user["line"] = spoken.line
             self.set_line(spoken.line)
-        if not answer and not keys and not note:
+        if spoken.result:
+            self.result.update(spoken.result)
+        outcome = spoken.outcome if spoken.outcome in OUTCOMES else ""
+        changed = outcome and outcome != self.outcome
+        if outcome:
+            self.outcome = outcome
+        if spoken.end_call and not answer and not keys:
+            # A recorded survey or message needs no goodbye: hang up after playback.
+            with self._lock:
+                self._ending = True
+            self.end_reason = self.end_reason or "assistant"
+        if not answer and not keys and not note and not changed:
             return
         agent = {"role": "agent", "text": answer, "turn": number}
         if keys:
             agent["dtmf"] = keys
         if note:
             agent["note"] = note
+        if changed:
+            agent["outcome"] = outcome
         self.turns.append(agent)
         self._queue_translation(len(self.turns) - 1)
         if self.on_turn is not None:
@@ -702,6 +759,7 @@ class CallRuntime:
         if isinstance(reply, SpokenReply) and reply.end_call:
             with self._lock:
                 self._ending = True
+            self.end_reason = self.end_reason or "assistant"
 
     def _speak(self, text: str, *, metrics: dict | None = None) -> None:
         synth_started = self.clock()
@@ -745,10 +803,10 @@ class RuntimeRegistry:
         if self.dial and self.dial.key == key:
             self.dial.connected = True
 
-    def drop(self, key: str) -> None:
+    def drop(self, key: str, outcome: str = "") -> None:
         self._runtimes.pop(key, None)
         if self.dial and self.dial.key == key:
-            self.dial.end("finished")
+            self.dial.end("finished", outcome)
 
     def record_metrics(self, record: dict) -> None:
         self._recent_metrics.append(record)
@@ -896,7 +954,7 @@ class AudioSocketServer:
                         runtime._started is not None
                         and runtime.clock() - runtime._started >= runtime.max_seconds
                     ):
-                        runtime.stop()
+                        runtime.stop("time_limit")
                     frame = runtime.take_frame(
                         session_id=key,
                         report=self.registry.record_metrics if self.registry else None,
@@ -950,13 +1008,14 @@ class AudioSocketServer:
             sender_task.cancel()
             with suppress(asyncio.CancelledError):
                 await sender_task
+            summary = runtime.summary()
             if self.registry is not None:
-                self.registry.drop(key)
+                self.registry.drop(key, str(summary["outcome"]))
             runtime.close()
             runtime.end_listeners()
-            if runtime.on_finish is not None and (runtime.turns or runtime.recording):
+            if runtime.on_finish is not None:
                 try:
-                    runtime.on_finish(runtime.turns)
+                    runtime.on_finish(runtime.turns, summary)
                 except Exception:
                     logger.error("Could not save call artifacts")
             try:
