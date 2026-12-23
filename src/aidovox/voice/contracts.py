@@ -39,6 +39,14 @@ class VoiceError(ValueError):
         self.code, self.status = code, status
 
 
+def describe_failure(error: BaseException) -> str:
+    """A short safe reason for logs and the operator: no address, token or message."""
+    response = getattr(error, "response", None) or getattr(error.__cause__, "response", None)
+    reason = getattr(error, "code", "") or type(error).__name__
+    status = getattr(response, "status_code", None)
+    return f"{reason} · HTTP {status}" if status else str(reason)
+
+
 class LatencyMetric(StrictModel):
     name: MetricName
     current_ms: float | None = None

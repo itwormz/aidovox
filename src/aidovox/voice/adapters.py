@@ -163,6 +163,9 @@ class OpenAICompatibleAdapter:
         self.profile = profile
         self.token = token
         self._transport = transport
+        # OpenRouter reserves credit for the longest reply allowed and answers 402 when
+        # parallel requests reserve too much, so a call sets a limit.
+        self.max_tokens: int | None = None
 
     def _client(self) -> httpx.Client:
         headers = dict(self.profile.headers)
@@ -257,17 +260,24 @@ class OpenAICompatibleAdapter:
             response.raise_for_status()
         return response.json()
 
-    def _no_reasoning(self) -> dict[str, object]:
+    def _openrouter_options(self) -> dict[str, object]:
         """Newer models think by default, which is dead air on a call. Only OpenRouter
         accepts this option for every model; other servers may reject it."""
         if httpx.URL(self.profile.base_url or "").host != "openrouter.ai":
             return {}
-        return {"reasoning": {"effort": "none"}}
+        options: dict[str, object] = {"reasoning": {"effort": "none"}}
+        if self.max_tokens:
+            options["max_tokens"] = self.max_tokens
+        return options
 
     def chat(self, messages: list[dict[str, str]]) -> str:
         if self.component != "llm":
             raise VoiceError("unsupported_source")
-        payload = {"model": self.profile.model_id, "messages": messages, **self._no_reasoning()}
+        payload = {
+            "model": self.profile.model_id,
+            "messages": messages,
+            **self._openrouter_options(),
+        }
         with self._client() as client:
             response = client.post("/chat/completions", json=payload)
             response.raise_for_status()
@@ -282,7 +292,7 @@ class OpenAICompatibleAdapter:
             "model": self.profile.model_id,
             "messages": messages,
             "stream": True,
-            **self._no_reasoning(),
+            **self._openrouter_options(),
         }
         with (
             self._client() as client,
@@ -406,7 +416,7 @@ class OpenAICompatibleAdapter:
             "messages": [{"role": "user", "content": "Reply with the single word ok."}],
             "max_tokens": 16,  # with one token some models send no visible text
             "stream": True,
-            **self._no_reasoning(),
+            **self._openrouter_options(),
         }
         start = time.monotonic()
         first_token: float | None = None

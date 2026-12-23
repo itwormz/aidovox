@@ -33,6 +33,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import suppress
 from dataclasses import dataclass, field
 
+from ..voice.contracts import describe_failure
 from .ami import DtmfError
 from .audiosocket import (
     FRAME_SAMPLES,
@@ -72,6 +73,13 @@ PARTIAL_STEP_MS = 1200
 RESUMED_SPEECH_MS = 200
 # Answer anyway after this many replies in a row were held back.
 MAX_HELD_REPLIES = 5
+# Recognition starts at this silence; the phrase ends later, so its text is ready sooner.
+# Not below the segmenter's padding: the audio must be the same as at the end.
+EARLY_SILENCE_MS = 240
+# Say "one moment" when a reply takes longer than this.
+WAIT_NOTICE_SECONDS = 4.0
+# End the call after this many failed turns in a row.
+MAX_FAILURES = 3
 
 
 def _rms(samples: array) -> float:
@@ -147,6 +155,11 @@ class SpeechSegmenter:
             if utterance is not None:
                 utterances.append(utterance)
         return utterances
+
+    @property
+    def silence_ms(self) -> int:
+        """Silence after the words collected so far."""
+        return self._silence * FRAME_MS
 
     @property
     def active(self) -> bool:
@@ -290,16 +303,36 @@ class ReplySpeech:
     parts: queue.Queue[str | None] = field(default_factory=queue.Queue)
     thread: threading.Thread | None = None
     error: Exception | None = None
+    audible: bool = False  # its first sound is on the way to the other side
+    dropped: bool = False  # they went on talking before that sound
+    settled: threading.Event = field(default_factory=threading.Event)
 
-    def add(self, text: str, speak: Callable[..., None], clock: Callable[[], float]) -> None:
+    def begin(self, continuing: bool) -> bool:
+        """Called with the first sound ready; False drops the reply."""
+        self.audible, self.dropped = not continuing, continuing
+        self.settled.set()
+        return self.audible
+
+    def went_ahead(self) -> bool:
+        """Wait for the first sound; False if the reply was dropped instead."""
+        self.settled.wait()
+        return not self.dropped
+
+    def add(
+        self,
+        text: str,
+        speak: Callable[..., None],
+        clock: Callable[[], float],
+        continuing: Callable[[], bool],
+    ) -> None:
         """Speak ``text`` after the earlier parts; the first part starts the playback."""
         if self.thread is None:
             self.metrics["llm_ms"] = round((clock() - self.asked) * 1000)
-            self._start(speak)
+            self._start(speak, continuing)
         self.text += text
         self.parts.put(text)
 
-    def _start(self, speak: Callable[..., None]) -> None:
+    def _start(self, speak: Callable[..., None], continuing: Callable[[], bool]) -> None:
         def run() -> None:
             try:
                 speak(
@@ -307,9 +340,12 @@ class ReplySpeech:
                     metrics=self.metrics,
                     epoch=self.epoch,
                     end_call=lambda: self.end_call,
+                    begin=lambda: self.begin(continuing()),
                 )
             except Exception as error:  # noqa: BLE001 - raised again in the turn's thread
                 self.error = error
+            finally:
+                self.settled.set()
 
         self.thread = threading.Thread(target=run, daemon=True)
         self.thread.start()
@@ -358,6 +394,7 @@ RUNTIME_OUTCOMES = {
     "time_limit": "time_limit",
     "operator": "stopped",
     "assistant": "ended",
+    "service_failure": "service_failure",
 }
 
 
@@ -419,6 +456,8 @@ class CallRuntime:
         hold_alert_seconds: float = 0,
         remember: Callable[[str, str], None] | None = None,
         report: Callable[[], tuple[str, dict[str, object]]] | None = None,
+        phrases: Callable[[str], str] | None = None,
+        early_transcription: bool = False,
     ):
         self.transcribe = transcribe
         self.reply = reply
@@ -472,6 +511,12 @@ class CallRuntime:
         self._held_replies = 0
         self._quiet_ms = 0.0
         self._speech: ReplySpeech | None = None  # the reply being prepared
+        self.early_transcription = early_transcription
+        self._early: tuple[array, Future] | None = None  # audio and its coming text
+        # Stock phrases by kind ("wait", "repeat", "failure") in the language of the call.
+        self.phrases = phrases
+        self._phrase_cache: dict[str, array] = {}
+        self._failures = 0  # failed turns in a row
         self.line = ""
         self.hold_since: float | None = None
         # Music-like sounds on hold skipped before speech recognition.
@@ -943,19 +988,23 @@ class CallRuntime:
 
     def continuing(self) -> bool:
         """True when the other side went on talking while a reply was being prepared."""
-        if self._speech is not None and self._speech.thread is not None:
+        if self._speech is not None and self._speech.audible:
             return False  # already answering
         return self._held_replies < MAX_HELD_REPLIES and self._speech_waiting()
 
     def say(self, text: str) -> bool:
         """Speak the next part of the reply being written; False when it must wait."""
         speech = self._speech
-        if speech is None or self.continuing():
+        if speech is None or speech.dropped or self.continuing():
             return False
         if self._overtaken(speech.epoch):
             return True  # the operator speaks now; the reply is dropped once it is complete
-        speech.add(text, self._speak, self.clock)
+        speech.add(text, self._speak, self.clock, self.continuing)
         return True
+
+    def went_ahead(self) -> bool:
+        """After ``say``: False if the other side went on before the reply was heard."""
+        return self._speech is None or self._speech.went_ahead()
 
     def _answer_unfinished(self, pcm_8k: bytes) -> None:
         """Answer a held-back phrase if what followed it was not a phrase of its own."""
@@ -998,6 +1047,9 @@ class CallRuntime:
                 self._turn(utterance)
             finally:
                 self._stage = "listening"
+        if self.segmenter.silence_ms == 0:
+            self._early = None  # the phrase goes on, or a new one has begun
+        self._transcribe_early()
         self._answer_unfinished(pcm_8k)
         self._live_partial()
 
@@ -1058,11 +1110,131 @@ class CallRuntime:
         return True
 
     def _turn(self, utterance: array) -> None:
+        """Answer one phrase; a failed voice service must not drop the call."""
+        notice = threading.Timer(WAIT_NOTICE_SECONDS, self._say_wait)
+        notice.daemon = True
+        notice.start()
+        try:
+            self._take_turn(utterance)
+            self._failures = 0
+        except Exception as error:  # noqa: BLE001 - the call goes on without this reply
+            self._recover(error)
+        finally:
+            notice.cancel()
+
+    def _recover(self, error: Exception) -> None:
+        """Tell the operator and ask the other side to repeat, or end after more failures."""
+        self._failures += 1
+        reason = describe_failure(error)
+        logger.warning("A call turn failed: %s", reason)
+        with self._lock:
+            if self.finished or self._ending or self.takeover or self.paused:
+                return
+            if self._failures == 1:
+                self._raise_alert("service", reason)
+            giving_up = self._failures >= MAX_FAILURES
+        # Nobody listens in a menu or on hold; just try again with the next phrase.
+        if giving_up or self.line == "person":
+            self._say_phrase("failure" if giving_up else "repeat", as_turn=True)
+        if giving_up:
+            with self._lock:
+                if not self.takeover:
+                    self._ending = True
+                    self.end_reason = self.end_reason or "service_failure"
+
+    def _raise_alert(self, code: str, note: str) -> None:
+        """Ask the operator to step in (hold the lock)."""
+        self.alerts.append(code)
+        self.alert = {
+            "code": code,
+            "note": note,
+            "seq": len(self.alerts),
+            "at": int(self.clock() - self._started) if self._started is not None else 0,
+        }
+
+    def _say_wait(self) -> None:
+        """Fill a long silence while the reply is still being prepared."""
+        speech = self._speech
+        if self.line != "person" or (speech is not None and speech.thread is not None):
+            return
+        if not self.continuing():  # they are talking: there is no silence to fill
+            self._say_phrase("wait")
+
+    def prepare_phrases(self) -> None:
+        """Synthesize the stock phrases early: they are needed when a service fails."""
+
+        def run() -> None:
+            for kind in ("wait", "repeat", "failure"):
+                self._phrase_audio(kind)
+
+        if self.phrases is not None:
+            threading.Thread(target=run, daemon=True).start()
+
+    def _phrase_audio(self, kind: str) -> tuple[str, array | None]:
+        text = self.phrases(kind) if self.phrases is not None else ""
+        if text and text not in self._phrase_cache:
+            try:
+                audio = resample_pcm16(self.synthesize(text), self.tts_rate, self.sample_rate)
+            except Exception as error:  # noqa: BLE001 - tried again when it is needed
+                logger.warning("Could not prepare a phrase: %s", describe_failure(error))
+                return text, None
+            self._phrase_cache[text] = audio
+        return text, self._phrase_cache.get(text)
+
+    def _say_phrase(self, kind: str, *, as_turn: bool = False) -> None:
+        """Play a stock phrase; it needs no model."""
+        text, audio = self._phrase_audio(kind)
+        if audio is None:
+            return
+        with self._lock:
+            if self.finished or self._ending or self.takeover or self.paused:
+                return
+            if kind == "wait" and self._outgoing:
+                return  # the reply made it in time
+            self._outgoing.extend(pcm_frames(audio, FRAME_SAMPLES))
+        if as_turn:
+            self.turns.append({"role": "agent", "text": text, "turn": self._turn_index})
+            self._queue_translation(len(self.turns) - 1)
+            if self.on_turn is not None:
+                self.on_turn(self.turns[-1])
+
+    def _transcribe_early(self) -> None:
+        """Start recognizing a phrase at its first silence, before it counts as finished."""
+        if not self.early_transcription or self._early is not None or self.paused:
+            return
+        if self.line == "hold" or self.segmenter.silence_ms < EARLY_SILENCE_MS:
+            return
+        audio, future = self.segmenter.snapshot(), Future()
+        if len(audio) < self.segmenter.min_frames * self.segmenter.frame:
+            return  # a click, not a phrase
+        self._early = (audio, future)
+
+        def run() -> None:
+            try:
+                future.set_result(self.transcribe(audio))
+            except Exception as error:  # noqa: BLE001 - raised where the text is needed
+                future.set_exception(error)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    @property
+    def recognizing(self) -> bool:
+        """True while a phrase that may be over is being recognized."""
+        return self._early is not None and not self._early[1].done()
+
+    def _heard_text(self, utterance: array) -> str:
+        """The words of a phrase; uses the early result if nothing was added since."""
+        early, self._early = self._early, None
+        if early is not None and early[0] == utterance:
+            return (early[1].result() or "").strip()
+        return (self.transcribe(utterance) or "").strip() if utterance else ""
+
+    def _take_turn(self, utterance: array) -> None:
         if self.finished or self._ending or (self.paused and not self.takeover):
             return
         if self.takeover:
             # The operator is talking: record what the other side says, do not answer.
-            text = (self.transcribe(utterance) or "").strip()
+            text = self._heard_text(utterance)
             if text:
                 self._hidden_turn("user", text)
             return
@@ -1075,7 +1247,7 @@ class CallRuntime:
         self._stage = "stt"
         epoch = self._epoch
         started = self.clock()
-        text = (self.transcribe(utterance) or "").strip() if utterance else ""
+        text = self._heard_text(utterance)
         transcribed = self.clock()
         number = self._turn_index + 1
         user, self._unfinished = self._unfinished, None
@@ -1142,13 +1314,7 @@ class CallRuntime:
             if outcome:
                 self.outcome = outcome
             if alert:
-                self.alerts.append(alert)
-                self.alert = {
-                    "code": alert,
-                    "note": note,
-                    "seq": len(self.alerts),
-                    "at": int(self.clock() - self._started) if self._started is not None else 0,
-                }
+                self._raise_alert(alert, note)
             if spoken.end_call and not answer and not keys:
                 # A recorded survey or message needs no goodbye: hang up after playback.
                 self._ending = True
@@ -1183,23 +1349,30 @@ class CallRuntime:
         self.turns.append(agent)
         self._queue_translation(len(self.turns) - 1)
         if self.on_turn is not None:
-            self.on_turn(self.turns[-2])
-            self.on_turn(self.turns[-1])
+            self.on_turn(user)
+            self.on_turn(agent)
         self._turn_index += 1
         if not answer:
             return
         if answer == self.greeting:
             self.greeting_pending = False
         self._stage = "tts"
-        if speech.thread is not None:
-            speech.finish(answer, spoken.end_call)
-            return
-        self._speak(
-            answer,
-            epoch=epoch,
-            end_call=lambda: spoken.end_call,
-            metrics={**metrics, "end_call": spoken.end_call},
-        )
+        try:
+            if speech.thread is not None:
+                speech.finish(answer, spoken.end_call)
+                return
+            self._speak(
+                answer,
+                epoch=epoch,
+                end_call=lambda: spoken.end_call,
+                metrics={**metrics, "end_call": spoken.end_call},
+            )
+        except Exception:
+            with self._lock:
+                if spoken.end_call and not self._overtaken(epoch):
+                    self._ending = True  # hang up even if the goodbye could not be spoken
+                    self.end_reason = self.end_reason or "assistant"
+            raise
 
     def _speak(
         self,
@@ -1208,10 +1381,12 @@ class CallRuntime:
         metrics: dict | None = None,
         epoch: int | None = None,
         end_call: Callable[[], bool] = lambda: False,
+        begin: Callable[[], bool] = lambda: True,
     ) -> None:
         """Queue the speech while it is still being synthesized, so it starts sooner.
 
         The text may come in parts while it is written; ``end_call`` is asked at the end.
+        ``begin`` is asked before the first sound and may still cancel the speech.
         """
         synth_started = self.clock()
         parts = (text,) if isinstance(text, str) else text
@@ -1230,6 +1405,8 @@ class CallRuntime:
             frames = pcm_frames(line, FRAME_SAMPLES)
             with self._lock:
                 if self.takeover or self._overtaken(epoch) or self.finished:
+                    return False
+                if frames and not queued and not begin():
                     return False
                 silenced = silenced or self.paused
                 if not silenced and frames:
@@ -1512,6 +1689,7 @@ class AudioSocketServer:
         receiver_task: asyncio.Task | None = None
         try:
             await asyncio.to_thread(runtime.start, drain=False)
+            runtime.prepare_phrases()
             receiver_task = asyncio.create_task(receiver())
             while not runtime.finished and (payload := await incoming.get()) is not None:
                 await asyncio.to_thread(runtime.push, payload)

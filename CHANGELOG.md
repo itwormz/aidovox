@@ -18,6 +18,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - The scenario's maximum call duration is now the only limit, 30 minutes in a new
   scenario. Longer values used to be cut to five minutes without notice.
 - Replies start playing while the rest is still being written and synthesized.
+- Speech recognition starts at the first silence, so replies come sooner.
 - Quick setup suggests Inworld STT 1.5 and Claude Haiku 5.5: faster and more accurate
   in test calls than Whisper Large V3 and GPT-4o mini.
 - Speech recognition gets the language of the call, and models on OpenRouter are
@@ -29,6 +30,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A failed or slow voice service no longer drops the call: the request is repeated, the
+  assistant fills a long pause, asks to repeat the phrase and alerts the operator. It says
+  goodbye only after three failed turns in a row.
 - The assistant no longer cuts in when the other side only pauses: if they go on
   talking while a reply is being prepared, the reply is dropped and the whole phrase is
   answered. What they said meanwhile used to be lost in a live call.
