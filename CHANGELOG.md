@@ -6,13 +6,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-23
+
 ### Added
 
 - A call case for asking a specialist for advice: the problem, what was tried,
   the questions to ask and whether a visit may be booked.
 - `scripts/voice/simulate_call.py`: practise a voiced call without a phone line by
   typing what the other side says, with a made-up example scenario.
-
 - Balances on the upcoming-calls page: Telnyx, ElevenLabs and OpenRouter. For OpenRouter
   you can set your own balance to count down from, or add an optional management key to
   see the whole account. The call confirmation warns when little is left.
@@ -157,7 +158,8 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.3...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.4...dev
+[0.0.4]: https://github.com/itwormz/aidovox/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/itwormz/aidovox/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/itwormz/aidovox/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/itwormz/aidovox/releases/tag/v0.0.1
