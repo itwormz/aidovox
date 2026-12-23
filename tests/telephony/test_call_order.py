@@ -3,6 +3,8 @@
 Hypothesis invents the order and shortens a failing one. Things happen between turns,
 while the reply is thought up, and between the pieces of its sound. The voice is
 synthetic: every reply has its own loudness, so a played frame tells what it belongs to.
+Everything runs in one thread; the greeting and replies spoken while the model is still
+writing them are not covered here.
 """
 
 from __future__ import annotations
@@ -59,6 +61,7 @@ class CallOrder(RuleBasedStateMachine):
         self.reply = SpokenReply("")
         self.thinking: list[str] = []
         self.speaking: tuple[str | None, ...] = ()
+        self.expected: int | None = None  # a whole reply that has to be heard
         self.stopped = self.goodbye = self.synthesizing = False
         self.runtime = CallRuntime(
             transcribe=lambda _: "Да.",
@@ -118,8 +121,10 @@ class CallOrder(RuleBasedStateMachine):
         elif event == "stop":
             self.stopped = True
             self.runtime.stop()
-        if self.synthesizing and event in ("pause", "takeover", "stop"):
-            self.cut.add(self.number)
+        if event in ("pause", "takeover", "stop"):
+            self.expected = None
+            if self.synthesizing:
+                self.cut.add(self.number)
 
     def play(self, frames: int) -> None:
         for _ in range(frames):
@@ -127,6 +132,7 @@ class CallOrder(RuleBasedStateMachine):
             frame = self.runtime.take_frame(session_id="call", report=self.records.append)
             if frame is None:
                 assert self.runtime.finished or not self.goodbye
+                assert self.expected is None or self.expected in self.heard
                 return
             level = max(array("h", frame))
             if level == WAIT_LEVEL:
@@ -153,10 +159,14 @@ class CallOrder(RuleBasedStateMachine):
         self.thinking, self.speaking = thinking, speaking
         self.now += 1
         before, self.epoch = self.number, self.runtime._epoch
+        if self.runtime.barge_in:
+            self.expected = None  # the other side talked over the earlier reply
         self.runtime._take_turn(PHRASE)
         self.synthesizing = False
         if self.number == before:
             return
+        if self.number not in self.cut:
+            self.expected = self.number
         if self.reply.end_call and self.runtime._epoch == self.epoch and not self.stopped:
             self.goodbye = True
         if self.number in self.heard and self.number not in self.cut:
