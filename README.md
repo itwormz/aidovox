@@ -218,7 +218,8 @@ Text simulation never dials.
   and instruction templates. An empty scenario greeting falls back to the
   shared one; a custom greeting is spoken word for word. The model sees both
   notes in "Scenario memory", so keep secrets out of them: the exact-match
-  filter does not prevent paraphrasing.
+  filter does not prevent paraphrasing. The instructions follow the interface
+  language, English or Russian; texts you changed stay as you wrote them.
 - 🔁 **Instruction changes.** Changing the shared instructions requires a new
   scenario review. A running conversation keeps its instructions. Until the
   selected scenario passes a new review, the voice server rejects new connections.

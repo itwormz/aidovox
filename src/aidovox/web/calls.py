@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth import AuthService, Principal, get_auth_service, get_web_administrator
 from ..calls.dialogue import TaskDialogue
-from ..calls.prompts import DEFAULTS, Prompts, load_prompts
+from ..calls.prompts import Prompts, load_prompts, own_texts, shipped
 from ..calls.voice_runtime import LANGUAGE_NAMES, transcript_language, translate_line
 from ..tasks.cases import with_case
 from ..tasks.schema import TaskDocument
@@ -86,6 +86,23 @@ def translated(turns: list[dict], lines: list[str] | None, language: str) -> lis
     ]
 
 
+class PromptLanguage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    language: Literal["en", "ru"]
+
+
+def prompt_settings(db, account_id: str) -> dict:
+    settings = load_prompts(db, account_id)
+    return {"settings": settings, "defaults": shipped(settings.text_language)}
+
+
+def store_prompts(connection, account_id: str, prompts: Prompts) -> None:
+    connection.execute(
+        "INSERT OR REPLACE INTO assistant_preferences VALUES(?,?)",
+        (account_id, json.dumps(own_texts(prompts.model_dump()), ensure_ascii=False)),
+    )
+
+
 def build_calls_router() -> APIRouter:
     router = APIRouter(prefix="/api/calls/runtime", tags=["calls"])
 
@@ -93,10 +110,28 @@ def build_calls_router() -> APIRouter:
     async def prompts(
         request: Request, principal: Annotated[Principal, Depends(get_web_administrator)]
     ):
-        return {
-            "settings": load_prompts(request.app.state.database, principal.account_id),
-            "defaults": DEFAULTS,
-        }
+        return prompt_settings(request.app.state.database, principal.account_id)
+
+    @router.put("/prompts/language")
+    async def update_prompt_language(
+        body: PromptLanguage,
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+        auth: Annotated[AuthService, Depends(get_auth_service)],
+        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ):
+        """Shipped texts follow the interface language; the user's own stay as written.
+
+        The meaning is the same, so scenarios that were already checked stay checked.
+        """
+        auth.require_csrf(principal, csrf_token)
+        db = request.app.state.database
+        current = load_prompts(db, principal.account_id)
+        if current.text_language != body.language:
+            with db.transaction() as con:
+                changed = current.model_copy(update={"text_language": body.language})
+                store_prompts(con, principal.account_id, changed)
+        return prompt_settings(db, principal.account_id)
 
     @router.put("/prompts")
     async def update_prompts(
@@ -110,10 +145,7 @@ def build_calls_router() -> APIRouter:
         if body == load_prompts(request.app.state.database, principal.account_id):
             return body
         with request.app.state.database.transaction() as con:
-            con.execute(
-                "INSERT OR REPLACE INTO assistant_preferences VALUES(?,?)",
-                (principal.account_id, body.model_dump_json()),
-            )
+            store_prompts(con, principal.account_id, body)
             con.execute(
                 "UPDATE preflight_snapshots SET invalidated_at=CURRENT_TIMESTAMP WHERE "
                 "account_id=? AND invalidated_at IS NULL",

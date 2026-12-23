@@ -115,10 +115,6 @@ def is_greeting(text: str) -> bool:
     return 0 < len(words) <= 4 and all(word in GREETING_WORDS for word in words)
 
 
-PENDING_OPENING = (
-    'The opening line has not been spoken yet. If a person is speaking now, set "line": '
-    '"person" and leave "text" empty: the opening line is spoken for you.'
-)
 CONTACT_PATTERN = re.compile(r"[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}|(?<!\w)\+?\d(?:[ ().-]*\d){6,}(?!\w)")
 DetectorFactory.seed = 0
 logger = logging.getLogger("uvicorn.error")
@@ -258,7 +254,10 @@ def translate_line(voice, account_id: str, prompts: Prompts, text: str, code: st
     if transcript_language(text) == language:
         return text  # already readable: no billable request
     messages = [
-        {"role": "system", "content": prompts.translate.replace("{language}", language)},
+        {
+            "role": "system",
+            "content": prompts.translate.replace("{language}", prompts.named(language)),
+        },
         {"role": "user", "content": text},
     ]
     return voice.chat(account_id, messages)
@@ -304,10 +303,8 @@ class VoiceCallRuntime:
         self.guard = guard
 
     def _instructions(self, language: str) -> str:
-        """The system prompt with today's date, needed for "tomorrow" and "on Monday"."""
-        today = datetime.now(self.timezone)
         prompt = self.prompts.compose(self.system_prompt, language)
-        return f"{prompt}\nToday is {today:%A, %Y-%m-%d}, {today:%H:%M} on our side."
+        return f"{prompt}\n{self.prompts.today(datetime.now(self.timezone))}"
 
     def factory(self, _session: MediaSession, **call) -> CallRuntime:
         """Build the call loop; ``call`` carries extra ``CallRuntime`` options."""
@@ -395,7 +392,7 @@ class VoiceCallRuntime:
                     {"role": "system", "content": self.prompts.coach.replace("{note}", note)}
                 )
             if opening:
-                messages.append({"role": "system", "content": PENDING_OPENING})
+                messages.append({"role": "system", "content": self.prompts.pending_opening})
             runtime.record_request(messages)
             if chat_stream is None or opening:  # the opening is replaced as a whole
                 answer = self.voice.chat(self.account_id, messages)

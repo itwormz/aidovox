@@ -259,6 +259,14 @@ window.Workspace = (() => {
     if (viewId === "home-panel") run(home);
     else if (viewId === "history-panel") window.Calls.drawHistory();
     else if (viewId === "record-panel") run(() => window.Calls.open(window.Calls.current));
+    else if (viewId === "assistant-panel" && !assistant?.edited()) run(prompts);
+  }
+  // The assistant's instructions are written in the interface language.
+  async function promptLanguage() {
+    const key = "aidovox_prompt_language", mark = `${currentAccount}:${language}`;
+    if (!administrator || localStorage.getItem(key) === mark) return;
+    await api(root + "/prompts/language", { language }, "PUT");
+    localStorage.setItem(key, mark);
   }
   function view(id, from = "") {
     $("live-tip").value = viewId === id ? $("live-tip").value : "";
@@ -643,8 +651,11 @@ window.Workspace = (() => {
   }
   async function prompts() {
     assistant = await api(root + "/prompts");
+    if (assistant.settings.text_language !== language)
+      assistant = await api(root + "/prompts/language", { language }, "PUT");
     const form = node("form", null, "pane card"),
       values = structuredClone(assistant.settings);
+    assistant.edited = () => JSON.stringify(values) !== JSON.stringify(assistant.settings);
     const top = node("div", null, "section-fields");
     form.append(top);
     const initial = pickerControl(
@@ -735,6 +746,7 @@ window.Workspace = (() => {
         save,
         button(tr("Вернуть исходный текст", "Restore original text"), () => {
           for (const [k, v] of Object.entries(assistant.defaults)) {
+            if (k === "text_language") continue;
             if (k === "initial_language") {
               initial.value = v || "";
               initial.onchange();
@@ -773,7 +785,11 @@ window.Workspace = (() => {
             tr("Восстановите обязательные поля · ", "Restore the required fields · ") + missing.join(", ");
           return;
         }
+        const switched = values.text_language !== language; // the form was kept for its unsaved edits
+        values.text_language = language;
         assistant.settings = await api(root + "/prompts", values, "PUT");
+        if (switched) await prompts();
+        else assistant.edited = () => JSON.stringify(values) !== JSON.stringify(assistant.settings);
         note("prefsSaved");
       }, save);
     };
@@ -2030,6 +2046,7 @@ window.Workspace = (() => {
     review,
     trace,
     translate,
+    promptLanguage,
     selectSnapshot,
     get frozen() {
       return frozen;

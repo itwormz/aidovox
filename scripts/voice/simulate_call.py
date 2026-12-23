@@ -37,6 +37,7 @@ from pathlib import Path
 import yaml
 
 from aidovox.calls.dialogue import DisclosureGuard, TaskDialogue
+from aidovox.calls.prompts import shipped
 from aidovox.calls.voice_runtime import VoiceCallRuntime, samples_from_pcm
 from aidovox.storage.database import Database
 from aidovox.tasks.brief import blank_document
@@ -105,7 +106,7 @@ class Simulation:
         self.failures = {"stt": 0, "llm": 0, "tts": 0}
         self.delay = 0.0
         self.break_on_demand(service)
-        dialogue = TaskDialogue(task)
+        dialogue = TaskDialogue(task, shipped(args.prompts))
         private = [line for line in task.context.private_notes.splitlines() if line.strip()]
         builder = VoiceCallRuntime(
             service,
@@ -318,6 +319,9 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True, help="result path without a suffix")
     parser.add_argument("--template", type=Path, default=Path("templates/call-task.yaml"))
     parser.add_argument("--llm", help="model to use instead of the active one")
+    parser.add_argument(
+        "--prompts", choices=["en", "ru"], default="en", help="language of the instructions"
+    )
     parser.add_argument("--voice", default="sarah", help="voice of the other side")
     parser.add_argument(
         "--max-seconds", type=float, help="call limit; the scenario's own by default"

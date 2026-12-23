@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from aidovox.app import create_app
+from aidovox.calls.prompts import load_prompts
 from aidovox.calls.voice_runtime import (
     RuntimeCoordinator,
     VoiceCallRuntime,
@@ -576,6 +577,21 @@ def test_saved_custom_playbook_survives_migration_and_the_next_save(calls):
     assert client.put(root + "/prompts", json=settings).status_code == 200
     saved = client.get(root + "/prompts").json()["settings"]
     assert saved["playbook"].startswith(custom.rstrip()) and saved["coach"] == settings["coach"]
+
+
+def test_instructions_follow_the_interface_language_and_keep_own_texts(calls):
+    app, client = calls
+    root = "/api/calls/runtime"
+    settings = client.get(root + "/prompts").json()["settings"]
+    settings["coach"] = "Operator says: {note}"
+    assert client.put(root + "/prompts", json=settings).status_code == 200
+    switched = client.put(root + "/prompts/language", json={"language": "ru"}).json()
+    assert switched["settings"]["base"] == switched["defaults"]["base"] != settings["base"]
+    assert switched["settings"]["coach"] == "Operator says: {note}"
+    assert client.get(root + "/prompts").json() == switched
+    account = client.get("/auth/me").json()["account"]["id"]
+    assert load_prompts(app.state.database, account).text_language == "ru"
+    assert client.put(root + "/prompts/language", json={"language": "xx"}).status_code == 422
 
 
 def test_history_names_a_call_and_describes_its_scenario(calls):

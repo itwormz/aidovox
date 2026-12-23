@@ -17,12 +17,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
   kept and deleted with the transcript.
 - Calls can be renamed in the history and found by name, recipient, scenario or number.
 - The call result records the language and the average pause before a reply.
+- The assistant's instructions come in Russian and English and follow the interface
+  language, both on screen and in what the model receives.
 
 ### Changed
 
 - People and data is one screen: people on the left, everything about one of them on the
-  right, in sections you name yourself. Values are dragged into order and between sections. All edits are saved together with a single button,
-  or not at all, and wrong values are explained next to the field.
+  right, in sections you name yourself. Values are dragged into order and between
+  sections. All edits are saved together with a single button, or not at all, and wrong
+  values are explained next to the field.
 - A scenario may tell a whole section of someone's data or single values from it, chosen in
   one list.
 - Balances are a list with the amount left, a bar, today's and monthly spending and a
@@ -39,6 +42,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - The header has three menus: language, theme and account. The user name and signing
   out are in the account menu.
 - Balances moved from the upcoming-calls page to the settings.
+- Only the instructions you changed are saved; the others get better with each release.
 - New light and dark palette.
 - Screens are more compact, and buttons keep the same places: the page action in the header,
   form buttons at the bottom right, row actions as icons. Copying, exporting and the JSON
