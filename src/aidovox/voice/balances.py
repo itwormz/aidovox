@@ -12,7 +12,7 @@ import logging
 import os
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -141,10 +141,14 @@ class BalanceService:
         """Save the given fields only."""
         source = self._source(account_id, source_id)
         changes: dict[str, object] = {}
+        saved = self._saved(account_id, source_id)
+        if saved is None or saved["virtual_amount"] is None:
+            changes["virtual_key"] = source.fingerprint  # finds these settings again
         if "threshold" in settings.model_fields_set:
             changes["threshold"] = settings.threshold
         if "virtual_amount" in settings.model_fields_set:
             changes["virtual_amount"] = settings.virtual_amount
+            changes["virtual_key"] = source.fingerprint
             if settings.virtual_amount is not None:
                 if source.provider != OPENROUTER:
                     raise BalanceError("virtual_not_supported")
@@ -153,7 +157,6 @@ class BalanceService:
                 if usage is None:
                     raise BalanceError("virtual_not_supported")
                 changes["virtual_usage"] = usage
-                changes["virtual_key"] = source.fingerprint
                 changes["virtual_at"] = datetime.now(UTC).isoformat()
         with self.db.transaction() as connection:
             connection.execute(
@@ -201,12 +204,29 @@ class BalanceService:
         accounts: dict[tuple[str, str], list[str]] = {}
         for component, host, token in self.voice.cloud_accounts(account_id):
             accounts.setdefault((host, token), []).append(component)
-        hosts = [host for host, _ in accounts]
-        for (host, token), components in accounts.items():
-            # The same provider with several keys: tell them apart by what they serve.
-            name = host if hosts.count(host) == 1 else f"{host}:{components[0]}"
-            sources.append(Source(name, host, tuple(components), token))
-        return sources
+        found = [
+            Source(host, host, tuple(components), token)
+            for (host, token), components in accounts.items()
+        ]
+        saved = {
+            (row["source"].split(":")[0], row["virtual_key"]): row["source"]
+            for row in self.db.connection.execute(
+                "SELECT source, virtual_key FROM balance_settings"
+                " WHERE account_id = ? AND virtual_key IS NOT NULL",
+                (account_id,),
+            )
+        }
+        # A key keeps the name its settings were saved under, whatever is added next to it.
+        names = {s: name for s in found if (name := saved.get((s.provider, s.fingerprint)))}
+        hosts = [source.provider for source in found]
+        for source in found:
+            if source not in names:
+                # The same provider with several keys: tell them apart by what they serve.
+                alone = hosts.count(source.provider) == 1
+                name = source.provider if alone else f"{source.provider}:{source.components[0]}"
+                taken = name in names.values()
+                names[source] = f"{name}:{source.fingerprint}" if taken else name
+        return sources + [replace(source, id=names[source]) for source in found]
 
     def _source(self, account_id: str, source_id: str) -> Source:
         for source in self._sources(account_id):
@@ -214,11 +234,14 @@ class BalanceService:
                 return source
         raise BalanceError("not_found")
 
-    async def _view(self, account_id: str, source: Source) -> BalanceView:
-        saved = self.db.connection.execute(
+    def _saved(self, account_id: str, source_id: str):
+        return self.db.connection.execute(
             "SELECT * FROM balance_settings WHERE account_id = ? AND source = ?",
-            (account_id, source.id),
+            (account_id, source_id),
         ).fetchone()
+
+    async def _view(self, account_id: str, source: Source) -> BalanceView:
+        saved = self._saved(account_id, source.id)
         characters = source.provider == ELEVENLABS
         threshold = saved["threshold"] if saved else None
         if threshold is None:
@@ -299,10 +322,16 @@ class BalanceService:
         if management is not None:
             try:
                 credits = await self._openrouter("/credits", management)
-                bought, spent = float(credits["total_credits"]), float(credits["total_usage"])
+                bought = _number(credits.get("total_credits"))
+                spent = _number(credits.get("total_usage"))
+                if bought is None or spent is None:
+                    raise ValueError("no credit fields")
                 view.amounts.append(Amount(kind="account", remaining=bought - spent, total=bought))
-            except httpx.HTTPStatusError:
-                view.problem = "management_key"  # the rest is still worth showing
+            except (httpx.HTTPError, ValueError, AttributeError) as error:
+                # The rest is still worth showing.
+                response = getattr(error, "response", None)
+                rejected = response is not None and response.status_code in (401, 403)
+                view.problem = "management_key" if rejected else "unreachable"
         if saved and saved["virtual_amount"] is not None:
             if saved["virtual_key"] != source.fingerprint or used is None:
                 view.virtual_outdated = True

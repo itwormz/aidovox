@@ -24,6 +24,7 @@ RETRY_OUTCOMES = {
     "hold_limit",
     "ivr_failed",
     "voicemail",
+    "service_failure",  # recognition, the model or the voice kept failing
 }
 RETRY_ALIASES = {"disconnected_during_hold": "dropped"}
 

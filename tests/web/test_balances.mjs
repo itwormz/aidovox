@@ -31,3 +31,13 @@ test("no warning when nothing is low or balances are unavailable", async () => {
 test("an account without a balance shows what was spent", () => {
   assert.equal(balances([]).describe({ ...router, amounts: [] }).join(), "spent $2.00");
 });
+
+test("signing out removes the card, also when a reply arrives later", async () => {
+  const { render, clear } = balances([router]);
+  const card = { hidden: false, items: ["typed key"], replaceChildren(...items) { this.items = items; } };
+  const late = render(card);
+  clear(card);
+  await late;
+  assert.equal(card.hidden, true);
+  assert.equal(card.items.length, 0);
+});

@@ -26,6 +26,7 @@ class Providers:
     def __init__(self) -> None:
         self.usage = 3.0
         self.limit: float | None = None
+        self.credits: httpx.Response | Exception | None = None  # instead of the usual reply
         self.requests: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -39,6 +40,10 @@ class Providers:
         if path == "openrouter.ai/api/v1/credits":
             if token != MANAGER:
                 return httpx.Response(403)
+            if isinstance(self.credits, Exception):
+                raise self.credits
+            if self.credits is not None:
+                return self.credits
             return httpx.Response(200, json={"data": {"total_credits": 20, "total_usage": 12}})
         if path == "api.telnyx.com/v2/balance":
             data = {"balance": "0.50", "available_credit": "0.50", "currency": "EUR"}
@@ -173,6 +178,48 @@ def test_key_limit_is_shown_and_reports_are_cached(make):
     asked = len(providers.requests)
     report(service, refresh=False)
     assert len(providers.requests) == asked
+
+
+def test_settings_stay_with_their_key_when_other_keys_come_and_go(make):
+    build, _ = make
+    voice = openrouter("llm")
+    service = build(voice)
+    asyncio.run(service.update("account", "openrouter.ai", BalanceSettings(virtual_amount=8)))
+    voice.accounts.insert(0, ("stt", "openrouter.ai", "second"))
+    stt, llm = report(service)
+    assert (stt.id, stt.amounts) == ("openrouter.ai:stt", [])
+    assert (llm.id, amounts(llm)) == ("openrouter.ai", {"virtual": 8})
+
+    asyncio.run(service.update("account", stt.id, BalanceSettings(threshold=5)))
+    voice.accounts.pop()  # only the second key is left, now also for the model
+    voice.accounts.append(("llm", "openrouter.ai", "second"))
+    (left,) = report(service)
+    assert (left.id, left.threshold) == ("openrouter.ai:stt", 5)
+
+    voice.accounts = [("stt", "openrouter.ai", "third"), ("llm", "openrouter.ai", "second")]
+    ids = [view.id for view in report(service)]
+    assert len(set(ids)) == 2 and ids[1] == "openrouter.ai:stt"
+
+
+@pytest.mark.parametrize(
+    ("reply", "problem"),
+    [
+        (httpx.ConnectError("down"), "unreachable"),
+        (httpx.Response(500), "unreachable"),
+        (httpx.Response(200, json={"data": {}}), "unreachable"),
+        (httpx.Response(200, json={"data": {"total_credits": None}}), "unreachable"),
+        (httpx.Response(401), "management_key"),
+    ],
+)
+def test_failed_account_credit_keeps_the_other_figures(make, reply, problem: str):
+    build, providers = make
+    service = build(openrouter("llm"))
+    asyncio.run(service.save_management_key("account", MANAGER))
+    providers.limit, providers.credits = 0.5, reply
+    (view,) = report(service)
+    assert amounts(view) == {"key_limit": 0.5}
+    assert view.low
+    assert view.problem == problem
 
 
 def test_unreachable_provider_is_a_note_not_an_error(make):

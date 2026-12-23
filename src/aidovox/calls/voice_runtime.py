@@ -161,10 +161,8 @@ def own_reply(text: str, keys: str = "") -> str:
     Models copy their earlier turns: plain text there makes them drop the format, and
     with it the hang-up, the outcome and what answers the line.
     """
-    reply: dict[str, object] = {"text": text, "end_call": False}
-    if keys:
-        reply["dtmf"] = keys
-    return json.dumps(reply, ensure_ascii=False)
+    reply: dict[str, object] = {"dtmf": keys} if keys else {}  # keys go before words
+    return json.dumps({**reply, "text": text, "end_call": False}, ensure_ascii=False)
 
 
 def parse_decision(answer: str) -> dict | None:

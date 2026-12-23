@@ -13,6 +13,7 @@ from aidovox.voice.adapters import (
     build_adapter,
 )
 from aidovox.voice.contracts import ComponentProfileView, VoiceError
+from aidovox.voice.service import is_transient
 
 
 def profile(component="llm", **values) -> ComponentProfileView:
@@ -251,8 +252,25 @@ def test_chat_stream_yields_text_and_reports_a_late_failure():
         return adapter(handler=lambda _request: httpx.Response(200, text=body)).chat_stream([])
 
     assert list(stream("data: [DONE]")) == ["one ", "two"]
-    with pytest.raises(VoiceError):
+    done = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}'
+    assert list(stream(done)) == ["one ", "two"]
+    with pytest.raises(httpx.HTTPStatusError) as caught:
         list(stream('data: {"error":{"code":502},"choices":[]}'))
+    assert is_transient(caught.value)
+    with pytest.raises(VoiceError):
+        list(stream('data: {"error":{"code":"broken"},"choices":[]}'))
+    with pytest.raises(httpx.RemoteProtocolError) as cut:
+        list(stream(": keep-alive"))
+    assert is_transient(cut.value)
+
+
+def test_chat_stream_gives_up_on_keep_alive_comments_without_data(monkeypatch):
+    ticks = iter(range(0, 1000, 5))
+    monkeypatch.setattr("aidovox.voice.adapters.time.monotonic", lambda: next(ticks))
+    body = ": processing\n\n" * 50 + "data: [DONE]\n\n"
+    stream = adapter(handler=lambda _request: httpx.Response(200, text=body)).chat_stream([])
+    with pytest.raises(httpx.ReadTimeout):
+        list(stream)
 
 
 @pytest.mark.parametrize(

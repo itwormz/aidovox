@@ -27,7 +27,7 @@ import threading
 import time
 from array import array
 from collections import deque
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import suppress
@@ -336,7 +336,7 @@ class ReplySpeech:
         def run() -> None:
             try:
                 speak(
-                    iter(self.parts.get, None),
+                    self._written(),
                     metrics=self.metrics,
                     epoch=self.epoch,
                     end_call=lambda: self.end_call,
@@ -349,6 +349,12 @@ class ReplySpeech:
 
         self.thread = threading.Thread(target=run, daemon=True)
         self.thread.start()
+
+    def _written(self) -> Iterator[str]:
+        for part in iter(self.parts.get, None):
+            yield part
+            # Synthesized. Without any sound there is nothing to wait for either.
+            self.settled.set()
 
     def close(self) -> None:
         """No more parts; wait until everything is synthesized."""
@@ -485,6 +491,7 @@ class CallRuntime:
         self.coach_notes: list[str] = []
         self._outgoing: deque[bytes] = deque()
         self._started: float | None = None
+        self._ended: float | None = None
         self._echo_until = 0.0
         self._lock = threading.Lock()
         self._hand_back_lock = threading.Lock()  # one hand-back at a time
@@ -928,6 +935,7 @@ class CallRuntime:
 
     def complete_report(self) -> None:
         """Ask for the outcome and result a finished conversation lacks. Blocking."""
+        self._ended = self.clock()  # the report is not a part of the call
         self._remember_unfinished()
         talked = any(turn["role"] == "agent" and turn["text"] for turn in self.turns)
         if self._report is None or not talked or (self.outcome and self.result):
@@ -952,12 +960,13 @@ class CallRuntime:
             or RUNTIME_OUTCOMES.get(reason)
             or ("hung_up" if self.turns else "silent")
         )
+        ended = self.clock() if self._ended is None else self._ended
         return {
             "outcome": outcome,
             "end_reason": reason,
             "result": dict(self.result),
             "alerts": list(self.alerts),
-            "seconds": int(self.clock() - self._started) if self._started is not None else 0,
+            "seconds": int(ended - self._started) if self._started is not None else 0,
             "turns": sum(turn.get("role") == "user" for turn in self.turns),
         }
 
@@ -1296,7 +1305,7 @@ class CallRuntime:
             self._held_replies = 0
             if self._overtaken(epoch):
                 # The operator took over meanwhile: their words replace this reply.
-                if speech.text:  # its beginning was already spoken
+                if speech.audible:  # its beginning was already spoken
                     said = {"role": "agent", "text": speech.text.strip(), "turn": number}
                     self.turns.append(said)
                     self._queue_translation(len(self.turns) - 1)
@@ -1435,6 +1444,12 @@ class CallRuntime:
                     if not queue(pending[:ready], last=False):
                         return
                     del pending[:ready]
+            # The next part may take long, or wait for this one to be heard: play it now.
+            ready = len(pending) - (len(pending) % block if block else 0)
+            if ready:
+                if not queue(pending[:ready], last=False):
+                    return
+                del pending[:ready]
         queue(pending, last=True)
 
 

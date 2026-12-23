@@ -94,6 +94,7 @@ def build_task(scenario: dict, template: Path) -> TaskDocument:
 
 class Simulation:
     def __init__(self, service: VoiceService, account: str, task: TaskDocument, args) -> None:
+        service = service.for_calls()  # the same repeats, timeouts and limits as in a call
         self.service, self.account = service, account
         self.voice = args.voice
         self.clock = CallClock()
@@ -101,13 +102,6 @@ class Simulation:
         self.turns_seen = 0
         self.log: list[dict] = []
         self.answers: list[str] = []
-        chat = service.chat
-
-        def recorded(account_id: str, messages: list[dict[str, str]]) -> str:
-            self.answers.append(chat(account_id, messages))
-            return self.answers[-1]
-
-        service.chat = recorded  # keep the raw replies for the review
         self.failures = {"stt": 0, "llm": 0, "tts": 0}
         self.delay = 0.0
         self.break_on_demand(service)
@@ -128,17 +122,25 @@ class Simulation:
     def break_on_demand(self, service: VoiceService) -> None:
         """Let /fail and /slow disturb the requests of the call."""
         streams = service.chat_stream, service.synthesize_stream
-        transcribe = service.transcribe
+        transcribe, chat = service.transcribe, service.chat
 
         def check(part: str) -> None:
             if self.failures[part]:
                 self.failures[part] -= 1
                 raise VoiceError(f"{part}_failed")
 
-        def chat_stream(account_id: str, messages: list[dict[str, str]]):
+        def disturb_model() -> None:
             check("llm")
             delay, self.delay = self.delay, 0.0
             time.sleep(delay)
+
+        def chat_whole(account_id: str, messages: list[dict[str, str]]) -> str:
+            disturb_model()
+            self.answers.append(chat(account_id, messages))  # kept raw for the review
+            return self.answers[-1]
+
+        def chat_stream(account_id: str, messages: list[dict[str, str]]):
+            disturb_model()
             answer = ""
             for piece in streams[0](account_id, messages):
                 answer += piece
@@ -154,7 +156,7 @@ class Simulation:
             return transcribe(account_id, audio, language)
 
         service.chat_stream, service.synthesize_stream = chat_stream, synthesize_stream
-        service.transcribe = transcribe_line
+        service.transcribe, service.chat = transcribe_line, chat_whole
 
     def emit(self, kind: str, text: str, **extra) -> None:
         entry = {"at": round(self.clock(), 1), "kind": kind, "text": text, **extra}
@@ -237,6 +239,8 @@ class Simulation:
         ) is not None:
             frames.frombytes(frame)
             self.clock.advance(FRAME_SECONDS)
+            if self.clock() - self.runtime._started >= self.runtime.max_seconds:
+                self.runtime.stop("time_limit")  # a live call is cut off here as well
         if frames:
             self.clock.advance(0.25)  # past the echo guard
         return frames, metrics
@@ -330,7 +334,9 @@ def main() -> int:
     if args.llm:
         with database.connection as connection:
             connection.execute(
-                "UPDATE voice_component_profiles SET model_id=? WHERE component='llm'", (args.llm,)
+                "UPDATE voice_component_profiles SET model_id=?"
+                " WHERE component='llm' AND account_id=?",
+                (args.llm, row["account_id"]),
             )
     service = VoiceService(database, args.data / "secrets")
     simulation = Simulation(service, row["account_id"], build_task(scenario, args.template), args)

@@ -129,11 +129,20 @@ class FakeVoiceAdapter:
         return b"\x00\x00" * 128
 
 
-def _stream_text(response: httpx.Response):
-    """Text pieces of a streamed chat completion."""
+def _stream_text(response: httpx.Response, patience: float):
+    """Text pieces of a streamed chat completion.
+
+    Failures look like those of a plain request, so a call can repeat them the same way.
+    """
+    finished = False
+    heard = time.monotonic()
     for line in response.iter_lines():
         if not line.startswith("data:"):
+            # Keep-alive comments reset the read timeout, so silence is measured here.
+            if time.monotonic() - heard > patience:
+                raise httpx.ReadTimeout("no data in the stream", request=response.request)
             continue
+        heard = time.monotonic()
         data = line[5:].strip()
         if data == "[DONE]":
             return
@@ -141,12 +150,20 @@ def _stream_text(response: httpx.Response):
             chunk = json.loads(data)
         except ValueError:
             continue
-        if chunk.get("error"):  # the provider failed after the reply had begun
-            raise VoiceError("llm_failed")
+        if failure := chunk.get("error"):  # the provider failed after answering 200
+            code = failure.get("code") if isinstance(failure, dict) else None
+            if not isinstance(code, int):
+                raise VoiceError("llm_failed")
+            raise httpx.HTTPStatusError(
+                "error in the stream", request=response.request, response=httpx.Response(code)
+            )
         choices = chunk.get("choices") or [{}]
+        finished = finished or bool(choices[0].get("finish_reason"))
         text = (choices[0].get("delta") or {}).get("content")
         if text:
             yield text
+    if not finished:
+        raise httpx.RemoteProtocolError("the stream was cut off", request=response.request)
 
 
 class OpenAICompatibleAdapter:
@@ -167,13 +184,17 @@ class OpenAICompatibleAdapter:
         # parallel requests reserve too much, so a call sets a limit.
         self.max_tokens: int | None = None
 
+    @property
+    def _patience(self) -> float:
+        return float(self.profile.timeout_seconds or 30)
+
     def _client(self) -> httpx.Client:
         headers = dict(self.profile.headers)
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         return httpx.Client(
             base_url=(self.profile.base_url or "").rstrip("/"),
-            timeout=float(self.profile.timeout_seconds or 30),
+            timeout=self._patience,
             trust_env=False,
             follow_redirects=False,
             headers=headers,
@@ -299,7 +320,7 @@ class OpenAICompatibleAdapter:
             client.stream("POST", "/chat/completions", json=payload) as response,
         ):
             response.raise_for_status()
-            yield from _stream_text(response)
+            yield from _stream_text(response, self._patience)
 
     def _speech_payload(self, text: str, response_format: str) -> dict[str, object]:
         payload: dict[str, object] = {
@@ -425,7 +446,7 @@ class OpenAICompatibleAdapter:
             client.stream("POST", "/chat/completions", json=payload) as response,
         ):
             response.raise_for_status()
-            for _ in _stream_text(response):
+            for _ in _stream_text(response, self._patience):
                 first_token = round((time.monotonic() - start) * 1000, 1)
                 break
         if first_token is None:

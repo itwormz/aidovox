@@ -188,10 +188,22 @@ window.Balances = (() => {
     return box;
   }
 
+  let session = 0; // a reply that arrives after signing out is not shown
+
+  // Signing out: removes the figures and a key that was typed but not saved.
+  function clear(target) {
+    session += 1;
+    target.hidden = true;
+    target.replaceChildren();
+  }
+
   function draw(target, balances) {
     target.hidden = !balances.length;
     if (!balances.length) return target.replaceChildren();
-    const redraw = (reply) => draw(target, reply.balances);
+    const drawn = session;
+    const redraw = (reply) => {
+      if (drawn === session) draw(target, reply.balances);
+    };
     const head = el("div", null, "spread");
     const refresh = el("button", tr("Обновить", "Refresh"), "text-action");
     refresh.type = "button";
@@ -208,10 +220,12 @@ window.Balances = (() => {
   }
 
   async function render(target) {
+    const asked = session;
     try {
-      draw(target, (await api("/api/balances")).balances);
+      const { balances } = await api("/api/balances");
+      if (asked === session) draw(target, balances);
     } catch {
-      target.hidden = true; // not an administrator, or the server is busy
+      if (asked === session) clear(target); // not an administrator, or the server is busy
     }
   }
 
@@ -227,5 +241,5 @@ window.Balances = (() => {
     );
   }
 
-  return { render, warning, draw, describe };
+  return { render, clear, warning, draw, describe };
 })();

@@ -187,6 +187,7 @@ window.Workspace = (() => {
       "readiness",
     ])
       $(id).replaceChildren();
+    window.Balances.clear($("balances"));
     $("live-tip").value = "";
     $("live-strip").hidden = true;
     callMetricsHistoryKey = null;

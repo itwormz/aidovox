@@ -367,7 +367,7 @@ def test_voice_call_runtime_presses_keys_within_the_limit():
     assert '"dtmf"' in voice.messages[0][0]["content"]
     assert {
         "role": "assistant",
-        "content": '{"text": "", "end_call": false, "dtmf": "1"}',
+        "content": '{"dtmf": "1", "text": "", "end_call": false}',
     } in voice.messages[-1]
 
 
@@ -1373,7 +1373,7 @@ def test_server_keeps_listening_while_a_reply_is_prepared():
     assert noticed.is_set()
 
 
-def make_streaming_call(pieces, guard=None):
+def make_streaming_call(pieces, guard=None, reply_samples=9600):
     """A voice call whose model writes its reply piece by piece."""
     voice = FakeVoice()
     voice.spoken = []
@@ -1383,7 +1383,7 @@ def make_streaming_call(pieces, guard=None):
 
     def synthesize(_account: str, text: str, _fmt: str) -> bytes:
         voice.spoken.append(text)
-        return samples([1000] * 9600).tobytes()
+        return samples([1000] * reply_samples).tobytes()
 
     voice.chat_stream, voice.synthesize = chat_stream, synthesize
     runtime = VoiceCallRuntime(voice, "account", guard=guard).factory(None)
@@ -1421,6 +1421,55 @@ def test_streamed_goodbye_ends_the_call_after_it_is_played():
         runtime.take_frame(session_id="call", report=records.append)
     assert records[0]["end_call"] is True
     assert records[0]["llm_ms"] >= 0
+
+
+@pytest.mark.parametrize("reply_samples", [0, 100, 2400])
+def test_short_streamed_reply_does_not_block_the_call(reply_samples: int):
+    runtime, voice = make_streaming_call(
+        ['{"text": "Yes.", "end_', 'call": false}'], reply_samples=reply_samples
+    )
+    turn = threading.Thread(target=push_frames, args=(runtime, speech(20) + silence(30)))
+    turn.daemon = True
+    turn.start()
+    turn.join(5)
+    assert not turn.is_alive()
+    assert voice.spoken == ["Yes."]
+    assert lines(runtime)[-1] == ("agent", "Yes.")
+
+
+def test_takeover_before_the_first_sound_leaves_no_agent_turn():
+    def pieces(runtime, voice):
+        yield '{"text": "Good morning to everyone. And'
+        wait_for(lambda: voice.spoken)
+        yield ' more", "end_call": false}'
+
+    runtime, voice = make_streaming_call(pieces)
+    synthesize = voice.synthesize
+
+    def taken_over(*args) -> bytes:
+        runtime.set_takeover(True)
+        return synthesize(*args)
+
+    voice.synthesize = taken_over
+    push_frames(runtime, speech(20) + silence(30))
+    assert lines(runtime) == [("user", "hello there")]
+
+
+def test_call_length_does_not_include_the_final_report():
+    now = [100.0]
+    runtime = make_runtime(clock=lambda: now[0])
+    runtime.start()
+    now[0] = 160.0
+
+    def report():
+        now[0] = 175.0
+        return "resolved", {}
+
+    runtime._report = report
+    runtime.turns.append({"role": "agent", "text": "Good morning"})
+    runtime.complete_report()
+    assert runtime.summary()["seconds"] == 60
+    assert runtime.summary()["outcome"] == "resolved"
 
 
 def test_streamed_reply_waits_when_the_other_side_goes_on():
