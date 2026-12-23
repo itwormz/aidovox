@@ -1,138 +1,200 @@
-"""Any order of pauses, takeovers, hints and hang-ups keeps a call consistent.
+"""Pauses, takeovers, hints and hang-ups in any order keep a call consistent.
 
-Hypothesis invents the order and shortens a failing one. The voice is synthetic: every
-reply is a sound of its own level, so each played frame tells which reply it belongs to.
+Hypothesis invents the order and shortens a failing one. Things happen between turns,
+while the reply is thought up, and between the pieces of its sound. The voice is
+synthetic: every reply has its own loudness, so a played frame tells what it belongs to.
 """
 
 from __future__ import annotations
 
 from array import array
 from collections import deque
+from collections.abc import Iterator
 
 from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, precondition, rule
 
 from aidovox.telephony.issues import COMPARED
-from aidovox.telephony.runtime import FRAME_SAMPLES, CallRuntime
+from aidovox.telephony.runtime import (
+    FRAME_SAMPLES,
+    SPEECH_BUFFER_FRAMES,
+    CallRuntime,
+    SpokenReply,
+)
 
 REPLIES = (
     "Хочу записаться на завтра на десять утра.",
     "Подскажите, сколько стоит доставка в другой город?",
     "Мой заказ до сих пор не пришёл, проверьте его статус.",
 )
+HINT = "Уточни адрес"
+WAIT = "Минутку."
+WAIT_LEVEL = 30000
+LEVEL = 100
+PIECES = 3
 PHRASE = array("h", [900] * 1600)
-WAIT = b"\x01\x00" * FRAME_SAMPLES
-REPLY_FRAMES = 3
+
+NOTHING = [None] * 4
+THINKING = st.lists(
+    st.sampled_from(["wait", "pause", "resume", "takeover", "hand back"]), max_size=2
+)
+# One event before each piece of the sound.
+SPEAKING = st.tuples(
+    *[st.sampled_from([*NOTHING, "play", "pause", "resume", "takeover", "hand back", "stop"])]
+    * PIECES
+)
 
 
 class CallOrder(RuleBasedStateMachine):
-    @initialize(barge_in=st.booleans())
-    def answer_the_phone(self, barge_in: bool) -> None:
+    @initialize(barge_in=st.booleans(), streamed=st.booleans())
+    def answer_the_phone(self, barge_in: bool, streamed: bool) -> None:
         self.now = 0.0
-        self.number = 0  # replies synthesized so far; also the level of their sound
-        self.text = ""
-        self.during = None
+        self.epoch = 0  # when the turn began
+        self.number = 0  # of the reply synthesized last
         self.texts: dict[int, str] = {}
         self.heard: list[int] = []
+        self.cut: set[int] = set()  # interrupted while they were synthesized
         self.records: list[dict] = []
+        self.reply = SpokenReply("")
+        self.thinking: list[str] = []
+        self.speaking: tuple[str | None, ...] = ()
+        self.stopped = self.goodbye = self.synthesizing = False
         self.runtime = CallRuntime(
             transcribe=lambda _: "Да.",
-            reply=lambda _: self.text,
+            reply=self.think,
             synthesize=self.synthesize,
+            synthesize_stream=self.stream if streamed else None,
+            phrases=lambda _: WAIT,
             barge_in=barge_in,
             clock=lambda: self.now,
         )
 
-    def synthesize(self, text: str) -> array:
+    def sound(self, level: int, frames: int) -> array:
+        rate = self.runtime.tts_rate // self.runtime.sample_rate
+        return array("h", [level] * (FRAME_SAMPLES * frames * rate))
+
+    def think(self, _text: str) -> SpokenReply:
+        for event in self.thinking:
+            self.happen(event)
+        return self.reply
+
+    def begin(self, text: str) -> None:
+        assert self.runtime._epoch == self.epoch, "a reply from before a takeover was spoken"
         self.number += 1
         self.texts[self.number] = text
-        if self.during is not None:
-            self.during()
-        samples = FRAME_SAMPLES * REPLY_FRAMES * self.runtime.tts_rate
-        return array("h", [self.number * 100] * (samples // self.runtime.sample_rate))
+        self.synthesizing = True
+        self.happen(self.speaking[0])
+        if self.runtime.paused:
+            self.cut.add(self.number)  # paused earlier and still so with the first sound
 
-    def take(self) -> bytes | None:
-        self.now += 0.02
-        frame = self.runtime.take_frame(session_id="call", report=self.records.append)
-        if frame is not None and frame != WAIT:
-            level = round(max(array("h", frame)) / 100)
-            if level not in self.heard:
-                self.heard.append(level)
-        return frame
+    def synthesize(self, text: str) -> array:
+        if text == WAIT:
+            return self.sound(WAIT_LEVEL, 2)
+        self.begin(text)
+        return self.sound(self.number * LEVEL, SPEECH_BUFFER_FRAMES)
 
-    # What may happen in a call, in any order.
+    def stream(self, text: str) -> Iterator[array]:
+        self.begin(text)
+        for event in (*self.speaking[1:], None):
+            yield self.sound(self.number * LEVEL, SPEECH_BUFFER_FRAMES)
+            self.happen(event)
 
-    # Without barge-in nobody is listened to while a reply plays.
-    @precondition(lambda self: self.runtime.barge_in or set(self.runtime._outgoing) <= {WAIT})
+    def happen(self, event: str | None) -> None:
+        if event == "wait":
+            self.runtime._say_phrase("wait")
+        elif event == "play":
+            self.play(2)
+        elif event == "pause":
+            self.runtime.pause()
+        elif event == "resume":
+            self.runtime.resume()
+        elif event == "takeover":
+            if not self.runtime.finished:
+                self.goodbye = False  # the operator speaks now: no planned hang-up
+            assert self.runtime.set_takeover(True)
+        elif event == "hand back":
+            assert self.runtime.set_takeover(False)
+        elif event == "stop":
+            self.stopped = True
+            self.runtime.stop()
+        if self.synthesizing and event in ("pause", "takeover", "stop"):
+            self.cut.add(self.number)
+
+    def play(self, frames: int) -> None:
+        for _ in range(frames):
+            self.now += 0.02
+            frame = self.runtime.take_frame(session_id="call", report=self.records.append)
+            if frame is None:
+                assert self.runtime.finished or not self.goodbye
+                return
+            level = max(array("h", frame))
+            if level == WAIT_LEVEL:
+                continue
+            number = level // LEVEL
+            assert number not in self.cut, "an interrupted reply went on"
+            if number not in self.heard:
+                self.heard.append(number)
+
+    # What may happen between turns, in any order.
+
+    # Without barge-in nobody is listened to while something plays.
+    @precondition(lambda self: self.runtime.barge_in or not self.runtime._outgoing)
     @rule(
-        text=st.sampled_from((*REPLIES, "")),
-        during=st.sampled_from([None, None, None, "pause", "takeover"]),
+        text=st.sampled_from((*REPLIES, "", "")),
+        goodbye=st.sampled_from([False] * 3 + [True]),
+        thinking=THINKING,
+        speaking=SPEAKING,
     )
-    def the_other_side_speaks(self, text: str, during: str | None) -> None:
-        actions = {
-            "pause": self.runtime.pause,
-            "takeover": lambda: self.runtime.set_takeover(True),
-        }
-        self.text, self.during = text, actions.get(during or "")
+    def the_other_side_speaks(
+        self, text: str, goodbye: bool, thinking: list[str], speaking: tuple[str | None, ...]
+    ) -> None:
+        self.reply = SpokenReply(text, end_call=goodbye and bool(text))
+        self.thinking, self.speaking = thinking, speaking
         self.now += 1
+        before, self.epoch = self.number, self.runtime._epoch
         self.runtime._take_turn(PHRASE)
-        self.during = None
+        self.synthesizing = False
+        if self.number == before:
+            return
+        if self.reply.end_call and self.runtime._epoch == self.epoch and not self.stopped:
+            self.goodbye = True
+        if self.number in self.heard and self.number not in self.cut:
+            self.play(1)  # its times are reported with the next frame
 
-    @rule(count=st.integers(1, 5))
-    def the_line_plays(self, count: int) -> None:
-        for _ in range(count):
-            self.take()
+    @rule(frames=st.sampled_from([1, 2, 3, 100]))
+    def the_line_plays(self, frames: int) -> None:
+        self.play(frames)
 
-    @precondition(lambda self: not self.silent and not self.runtime._outgoing)
-    @rule()
-    def a_wait_phrase_plays(self) -> None:
-        self.runtime._outgoing.extend([WAIT] * 2)
-
-    @precondition(lambda self: not self.runtime.paused)
-    @rule()
-    def the_operator_pauses(self) -> None:
-        self.runtime.pause()
-
-    @precondition(lambda self: self.runtime.paused)
-    @rule()
-    def the_operator_resumes(self) -> None:
-        self.runtime.resume()
-        assert self.take() is None
-
-    @precondition(lambda self: not self.runtime.takeover)
-    @rule()
-    def the_operator_takes_over(self) -> None:
-        assert self.runtime.set_takeover(True)
-
-    @precondition(lambda self: self.runtime.takeover)
-    @rule()
-    def the_operator_hands_back(self) -> None:
-        assert self.runtime.set_takeover(False)
-        assert self.take() is None
+    @rule(event=st.sampled_from(["pause", "resume", "takeover", "hand back"]))
+    def the_operator_acts(self, event: str) -> None:
+        self.happen(event)
 
     @rule()
     def the_operator_hints(self) -> None:
-        self.runtime.coach("Уточни адрес")
+        before = len(self.runtime.coach_notes)
+        self.runtime.coach(HINT)
+        assert self.runtime.coach_notes[before:] == [HINT]
 
     def teardown(self) -> None:
         """The call may end at any moment, and nothing follows it."""
         self.runtime.stop()
-        assert self.take() is None
-        self.text = REPLIES[0]
+        before = self.number
+        self.reply = SpokenReply(REPLIES[0])
         self.runtime._take_turn(PHRASE)
-        assert self.take() is None
+        assert self.number == before
+        assert self.runtime.take_frame() is None
 
     # What must stay true.
 
-    @property
-    def silent(self) -> bool:
-        return self.runtime.paused or self.runtime.takeover
-
     @invariant()
     def the_assistant_is_silent_when_told_to_be(self) -> None:
-        if self.silent:
-            assert self.take() is None
+        if self.runtime.paused or self.runtime.takeover or self.runtime.finished:
+            assert not self.runtime._outgoing
+
+    @invariant()
+    def only_a_goodbye_or_the_operator_ends_the_call(self) -> None:
+        assert not self.runtime.finished or self.stopped or self.goodbye
 
     @invariant()
     def only_heard_replies_count_as_repeated(self) -> None:
@@ -145,13 +207,13 @@ class CallOrder(RuleBasedStateMachine):
         assert len(found) == repeated
 
     @invariant()
-    def each_reply_is_timed_once_and_only_if_heard(self) -> None:
+    def each_whole_reply_is_timed_once_if_heard(self) -> None:
         turns = [record["turn"] for record in self.records]
-        assert len(turns) == len(set(turns)) == len(self.heard)
+        assert len(turns) == len(set(turns)) == len([n for n in self.heard if n not in self.cut])
         assert all(record["segment_to_first_pcm_ms"] >= 0 for record in self.records)
 
 
 CallOrder.TestCase.settings = settings(
-    max_examples=1000, stateful_step_count=30, deadline=None, derandomize=True
+    max_examples=2500, stateful_step_count=30, deadline=None, derandomize=True
 )
 TestCallOrder = CallOrder.TestCase

@@ -488,11 +488,11 @@ class LocalWhisperAdapter:
     def _load(self):
         if self._model is None:
             if self.profile.adapter == "mlx_whisper":
-                import mlx_whisper
+                import mlx_whisper  # pyright: ignore[reportMissingImports]
 
                 self._model = ("mlx", mlx_whisper)
             else:
-                from faster_whisper import WhisperModel
+                from faster_whisper import WhisperModel  # pyright: ignore[reportMissingImports]
 
                 model = WhisperModel(
                     self.profile.model_id or "large-v3-turbo",
@@ -554,8 +554,8 @@ class OmniVoiceAdapter:
 
     def _load(self):
         if self._model is None:
-            import torch
-            from omnivoice import OmniVoice
+            import torch  # pyright: ignore[reportMissingImports]
+            from omnivoice import OmniVoice  # pyright: ignore[reportMissingImports]
 
             dtype = torch.float16 if torch.cuda.is_available() else torch.float32
             self._model = OmniVoice.from_pretrained(
