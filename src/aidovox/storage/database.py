@@ -514,6 +514,21 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         CREATE INDEX dial_requests_account_state ON dial_requests(account_id, state);
         """,
     ),
+    (
+        22,
+        """
+        CREATE TABLE balance_settings (
+            account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            source TEXT NOT NULL,
+            threshold REAL,
+            virtual_amount REAL,
+            virtual_usage REAL,
+            virtual_key TEXT,
+            virtual_at TEXT,
+            PRIMARY KEY (account_id, source)
+        );
+        """,
+    ),
 )
 
 

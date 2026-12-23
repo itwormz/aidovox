@@ -13,6 +13,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - `scripts/voice/simulate_call.py`: practise a voiced call without a phone line by
   typing what the other side says, with a made-up example scenario.
 
+- Balances on the upcoming-calls page: Telnyx, ElevenLabs and OpenRouter. For OpenRouter
+  you can set your own balance to count down from, or add an optional management key to
+  see the whole account. The call confirmation warns when little is left.
+
 ### Changed
 
 - The scenario's maximum call duration is now the only limit, 30 minutes in a new

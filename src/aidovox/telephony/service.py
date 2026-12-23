@@ -241,7 +241,10 @@ class TelephonyService:
         return self.secret_dir / "telnyx-api-key"
 
     def telnyx_configured(self) -> bool:
-        return self._read_secret("telnyx-api-key") is not None
+        return self.telnyx_token() is not None
+
+    def telnyx_token(self) -> str | None:
+        return self._read_secret("telnyx-api-key")
 
     def save_telnyx_token(self, token: str) -> None:
         ensure_private_directory(self.secret_dir)

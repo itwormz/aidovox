@@ -319,6 +319,7 @@ window.Workspace = (() => {
         ),
       );
     show("home-panel");
+    window.Balances.render($("balances"));
     loadReadiness().catch(() => {});
     poll();
   }
@@ -1007,7 +1008,10 @@ window.Workspace = (() => {
             " мин. Тарифы и денежные ограничения задаёт провайдер.",
             " min. Provider rates and spending limits apply.",
           ),
-      ].join("\n");
+        await window.Balances.warning(),
+      ]
+        .filter(Boolean)
+        .join("\n");
       if (snapshot?.id !== id || dirty) return;
       if (!(await askConfirm(message, { title: tr("Совершить платный звонок?", "Place a billable call?"), ok: tr("Позвонить", "Call") })))
         return;

@@ -2214,3 +2214,11 @@ button.ui-select.ui-invalid {
   background: var(--accent-soft);
   border-radius: var(--radius-sm);
 }
+
+/* Balances on the upcoming-calls page */
+.balance { padding-block: var(--space-3); border-top: 1px solid var(--border); }
+.balance strong + small { display: block; }
+.balance-values { display: flex; flex-direction: column; align-items: flex-end; gap: .2rem; text-align: right; }
+.balance details { margin-top: var(--space-2); }
+.balance details label { display: block; margin-top: var(--space-3); }
+.balance details label small { display: block; }
