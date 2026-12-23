@@ -71,8 +71,8 @@ function createSetup({ tr, node, button, row, info, panel, options, langs, home,
       card.append(grid);
       const fields = {};
       for (const [key, title, model] of [
-        ["stt", tr("Распознавание · STT", "Transcription · STT"), "openai/whisper-large-v3"],
-        ["llm", tr("Ответы · LLM", "Responses · LLM"), "openai/gpt-4o-mini"],
+        ["stt", tr("Распознавание · STT", "Transcription · STT"), "inworld/inworld-stt-1.5"],
+        ["llm", tr("Ответы · LLM", "Responses · LLM"), "anthropic/claude-haiku-5.5"],
         ["tts", tr("Синтез · TTS", "Speech · TTS"), "elevenlabs/eleven-flash-v2.5"],
         ["voice", tr("Голос", "Voice"), "george"],
       ]) {

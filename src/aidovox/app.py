@@ -33,6 +33,7 @@ from .tasks.policy import PolicyResolver
 from .tasks.store import TaskConflictError, TaskNotFoundError, TaskStore, TaskValidationError
 from .telephony.runtime import AudioSocketServer, RuntimeRegistry
 from .telephony.service import TelephonyService
+from .voice.balances import BalanceService
 from .voice.contracts import VoiceError
 from .voice.loopback import VoiceLoopback
 from .voice.profiles import VoiceProfileService
@@ -42,6 +43,7 @@ from .web.api import build_api_router
 from .web.artifacts import build_artifacts_router
 from .web.attempts import build_attempts_router
 from .web.backup import build_backup_router
+from .web.balances import build_balances_router
 from .web.calls import build_calls_router
 from .web.dial import build_dial_router
 from .web.library import build_library_router
@@ -107,6 +109,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.telephony.configure_managed_asterisk(Path(managed_dir))
         app.state.readiness = ReadinessService(
             app.state.voice, app.state.voice_profiles, app.state.telephony
+        )
+        app.state.balances = BalanceService(
+            database,
+            resolved_settings.secret_dir,
+            app.state.voice,
+            app.state.telephony.telnyx_token,
         )
         app.state.artifacts = ArtifactManager(database, resolved_settings.artifact_dir)
         app.state.scheduler = SchedulerService(database, app.state.tasks, simulations)
@@ -178,6 +186,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(build_artifacts_router())
     app.include_router(build_attempts_router())
     app.include_router(build_backup_router())
+    app.include_router(build_balances_router())
     app.include_router(build_dial_router())
     app.include_router(build_calls_router())
     app.include_router(build_library_router())

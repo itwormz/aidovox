@@ -12,7 +12,8 @@ from aidovox.voice.adapters import (
     OpenAICompatibleAdapter,
     build_adapter,
 )
-from aidovox.voice.contracts import ComponentProfileView
+from aidovox.voice.contracts import ComponentProfileView, VoiceError
+from aidovox.voice.service import is_transient
 
 
 def profile(component="llm", **values) -> ComponentProfileView:
@@ -214,3 +215,76 @@ def test_omnivoice_synthesize_with_fake_module(monkeypatch):
     adapter = OmniVoiceAdapter("tts", profile("tts", adapter="omnivoice"))
     audio = adapter.synthesize("hola")
     assert isinstance(audio, bytes) and len(audio) == 8
+
+
+def test_transcription_sends_the_call_language_and_chat_turns_reasoning_off():
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        if request.url.path.endswith("/chat/completions"):
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+        return httpx.Response(200, json={"text": "ok"})
+
+    def build(component, url):
+        return adapter(component, handler=handler, base_url=url)
+
+    router = "https://openrouter.ai/api/v1"
+    build("stt", router).transcribe(b"audio", language="es")
+    build("stt", router).transcribe(b"audio")
+    build("llm", router).chat([{"role": "user", "content": "hi"}])
+    build("llm", "http://localhost:1234/v1").chat([{"role": "user", "content": "hi"}])
+    assert bodies[0]["language"] == "es" and "language" not in bodies[1]
+    assert bodies[2]["reasoning"] == {"effort": "none"}
+    assert "reasoning" not in bodies[3]
+
+
+def test_chat_stream_yields_text_and_reports_a_late_failure():
+    lines = [
+        ": keep-alive",
+        'data: {"choices":[{"delta":{"role":"assistant","content":""}}]}',
+        'data: {"choices":[{"delta":{"content":"one "}}]}',
+        'data: {"choices":[{"delta":{"content":"two"}}]}',
+    ]
+
+    def stream(last: str):
+        body = "\n\n".join([*lines, last, ""])
+        return adapter(handler=lambda _request: httpx.Response(200, text=body)).chat_stream([])
+
+    assert list(stream("data: [DONE]")) == ["one ", "two"]
+    done = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}'
+    assert list(stream(done)) == ["one ", "two"]
+    with pytest.raises(httpx.HTTPStatusError) as caught:
+        list(stream('data: {"error":{"code":502},"choices":[]}'))
+    assert is_transient(caught.value)
+    with pytest.raises(VoiceError):
+        list(stream('data: {"error":{"code":"broken"},"choices":[]}'))
+    with pytest.raises(httpx.RemoteProtocolError) as cut:
+        list(stream(": keep-alive"))
+    assert is_transient(cut.value)
+
+
+def test_chat_stream_gives_up_on_keep_alive_comments_without_data(monkeypatch):
+    ticks = iter(range(0, 1000, 5))
+    monkeypatch.setattr("aidovox.voice.adapters.time.monotonic", lambda: next(ticks))
+    body = ": processing\n\n" * 50 + "data: [DONE]\n\n"
+    stream = adapter(handler=lambda _request: httpx.Response(200, text=body)).chat_stream([])
+    with pytest.raises(httpx.ReadTimeout):
+        list(stream)
+
+
+@pytest.mark.parametrize(
+    ("base_url", "expected"),
+    [("https://openrouter.ai/api/v1", 900), ("https://example.invalid/v1", None)],
+)
+def test_reply_limit_is_sent_only_to_openrouter(base_url: str, expected: int | None):
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    model = adapter(handler=handler, base_url=base_url)
+    model.max_tokens = 900
+    assert model.chat([]) == "ok"
+    assert sent[0].get("max_tokens") == expected

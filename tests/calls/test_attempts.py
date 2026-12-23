@@ -127,6 +127,22 @@ def test_retry_advice_follows_the_outcome_and_the_attempt_budget(attempts):
     assert scheduler.retry_advice(account, fresh["id"])["reason"] == "no_connection"
 
 
+def test_retry_is_offered_after_a_service_failure_when_the_scenario_asks_for_it(attempts):
+    app, client, account = attempts
+    scheduler = app.state.scheduler
+    task = client.post("/api/simulation-demo").json()
+    attempt = scheduler.begin_attempt(account, task["id"])
+    scheduler.finish_attempt(
+        account, attempt.id, state="finished", call_id="call-1", reason="service_failure"
+    )
+    assert scheduler.retry_advice(account, task["id"]) is None
+    saved = client.get(f"/api/tasks/{task['id']}").json()
+    saved["document"]["conversation"]["retry"]["retry_on"] = ["service_failure"]
+    body = {"document": saved["document"], "expected_revision": saved["revision"]}
+    assert client.put(f"/api/tasks/{task['id']}", json=body).status_code == 200
+    assert scheduler.retry_advice(account, task["id"])["reason"] == "service_failure"
+
+
 def test_retry_advice_suggests_a_time_inside_the_schedule(attempts):
     app, client, account = attempts
     scheduler = app.state.scheduler

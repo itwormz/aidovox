@@ -6,6 +6,50 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-23
+
+### Added
+
+- A call case for asking a specialist for advice: the problem, what was tried,
+  the questions to ask and whether a visit may be booked.
+- `scripts/voice/simulate_call.py`: practise a voiced call without a phone line by
+  typing what the other side says, with a made-up example scenario.
+- Balances on the upcoming-calls page: Telnyx, ElevenLabs and OpenRouter. For OpenRouter
+  you can set your own balance to count down from, or add an optional management key to
+  see the whole account. The call confirmation warns when little is left.
+
+### Changed
+
+- The scenario's maximum call duration is now the only limit, 30 minutes in a new
+  scenario. Longer values used to be cut to five minutes without notice.
+- Replies start playing while the rest is still being written and synthesized.
+- Speech recognition starts at the first silence, so replies come sooner.
+- Quick setup suggests Inworld STT 1.5 and Claude Haiku 5.5: faster and more accurate
+  in test calls than Whisper Large V3 and GPT-4o mini.
+- Speech recognition gets the language of the call, and models on OpenRouter are
+  asked not to reason before replying.
+- The assistant knows today's date and time in the scenario's time zone.
+- The default greeting says the assistant calls on behalf of a client.
+- The assistant repeats emails, phone numbers, names and references it was given and
+  asks for a specialist before going into details with someone who cannot help.
+
+### Fixed
+
+- A failed or slow voice service no longer drops the call: the request is repeated, the
+  assistant fills a long pause, asks to repeat the phrase and alerts the operator. It says
+  goodbye only after three failed turns in a row.
+- The assistant no longer cuts in when the other side only pauses: if they go on
+  talking while a reply is being prepared, the reply is dropped and the whole phrase is
+  answered. What they said meanwhile used to be lost in a live call.
+- The assistant no longer reads its service JSON aloud when a model wraps or cuts it.
+- The model check no longer rejects models that send no text within one token.
+- Models keep the reply format through long calls, so the hang-up and the outcome
+  are not lost.
+- People who answer after a hold or a transfer are no longer skipped as hold music.
+- A call that ends without an outcome or a result gets them from the transcript
+  right after hanging up.
+- The assistant no longer says goodbye in the turn where a time is agreed.
+
 ## [0.0.3] - 2026-12-21
 
 ### Added
@@ -114,7 +158,8 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.3...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.4...dev
+[0.0.4]: https://github.com/itwormz/aidovox/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/itwormz/aidovox/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/itwormz/aidovox/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/itwormz/aidovox/releases/tag/v0.0.1

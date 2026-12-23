@@ -182,14 +182,19 @@ You can configure each profile separately in **Settings → Models**.
 
 | Profile | Model ID | Voice (TTS) |
 | --- | --- | --- |
-| STT · Whisper Large V3 | `openai/whisper-large-v3` | Leave empty |
-| LLM · GPT-4o mini | `openai/gpt-4o-mini` | Leave empty |
+| STT · Inworld STT 1.5 | `inworld/inworld-stt-1.5` | Leave empty |
+| LLM · Claude Haiku 5.5 | `anthropic/claude-haiku-5.5` | Leave empty |
 | TTS · Eleven Flash v2.5 | `elevenlabs/eleven-flash-v2.5` | `george` |
 
 To configure a profile by hand, choose the **External endpoint** source, the
 `openai_compatible` adapter, Base URL `https://openrouter.ai/api/v1` and a
 timeout of `60`. Enter the model ID and the OpenRouter key, then press
 **Save**, **Check** and **Activate**. OpenRouter may bill the check.
+
+**Balances** on the upcoming-calls page show what is left on Telnyx, ElevenLabs and
+OpenRouter. An ordinary OpenRouter key reports only its spending, so either enter your
+balance to count down from or add an optional management key.
+
 [OpenRouter setup and checks](docs/integrations/openrouter.md)
 
 ## 📞 Calls
@@ -289,9 +294,9 @@ Text simulation never dials.
   opening the call. Alerts appear in the conversation and in the call result.
 - 📝 **Templates.** Menu, hold, common situations, outcome, survey and translation rules are in
   **Settings → Assistant → Templates and response format**.
-- ⏱️ **Limits.** A conversation lasts no longer than the smaller of two values:
-  the scenario's and the server's (300 seconds by default). Scenario money
-  limits do not stop billing, so set limits with your providers.
+- ⏱️ **Limits.** Each scenario sets its own **Maximum call duration** in the editor,
+  30 minutes in a new one, waiting on hold included. Scenario money limits do not
+  stop billing, so set limits with your providers.
 - 🎧 **Recordings.** **Settings → Storage** sets separate rules for audio and
   transcripts; both are kept for seven days by default. Audio is recorded only
   if you confirmed the other party's consent when applying the scenario.

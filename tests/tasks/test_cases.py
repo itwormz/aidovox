@@ -375,3 +375,16 @@ def test_every_case_builds_from_the_web_editor_blank(instance):
                 document = response.json()["document"]
                 assert document["metadata"]["tags"] == [f"case:{case.id}"]
                 assert "status" in document["output"]["fields"]
+
+
+def test_practice_call_builds_a_valid_task():
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).parents[2]
+    scenario = yaml.safe_load((root / "templates/simulations/boot-fitting.yaml").read_text())
+    task = apply_case(blank("en"), scenario["case"], scenario["answers"], scenario["locale"])
+    assert "confirm_time_within_windows" in task["authority"]["allowed_actions"]
+    # The persona is for whoever plays the shop; the assistant must not see it.
+    assert "instep pressure" not in str(task)

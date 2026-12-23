@@ -119,7 +119,7 @@ class FakeVoiceAdapter:
             capability=self.capability(), health=self.health(), latency=self.metrics()
         )
 
-    def transcribe(self, audio: bytes, audio_format: str = "wav") -> str:
+    def transcribe(self, audio: bytes, audio_format: str = "wav", language: str = "") -> str:
         return "synthetic transcript"
 
     def chat(self, messages: list[dict[str, str]]) -> str:
@@ -127,6 +127,43 @@ class FakeVoiceAdapter:
 
     def synthesize(self, text: str, response_format: str = "mp3") -> bytes:
         return b"\x00\x00" * 128
+
+
+def _stream_text(response: httpx.Response, patience: float):
+    """Text pieces of a streamed chat completion.
+
+    Failures look like those of a plain request, so a call can repeat them the same way.
+    """
+    finished = False
+    heard = time.monotonic()
+    for line in response.iter_lines():
+        if not line.startswith("data:"):
+            # Keep-alive comments reset the read timeout, so silence is measured here.
+            if time.monotonic() - heard > patience:
+                raise httpx.ReadTimeout("no data in the stream", request=response.request)
+            continue
+        heard = time.monotonic()
+        data = line[5:].strip()
+        if data == "[DONE]":
+            return
+        try:
+            chunk = json.loads(data)
+        except ValueError:
+            continue
+        if failure := chunk.get("error"):  # the provider failed after answering 200
+            code = failure.get("code") if isinstance(failure, dict) else None
+            if not isinstance(code, int):
+                raise VoiceError("llm_failed")
+            raise httpx.HTTPStatusError(
+                "error in the stream", request=response.request, response=httpx.Response(code)
+            )
+        choices = chunk.get("choices") or [{}]
+        finished = finished or bool(choices[0].get("finish_reason"))
+        text = (choices[0].get("delta") or {}).get("content")
+        if text:
+            yield text
+    if not finished:
+        raise httpx.RemoteProtocolError("the stream was cut off", request=response.request)
 
 
 class OpenAICompatibleAdapter:
@@ -143,6 +180,13 @@ class OpenAICompatibleAdapter:
         self.profile = profile
         self.token = token
         self._transport = transport
+        # OpenRouter reserves credit for the longest reply allowed and answers 402 when
+        # parallel requests reserve too much, so a call sets a limit.
+        self.max_tokens: int | None = None
+
+    @property
+    def _patience(self) -> float:
+        return float(self.profile.timeout_seconds or 30)
 
     def _client(self) -> httpx.Client:
         headers = dict(self.profile.headers)
@@ -150,7 +194,7 @@ class OpenAICompatibleAdapter:
             headers["Authorization"] = f"Bearer {self.token}"
         return httpx.Client(
             base_url=(self.profile.base_url or "").rstrip("/"),
-            timeout=float(self.profile.timeout_seconds or 30),
+            timeout=self._patience,
             trust_env=False,
             follow_redirects=False,
             headers=headers,
@@ -202,8 +246,10 @@ class OpenAICompatibleAdapter:
             return ProbeResult(health=Health(ok=False, code=_error_code(error)))
         return ProbeResult(capability=self.capability(), health=health, latency=latency)
 
-    def transcribe(self, audio: bytes, audio_format: str = "wav") -> str:
-        return str(self._transcribe(audio, audio_format).get("text") or "")
+    def transcribe(self, audio: bytes, audio_format: str = "wav", language: str = "") -> str:
+        """``language`` (ISO 639-1) stops Whisper from guessing it on short phrases, where
+        it otherwise invents words or answers with a translation."""
+        return str(self._transcribe(audio, audio_format, language=language).get("text") or "")
 
     def transcribe_with_language(self, audio: bytes) -> tuple[str, str | None]:
         verbose = (
@@ -214,7 +260,9 @@ class OpenAICompatibleAdapter:
         language = result.get("language")
         return str(result.get("text") or ""), language if isinstance(language, str) else None
 
-    def _transcribe(self, audio: bytes, audio_format: str, *, verbose: bool = False) -> dict:
+    def _transcribe(
+        self, audio: bytes, audio_format: str, *, verbose: bool = False, language: str = ""
+    ) -> dict:
         if self.component != "stt":
             raise VoiceError("unsupported_source")
         payload = {
@@ -226,20 +274,53 @@ class OpenAICompatibleAdapter:
         }
         if verbose:
             payload["response_format"] = "verbose_json"
+        if language:
+            payload["language"] = language
         with self._client() as client:
             response = client.post("/audio/transcriptions", json=payload)
             response.raise_for_status()
         return response.json()
 
+    def _openrouter_options(self) -> dict[str, object]:
+        """Newer models think by default, which is dead air on a call. Only OpenRouter
+        accepts this option for every model; other servers may reject it."""
+        if httpx.URL(self.profile.base_url or "").host != "openrouter.ai":
+            return {}
+        options: dict[str, object] = {"reasoning": {"effort": "none"}}
+        if self.max_tokens:
+            options["max_tokens"] = self.max_tokens
+        return options
+
     def chat(self, messages: list[dict[str, str]]) -> str:
         if self.component != "llm":
             raise VoiceError("unsupported_source")
-        payload = {"model": self.profile.model_id, "messages": messages}
+        payload = {
+            "model": self.profile.model_id,
+            "messages": messages,
+            **self._openrouter_options(),
+        }
         with self._client() as client:
             response = client.post("/chat/completions", json=payload)
             response.raise_for_status()
         choices = response.json().get("choices") or [{}]
         return str((choices[0].get("message") or {}).get("content", ""))
+
+    def chat_stream(self, messages: list[dict[str, str]]):
+        """Yield the reply's text as the model writes it."""
+        if self.component != "llm":
+            raise VoiceError("unsupported_source")
+        payload = {
+            "model": self.profile.model_id,
+            "messages": messages,
+            "stream": True,
+            **self._openrouter_options(),
+        }
+        with (
+            self._client() as client,
+            client.stream("POST", "/chat/completions", json=payload) as response,
+        ):
+            response.raise_for_status()
+            yield from _stream_text(response, self._patience)
 
     def _speech_payload(self, text: str, response_format: str) -> dict[str, object]:
         payload: dict[str, object] = {
@@ -354,8 +435,9 @@ class OpenAICompatibleAdapter:
         payload = {
             "model": self.profile.model_id,
             "messages": [{"role": "user", "content": "Reply with the single word ok."}],
-            "max_tokens": 1,
+            "max_tokens": 16,  # with one token some models send no visible text
             "stream": True,
+            **self._openrouter_options(),
         }
         start = time.monotonic()
         first_token: float | None = None
@@ -364,21 +446,9 @@ class OpenAICompatibleAdapter:
             client.stream("POST", "/chat/completions", json=payload) as response,
         ):
             response.raise_for_status()
-            for line in response.iter_lines():
-                if not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                if data == "[DONE]":
-                    break
-                try:
-                    chunk = json.loads(data)
-                except ValueError:
-                    continue
-                choices = chunk.get("choices") or [{}]
-                delta = choices[0].get("delta") or {}
-                if delta.get("content") and first_token is None:
-                    first_token = round((time.monotonic() - start) * 1000, 1)
-                    break
+            for _ in _stream_text(response, self._patience):
+                first_token = round((time.monotonic() - start) * 1000, 1)
+                break
         if first_token is None:
             raise VoiceError("protocol")
         elapsed = round((time.monotonic() - start) * 1000, 1)
@@ -455,14 +525,15 @@ class LocalWhisperAdapter:
             capability=self.capability(), health=self.health(), latency=self.metrics()
         )
 
-    def transcribe(self, audio: bytes, audio_format: str = "wav") -> str:
+    def transcribe(self, audio: bytes, audio_format: str = "wav", language: str = "") -> str:
         path = _wav_tempfile(audio)
         try:
             kind, model = self._load()
+            hint = {"language": language} if language else {}
             if kind == "mlx":
-                result = model.transcribe(path, path_or_hf_repo=self.profile.model_id)
+                result = model.transcribe(path, path_or_hf_repo=self.profile.model_id, **hint)
                 return str(result.get("text", "")).strip()
-            segments, _info = model.transcribe(path, beam_size=1, vad_filter=True)
+            segments, _info = model.transcribe(path, beam_size=1, vad_filter=True, **hint)
             return " ".join(segment.text for segment in segments).strip()
         except VoiceError:
             raise

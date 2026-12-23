@@ -53,6 +53,12 @@ class DisclosureGuard:
             result = result.replace(value, self.placeholder)
         return result
 
+    def undecided(self, text: str) -> bool:
+        """True when the text may end in the middle of a forbidden value."""
+        return any(
+            text.endswith(value[:size]) for value in self.values for size in range(1, len(value))
+        )
+
 
 def build_system_prompt(task: TaskDocument, prompts: Prompts = DEFAULTS) -> str:
     identity = task.identity

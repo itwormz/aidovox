@@ -17,8 +17,8 @@ from pathlib import Path
 import httpx
 
 COMPONENTS = (
-    ("stt", "openai/whisper-large-v3", None),
-    ("llm", "openai/gpt-4o-mini", None),
+    ("stt", "inworld/inworld-stt-1.5", None),
+    ("llm", "anthropic/claude-haiku-5.5", None),
     ("tts", "hexgrad/kokoro-82m", "af_heart"),
 )
 FAKE_COMPONENTS = (("stt", "fake_stt", None), ("llm", "fake_llm", None), ("tts", "fake_tts", None))
