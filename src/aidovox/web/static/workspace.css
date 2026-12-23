@@ -2430,14 +2430,32 @@ button.ui-select.ui-invalid {
 #workspace .section-empty { margin: 0; padding: 6px 10px; }
 .value-row {
   display: grid;
-  grid-template-columns: minmax(0, 180px) minmax(0, 1fr) 30px;
-  gap: 0 var(--s-1);
+  grid-template-columns: 22px minmax(0, 170px) minmax(0, 1fr) 62px;
+  gap: 0 2px;
   align-items: center;
   padding: 1px 4px 1px 0;
 }
 .value-row + .value-row { border-top: 1px solid var(--border); }
 #workspace .value-label { color: var(--muted); }
-.value-extra { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-3); padding: 0 0 6px 10px; }
+.row-tools { display: flex; justify-content: flex-end; }
+#workspace .grip { width: 22px; color: var(--muted); cursor: grab; touch-action: none; opacity: .55; }
+#workspace .grip:is(:hover, :focus-visible) { opacity: 1; }
+/* With a mouse the row's own actions show up when they are needed. */
+@media (hover: hover) {
+  .row-tools, #workspace .section-head > .icon-button { opacity: 0; transition: opacity .12s; }
+  :is(.value-row, .section-head):is(:hover, :focus-within) > :is(.row-tools, .icon-button) { opacity: 1 !important; }
+}
+.value-row.dragging { opacity: .35; }
+.drop-line { height: 2px; margin: -1px 0; border-radius: 2px; background: var(--accent); }
+.drag-ghost { position: fixed; top: 0; left: 0; z-index: 50; max-width: 240px; padding: 5px 12px; overflow: hidden; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--surface); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }
+#workspace .add-line { display: inline-flex; align-items: center; gap: var(--s-1); width: auto; margin: 0; padding: 5px 8px 5px 4px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--accent); font-size: var(--text-sm); font-weight: 550; cursor: pointer; list-style: none; }
+#workspace .add-line { gap: var(--s-1) !important; }
+#workspace .menu > .add-line { color: var(--muted); font-weight: 450; }
+#workspace .add-line:is(:hover, :focus-visible), #workspace .menu[open] > .add-line { background: var(--accent-soft); color: var(--accent); }
+#workspace .add-line::before { display: none; }
+#workspace .add-line .ui-icon { width: 16px; height: 16px; }
+.value-extra { grid-column: 3 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-3); padding: 0 0 6px 10px; }
 .value-extra > small { margin: 0; }
 #workspace .value-extra label { display: flex; align-items: center; gap: var(--s-2); max-width: 100%; margin: 0; }
 #workspace .value-extra :is(.ui-picker, .ui-picker input) { flex: 1 1 0; width: auto; min-width: 0; }
@@ -2446,10 +2464,8 @@ button.ui-select.ui-invalid {
 .section-also small { margin: 0; }
 .field-error { color: var(--danger); }
 #workspace [aria-invalid="true"] { border-color: var(--danger); }
-#workspace :is(.section-head, .value-row) .menu { margin: 0; }
-#workspace .menu > .icon-button { list-style: none; }
-#workspace .menu > .icon-button::before { display: none; }
-:is(.section-head, .value-row) .menu-pop { min-width: 210px; max-height: 320px; overflow: auto; box-shadow: 0 10px 30px rgba(0, 0, 0, .16); }
+#workspace .data-section > .menu { width: fit-content; margin: 0; }
+.data-section > .menu > .menu-pop { right: auto; left: 0; min-width: 210px; max-height: 320px; overflow: auto; box-shadow: 0 10px 30px rgba(0, 0, 0, .16); }
 #workspace .menu-pop button { margin: 0; padding: 6px 10px; font-weight: 450; }
 #workspace .menu-group { margin: 0; padding: 6px 10px 2px; }
 .type-row {
@@ -2487,8 +2503,14 @@ button.ui-select.ui-invalid {
   .person-row strong { white-space: nowrap; }
 }
 @media (max-width: 720px) {
-  .value-row { grid-template-columns: minmax(0, 128px) minmax(0, 1fr) 30px; }
-  .value-extra { grid-column: 1 / -1; }
+  /* The name above the value, so that neither is cut. */
+  .value-row { grid-template-columns: 26px minmax(0, 1fr) auto; }
+  .value-row > :is(.grip, .row-tools) { grid-row: 1 / 3; }
+  .value-row > .row-tools { grid-column: 3; }
+  .value-row > :is(.value-label, .value-label + *) { grid-column: 2; }
+  #workspace .value-row > .value-label { min-height: 0; padding-block: 3px 0; font-size: var(--text-xs); }
+  #workspace .value-row > .value-label + :is(input, .ui-picker), #workspace .value-row > .value-label + .ui-picker input { min-height: 0; padding-block: 2px 5px; }
+  .value-extra { grid-column: 2 / -1; }
   .type-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .type-row .type-info { grid-column: 1 / -1; }
   .type-row .icon-button { justify-self: end; grid-column: 2; }

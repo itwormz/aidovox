@@ -470,14 +470,30 @@ test("sections are the user's own: values without one get it by kind, move and s
   const sections = () => nodes().filter(e => /^library-section-/.test(String(e.id))).map(e => e.value);
   assert.deepEqual(sections(), ["Contacts", "Other"]);
   assert.equal(ui.execute("Library.hasChanges()"), false);
-  ui.find("library-move-ref-g").onclick();
+  const press = (id, key) => ui.find(`library-drag-${id}`).onkeydown({ key, preventDefault() {} });
+  press("ref", "ArrowUp");
+  press("ref", "ArrowUp");
   const other = nodes().find(e => /^library-remove-section-new-/.test(String(e.id)));
   await other.onclick();
   ui.type("library-section-g", "For booking");
   await ui.find("library-save").onclick();
   const { groups, fields, removed_groups } = ui.calls.at(-1).body;
-  assert.deepEqual(groups.map(g => [g.id, g.name, [...g.fields].sort()]), [["g", "For booking", ["phone", "ref"]]]);
+  assert.deepEqual(groups.map(g => [g.id, g.name, [...g.fields]]), [["g", "For booking", ["ref", "phone"]]]);
   assert.deepEqual([fields, removed_groups], [[], []]);
+});
+
+test("values keep the order they were given, and moving one back is not a change", async () => {
+  const ui = await library();
+  const order = () => ui.element("library-panel").querySelectorAll("*").map(e => String(e.id)).filter(id => id.startsWith("library-value-"));
+  const press = (id, key) => ui.find(`library-drag-${id}`).onkeydown({ key, preventDefault() {} });
+  const before = order();
+  assert.equal(before.length, 2);
+  press("ref", before[0].endsWith("ref") ? "ArrowDown" : "ArrowUp");
+  assert.deepEqual(order(), [...before].reverse());
+  assert.equal(ui.execute("Library.hasChanges()"), true);
+  press("ref", before[0].endsWith("ref") ? "ArrowUp" : "ArrowDown");
+  assert.deepEqual(order(), before);
+  assert.equal(ui.execute("Library.hasChanges()"), false);
 });
 
 test("deleting a section moves its values to another one", async () => {

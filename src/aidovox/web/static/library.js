@@ -8,13 +8,13 @@ const Library = (() => {
     subtitle: ["Раздел или отдельное значение можно разрешить помощнику в каждом сценарии.", "Each scenario can allow the assistant a whole section or single values."],
     owner: ["Мои данные", "My data"], addPerson: ["Добавить человека", "Add person"], newPerson: ["Новый человек", "New person"],
     name: ["Как назвать человека", "What to call this person"], nameHint: ["Название нужно только вам. Имя для разговора добавьте как значение.", "The name is only for you. Add the name used in calls as a value."],
-    deletePerson: ["Удалить человека", "Delete person"], deletePersonHelp: ["Вместе с человеком удалятся его значения и наборы.", "The person's values and sets are deleted too."],
+    deletePerson: ["Удалить человека", "Delete person"], deletePersonHelp: ["Вместе с человеком удалятся его значения и разделы.", "The person's values and sections are deleted too."],
     category_basic: ["Основное", "Basics"], category_contacts: ["Контакты", "Contacts"], category_ids: ["Документы и номера", "Documents and numbers"], category_other: ["Другое", "Other"],
     addValue: ["Добавить значение", "Add value"], label: ["Название", "Name"], value: ["Значение", "Value"], remove: ["Удалить", "Delete"],
     expiry: ["Действует до", "Valid until"], expired: ["Срок истёк", "Expired"], review: ["Нужно проверить", "Needs review"], correct: ["Всё верно", "It is correct"],
     noValues: ["Пока пусто", "Nothing here yet"],
-    addSection: ["Добавить раздел", "Add section"], sectionName: ["Название раздела", "Section name"], removeSection: ["Удалить раздел", "Delete section"], more: ["Ещё", "More"],
-    moveTo: ["Перенести в раздел", "Move to section"], moveValues: ["Значения перейдут в раздел «{to}». Сценарии, где разрешён этот раздел целиком, нужно будет проверить заново.", "Its values move to “{to}”. Scenarios that allow the whole section will need a new review."],
+    addSection: ["Добавить раздел", "Add section"], sectionName: ["Название раздела", "Section name"], removeSection: ["Удалить раздел", "Delete section"],
+    move: ["Перетащите мышью или двигайте стрелками вверх и вниз", "Drag with the mouse or move with the up and down arrows"], moveValues: ["Значения перейдут в раздел «{to}». Сценарии, где разрешён этот раздел целиком, нужно будет проверить заново.", "Its values move to “{to}”. Scenarios that allow the whole section will need a new review."],
     alsoIn: ["Также входит:", "Also includes:"], missing: ["удалено", "deleted"],
     types: ["Виды значений", "Kinds of values"], typesHelp: ["Из этого списка выбирается новое значение. Встроенные виды можно переименовать, но не удалить.", "A new value is chosen from this list. Built-in kinds can be renamed but not deleted."],
     addType: ["Добавить вид", "Add a kind"], labelRu: ["По-русски", "In Russian"], labelEn: ["По-английски", "In English"], category: ["Раздел", "Section"], validator: ["Проверка", "Check"],
@@ -88,13 +88,15 @@ const Library = (() => {
       return own.key;
     };
     const known = (catalog?.fields || []).filter(f => f.person_id === id);
-    const fields = [...known].sort((a, b) => CATEGORIES.indexOf(typeOf(a.field_type).category) - CATEGORIES.indexOf(typeOf(b.field_type).category))
+    const placed = groups.flatMap(g => g.also), rank = f => placed.includes(f.id) ? placed.indexOf(f.id) : placed.length;
+    const fields = [...known].sort((a, b) => rank(a) - rank(b) || CATEGORIES.indexOf(typeOf(a.field_type).category) - CATEGORIES.indexOf(typeOf(b.field_type).category))
       .map(f => ({ key: f.id, id: f.id, section: section(f), type: f.field_type, label: f.label, value: f.value ?? "", expires: f.expires_at || null, reviewed: false }));
     if (!groups.length) groups.push({ key: `new-${++counter}`, id: null, name: text("category_basic"), also: [], missing: [] });
     draft = {
       name: person?.kind === "owner" ? "" : person?.display_name || "",
       fields, groups,
     };
+    arrange();
     original = essence();
   }
   function startTypes() {
@@ -164,34 +166,76 @@ const Library = (() => {
     const person = people().find(p => p.id === personId), card = el("div", null, "card pane");
     const head = el("div", null, "spread");
     head.append(el("h2", person ? nameOf(person) : text("newPerson")));
-    const tools = el("div", null, "actions"); head.append(tools);
-    tools.append(button(text("addSection"), "library-add-section", () => { const key = `new-${++counter}`; draft.groups.push({ key, id: null, name: "", also: [], missing: [] }); draw(); $(`library-section-${key}`).focus(); }, "btn-compact"));
-    if (person && person.kind !== "owner") tools.append(iconButton("trash", text("deletePerson"), "library-delete-person", () => removePerson(person)));
+    if (person && person.kind !== "owner") head.append(iconButton("trash", text("deletePerson"), "library-delete-person", () => removePerson(person)));
     card.append(head);
     if (person?.kind !== "owner") {
       const label = el("label"); label.append(el("span", text("name")), input("library-name", text("name"), draft.name, v => { draft.name = v; }), el("small", text(wrong.name ? "wrong_label" : "nameHint"), wrong.name ? "field-error" : "muted"));
       card.append(label);
     }
     for (const group of draft.groups) card.append(sectionView(group));
+    card.append(adder(button(null, "library-add-section", () => { const key = `new-${++counter}`; draft.groups.push({ key, id: null, name: "", also: [], missing: [] }); draw(); $(`library-section-${key}`).focus(); }), "addSection"));
     body.append(card);
   }
-  function menu(name, label, id, cls) {
-    const box = el("details", null, `menu ${cls || ""}`), summary = el("summary", null, "icon-button"), list = el("div", null, "menu-pop"), icon = window.Workspace?.ui?.icon;
-    if (icon) summary.append(icon(name));
-    summary.id = id; summary.setAttribute("aria-label", label); summary.title = label;
-    box.append(summary, list); box.list = list;
-    return box;
+  // "+ Add …" stands where the new item will appear.
+  function adder(node, key) {
+    const icon = window.Workspace?.ui?.icon;
+    node.className = "add-line";
+    if (icon) node.append(icon("plus"));
+    node.append(el("span", text(key)));
+    return node;
+  }
+  function arrange() { draft.fields = draft.groups.flatMap(group => draft.fields.filter(item => item.section === group.key)); }
+  // Puts a value into a section before another value, or at its end.
+  function place(item, section, before) {
+    const rest = draft.fields.filter(x => x !== item), at = before ? rest.indexOf(before) : rest.length;
+    item.section = section; rest.splice(at, 0, item); draft.fields = rest;
+    const group = draft.groups.find(g => g.key === section); group.also = group.also.filter(key => key !== item.key);
+    arrange(); draw(); $(`library-drag-${item.key}`)?.focus();
+  }
+  function step(item, down) {
+    const rows = draft.fields.filter(x => x.section === item.section), at = rows.indexOf(item);
+    if (down ? at < rows.length - 1 : at > 0) { place(item, item.section, down ? rows[at + 2] : rows[at - 1]); return; }
+    const next = draft.groups[draft.groups.findIndex(g => g.key === item.section) + (down ? 1 : -1)];
+    if (next) place(item, next.key, down ? draft.fields.find(x => x.section === next.key) : null);
+  }
+  function drag(event, item, row) {
+    if (busy || event.button) return;
+    event.preventDefault();
+    const version = epoch, panel = $("library-panel"), line = el("div", null, "drop-line"), ghost = el("div", item.label, "drag-ghost");
+    let x = event.clientX, y = event.clientY, frame = 0, target = null;
+    const follow = () => {
+      const edge = 90, over = y < edge ? y - edge : Math.max(0, y - (window.innerHeight - edge));
+      if (over) window.scrollBy(0, over / 5);
+      const boxes = [...panel.querySelectorAll(".data-section")], box = boxes.find(b => y < b.getBoundingClientRect().bottom) || boxes.at(-1);
+      const next = [...box.querySelectorAll(".value-row")].find(r => { const place = r.getBoundingClientRect(); return y < place.top + place.height / 2; });
+      if (target?.box !== box || target.next !== next) { target = { box, next }; box.insertBefore(line, next || box.querySelector(".section-also, .menu")); }
+      ghost.style.transform = `translate(${x + 14}px, ${y - 14}px)`;
+      frame = requestAnimationFrame(follow);
+    };
+    const move = e => { x = e.clientX; y = e.clientY; };
+    const end = drop => {
+      cancelAnimationFrame(frame); line.remove(); ghost.remove(); row.classList.remove("dragging"); document.body.classList.remove("sorting");
+      for (const [name, handler] of Object.entries(handlers)) document.removeEventListener(name, handler);
+      if (!drop || !target || version !== epoch || busy || target.next === row) return;
+      place(item, target.box.dataset.key, draft.fields.find(f => f.key === target.next?.dataset.key));
+    };
+    const handlers = { pointermove: move, pointerup: () => end(true), pointercancel: () => end(false), keydown: e => { if (e.key === "Escape") end(false); } };
+    for (const [name, handler] of Object.entries(handlers)) document.addEventListener(name, handler);
+    row.classList.add("dragging"); document.body.classList.add("sorting"); document.body.append(ghost);
+    follow();
   }
   function sectionView(group) {
-    const box = el("div", null, "data-section"), head = el("div", null, "section-head");
+    const box = el("div", null, "data-section"); box.dataset.key = group.key;
+    const head = el("div", null, "section-head");
     const name = input(`library-section-${group.key}`, text("sectionName"), group.name, v => { group.name = v; }); name.placeholder = text("sectionName");
-    const add = menu("plus", `${text("addValue")}: ${group.name}`, `library-add-value-${group.key}`);
-    for (const item of typesOf()) add.list.append(button(typeLabel(item), `library-add-${group.key}-${item.key}`, () => {
+    const add = el("details", null, "menu"), summary = adder(el("summary"), "addValue"), kinds = el("div", null, "menu-pop");
+    summary.id = `library-add-value-${group.key}`; add.append(summary, kinds);
+    for (const item of typesOf()) kinds.append(button(typeLabel(item), `library-add-${group.key}-${item.key}`, () => {
       const key = `new-${++counter}`;
       draft.fields.push({ key, id: null, section: group.key, type: item.key, label: typeLabel(item), value: "", expires: null, reviewed: false });
       draw(); $(`library-value-${key}`).focus();
     }));
-    head.append(name, add);
+    head.append(name);
     if (draft.groups.length > 1) head.append(iconButton("trash", `${text("removeSection")}: ${group.name}`, `library-remove-section-${group.key}`, () => removeSection(group)));
     box.append(head);
     if (wrong[group.key]) box.append(el("small", text("wrong_label"), "field-error"));
@@ -204,6 +248,7 @@ const Library = (() => {
       for (const label of group.missing) also.append(button(`${label} · ${text("missing")} ×`, null, () => { group.missing = group.missing.filter(x => x !== label); draw(); }, "chip danger-link"));
       box.append(also);
     }
+    box.append(add);
     return box;
   }
   async function removeSection(group) {
@@ -221,18 +266,13 @@ const Library = (() => {
     const value = input(`library-value-${item.key}`, item.label || text("value"), item.value, v => { item.value = v; }, validator === "date" ? "date" : "text");
     if (validator === "phone") value.inputMode = "tel";
     if (validator === "email") value.inputMode = "email";
-    const actions = menu("dots", `${text("more")}: ${item.label}`, `library-more-${item.key}`), showExpiry = item.expires || item.open;
-    const fill = () => {
-      actions.list.replaceChildren();
-      if (!showExpiry) actions.list.append(button(text("expiry"), `library-expiry-toggle-${item.key}`, () => { item.open = true; draw(); $(`library-expiry-${item.key}`)?.focus(); }));
-      const others = draft.groups.filter(g => g.key !== item.section && g.name.trim());
-      if (others.length) actions.list.append(el("p", text("moveTo"), "menu-group"));
-      for (const group of others) actions.list.append(button(group.name, `library-move-${item.key}-${group.key}`, () => { item.section = group.key; group.also = group.also.filter(key => key !== item.key); draw(); }));
-      actions.list.append(button(text("remove"), `library-remove-${item.key}`, () => removeValue(item), "danger-link"));
-    };
-    fill();
-    actions.ontoggle = () => { if (actions.open) fill(); }; // sections may have been named since
-    row.append(label, value, actions);
+    const grip = iconButton("grip", `${item.label}. ${text("move")}`, `library-drag-${item.key}`, null); grip.className += " grip"; grip.title = text("move");
+    grip.onpointerdown = event => drag(event, item, row);
+    grip.onkeydown = event => { if (["ArrowUp", "ArrowDown"].includes(event.key)) { event.preventDefault(); step(item, event.key === "ArrowDown"); } };
+    const tools = el("div", null, "row-tools"), showExpiry = item.expires || item.open; row.dataset.key = item.key;
+    if (!showExpiry) tools.append(iconButton("clock", `${text("expiry")}: ${item.label}`, `library-expiry-toggle-${item.key}`, () => { item.open = true; draw(); $(`library-expiry-${item.key}`)?.focus(); }));
+    tools.append(iconButton("trash", `${text("remove")}: ${item.label}`, `library-remove-${item.key}`, () => removeValue(item)));
+    row.append(grip, label, value, tools);
     const extra = el("div", null, "value-extra");
     if (wrong[item.key]) { value.setAttribute("aria-invalid", "true"); extra.append(el("small", text(`wrong_${wrong[item.key]}`), "field-error")); }
     if (showExpiry) {

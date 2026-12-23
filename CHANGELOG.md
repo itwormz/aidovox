@@ -21,7 +21,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - People and data is one screen: people on the left, everything about one of them on the
-  right, in sections you name yourself. All edits are saved together with a single button,
+  right, in sections you name yourself. Values are dragged into order and between sections. All edits are saved together with a single button,
   or not at all, and wrong values are explained next to the field.
 - A scenario may tell a whole section of someone's data or single values from it, chosen in
   one list.
