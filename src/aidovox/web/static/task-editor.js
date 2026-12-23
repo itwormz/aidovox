@@ -69,7 +69,7 @@ const TaskEditor = (() => {
       ["conversation.retry.enabled", "Повторные попытки", "Retries", "boolean"],
       ["conversation.retry.max_additional_attempts", "Максимум дополнительных попыток", "Maximum additional attempts", "integer"],
       ["conversation.retry.interval_seconds", "Интервал между попытками, с", "Retry interval, seconds", "integer"],
-      ["conversation.retry.retry_on", "Когда предлагать повтор (коды исхода: no_connection, dropped, closed, callback_promised, hung_up, silent, hold_limit, ivr_failed, voicemail)", "When to offer a repeat (outcome codes: no_connection, dropped, closed, callback_promised, hung_up, silent, hold_limit, ivr_failed, voicemail)", "lines"],
+      ["conversation.retry.retry_on", "Когда предлагать повтор (коды исхода: no_connection, dropped, closed, callback_promised, hung_up, silent, hold_limit, ivr_failed, voicemail, service_failure)", "When to offer a repeat (outcome codes: no_connection, dropped, closed, callback_promised, hung_up, silent, hold_limit, ivr_failed, voicemail, service_failure)", "lines"],
       ["conversation.retry.authorization", "Подтверждение повторных попыток", "Retry authorization", "select", [["preapproved_in_task","Заранее в сценарии","Preapproved in task"],["before_each_attempt","Перед каждой попыткой","Before each attempt"]]],
       ["conversation.retry.respect_schedule_window", "Соблюдать разрешённое окно", "Respect schedule window", "boolean"],
     ]},

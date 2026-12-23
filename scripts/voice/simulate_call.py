@@ -15,6 +15,8 @@ Input, one command per line:
   /menu TEXT      a recorded menu (same audio path, marked in the log)
   /music SECONDS  hold music
   /silence SECONDS
+  /fail PART [N]  the next N (default 1) requests to stt, llm or tts fail
+  /slow SECONDS   the next model reply starts this much later
   /hangup
 """
 
@@ -26,6 +28,7 @@ import math
 import random
 import re
 import sys
+import threading
 import time
 import wave
 from array import array
@@ -42,6 +45,7 @@ from aidovox.tasks.schema import TaskDocument
 from aidovox.telephony.audiosocket import FRAME_SAMPLES, SAMPLE_RATE, resample_pcm16
 from aidovox.telephony.runtime import DEFAULT_TTS_RATE, CallRuntime
 from aidovox.voice.adapters import build_adapter
+from aidovox.voice.contracts import VoiceError
 from aidovox.voice.service import VoiceService
 
 FRAME_SECONDS = FRAME_SAMPLES / SAMPLE_RATE
@@ -104,6 +108,9 @@ class Simulation:
             return self.answers[-1]
 
         service.chat = recorded  # keep the raw replies for the review
+        self.failures = {"stt": 0, "llm": 0, "tts": 0}
+        self.delay = 0.0
+        self.break_on_demand(service)
         dialogue = TaskDialogue(task)
         private = [line for line in task.context.private_notes.splitlines() if line.strip()]
         builder = VoiceCallRuntime(
@@ -116,6 +123,38 @@ class Simulation:
         self.runtime = builder.factory(None, clock=self.clock)
         self.runtime.send_dtmf = lambda keys: self.emit("keys", keys)
         self.runtime.start()
+        self.runtime.prepare_phrases()
+
+    def break_on_demand(self, service: VoiceService) -> None:
+        """Let /fail and /slow disturb the requests of the call."""
+        streams = service.chat_stream, service.synthesize_stream
+        transcribe = service.transcribe
+
+        def check(part: str) -> None:
+            if self.failures[part]:
+                self.failures[part] -= 1
+                raise VoiceError(f"{part}_failed")
+
+        def chat_stream(account_id: str, messages: list[dict[str, str]]):
+            check("llm")
+            delay, self.delay = self.delay, 0.0
+            time.sleep(delay)
+            answer = ""
+            for piece in streams[0](account_id, messages):
+                answer += piece
+                yield piece
+            self.answers.append(answer)
+
+        def synthesize_stream(account_id: str, text: str, response_format: str = "pcm"):
+            check("tts")
+            yield from streams[1](account_id, text, response_format)
+
+        def transcribe_line(account_id: str, audio: bytes, language: str = "") -> str:
+            check("stt")
+            return transcribe(account_id, audio, language)
+
+        service.chat_stream, service.synthesize_stream = chat_stream, synthesize_stream
+        service.transcribe = transcribe_line
 
     def emit(self, kind: str, text: str, **extra) -> None:
         entry = {"at": round(self.clock(), 1), "kind": kind, "text": text, **extra}
@@ -144,7 +183,7 @@ class Simulation:
     def feed(self, samples: array) -> None:
         """Push audio frame by frame; whatever the assistant says plays in between."""
         samples.extend([0] * (-len(samples) % FRAME_SAMPLES))
-        arrived = 0
+        arrived, lock = 0, threading.Lock()
 
         def arrive(end: int) -> None:
             nonlocal arrived
@@ -155,7 +194,8 @@ class Simulation:
         def continuing() -> bool:
             # What the other side said while the assistant was thinking.
             thinking = self.clock.spent + self.clock.live - before
-            arrive(start + FRAME_SAMPLES + int(thinking * SAMPLE_RATE))
+            with lock:
+                arrive(start + FRAME_SAMPLES + int(thinking * SAMPLE_RATE))
             return CallRuntime.continuing(self.runtime)
 
         self.runtime.continuing = continuing
@@ -163,6 +203,8 @@ class Simulation:
             if self.runtime.finished:
                 return
             arrive(start + FRAME_SAMPLES)
+            if self.runtime.recognizing:
+                time.sleep(FRAME_SECONDS)  # recognition runs while the silence goes on
             frame = samples[start : start + FRAME_SAMPLES]
             self.left.extend(frame)
             self.right.extend([0] * FRAME_SAMPLES)
@@ -220,6 +262,11 @@ class Simulation:
             self.voice = rest.strip()
         elif name == "/silence":
             self.feed(array("h", [0] * int(float(rest) * SAMPLE_RATE)))
+        elif name == "/fail":
+            part, _, count = rest.partition(" ")
+            self.failures[part] = int(count or 1)
+        elif name == "/slow":
+            self.delay = float(rest)
         elif name == "/music":
             self.emit("music", rest)
             self.feed(music(float(rest)))

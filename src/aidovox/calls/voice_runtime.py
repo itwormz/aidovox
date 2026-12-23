@@ -46,6 +46,27 @@ LANGUAGE_NAMES = {
     "uk": "Ukrainian",
     "es": "Spanish",
 }
+# Spoken without the model: for a slow or failed voice service.
+STOCK_PHRASES = {
+    "wait": {
+        "ru": "Одну секунду, пожалуйста.",
+        "en": "One moment, please.",
+        "uk": "Одну секунду, будь ласка.",
+        "es": "Un momento, por favor.",
+    },
+    "repeat": {
+        "ru": "Извините, связь прервалась. Повторите, пожалуйста.",
+        "en": "Sorry, the connection broke up. Could you say that again?",
+        "uk": "Вибачте, зв'язок перервався. Повторіть, будь ласка.",
+        "es": "Perdone, se ha cortado un momento. ¿Me lo puede repetir?",
+    },
+    "failure": {
+        "ru": "Извините, у меня технические неполадки, придётся закончить разговор. До свидания.",
+        "en": "I'm sorry, I have a technical problem and have to end the call. Goodbye.",
+        "uk": "Вибачте, у мене технічні неполадки, мушу завершити розмову. До побачення.",
+        "es": "Lo siento, tengo un problema técnico y debo terminar la llamada. Adiós.",
+    },
+}
 SWITCH_LANGUAGE = re.compile(
     r"(?:"
     r"(?:please )?(?:(?:can|could|would) (?:we|you) )?"
@@ -250,7 +271,7 @@ class VoiceCallRuntime:
         guard=None,
     ):
         self.language_policy = dialogue.task.conversation.language if dialogue else None
-        self.voice = voice
+        self.voice = voice.for_calls() if hasattr(voice, "for_calls") else voice
         self.account_id = account_id
         if dialogue is not None:
             greeting = dialogue.greeting
@@ -330,8 +351,8 @@ class VoiceCallRuntime:
                 if not said:
                     raise
                 logger.warning("The reply broke off: %s", type(error).__name__)
-                return json.dumps({"text": said})
-            return raw
+                raw = json.dumps({"text": said})
+            return raw if not said or runtime.went_ahead() else None
 
         def reply(text: str) -> SpokenReply:
             nonlocal presses, survey_presses
@@ -432,6 +453,10 @@ class VoiceCallRuntime:
         def synthesize(text: str) -> array:
             return samples_from_pcm(self.voice.synthesize(self.account_id, text, "pcm"))
 
+        def phrase(kind: str) -> str:
+            code = next((k for k, v in LANGUAGE_NAMES.items() if v == runtime.language), "en")
+            return STOCK_PHRASES[kind][code]
+
         def remember(role: str, text: str) -> None:
             # The operator speaks for our side; the assistant continues from there.
             ours = role == "operator"
@@ -483,6 +508,8 @@ class VoiceCallRuntime:
             greet_on_answer=False,
             remember=remember,
             report=report,
+            phrases=phrase,
+            early_transcription=True,
             max_hold_seconds=self.hold.max_hold_seconds if self.hold else 0,
             hold_alert_seconds=self.hold.announce_to_human_after_seconds if self.hold else 0,
             **call,

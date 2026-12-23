@@ -30,6 +30,7 @@ from aidovox.telephony.runtime import (
     pcm16_to_wav,
     quiet_share,
 )
+from aidovox.voice.contracts import VoiceError
 
 
 def samples(values: list[int]) -> array:
@@ -1493,3 +1494,162 @@ def test_audio_heard_while_speaking_is_dropped_on_arrival():
 )
 def test_ready_speech_gives_whole_sentences_only(raw: str, expected: tuple[str, bool]):
     assert ready_speech(raw) == expected
+
+
+def make_failing_call(**overrides):
+    """A call with stock phrases whose services can be told to fail."""
+    failing: set[str] = set()
+
+    def service(name: str, result):
+        def call(*_args):
+            if name in failing:
+                raise VoiceError(f"{name}_failed")
+            return result
+
+        return call
+
+    runtime = make_runtime(
+        transcribe=service("stt", "hello"),
+        reply=service("llm", SpokenReply("hi", line="person")),
+        phrases=lambda kind: f"<{kind}>",
+        **overrides,
+    )
+    runtime.start()
+    runtime.line = "person"
+    return runtime, failing
+
+
+def say_phrase(runtime: CallRuntime) -> None:
+    runtime.poll()
+    runtime._echo_until = 0
+    push_frames(runtime, speech(20) + silence(30))
+
+
+@pytest.mark.parametrize("part", ["stt", "llm"])
+def test_failed_service_asks_to_repeat_and_alerts_the_operator(part: str):
+    runtime, failing = make_failing_call()
+    failing.add(part)
+    say_phrase(runtime)
+    assert lines(runtime)[-1] == ("agent", "<repeat>")
+    assert runtime.poll()
+    assert runtime.alert["code"] == "service"
+    assert runtime.alert["note"] == f"{part}_failed"
+    failing.clear()
+    say_phrase(runtime)
+    assert lines(runtime)[-1] == ("agent", "hi")
+    assert runtime.alerts == ["service"]
+    assert not runtime.finished
+
+
+def test_call_ends_politely_after_three_failures_in_a_row():
+    runtime, failing = make_failing_call()
+    failing.add("llm")
+    for _ in range(3):
+        say_phrase(runtime)
+    assert lines(runtime)[-1] == ("agent", "<failure>")
+    while not runtime.finished:
+        runtime.take_frame()
+    assert runtime.summary()["outcome"] == "service_failure"
+    assert runtime.alerts == ["service"]
+
+
+def test_failure_on_hold_stays_silent():
+    runtime, failing = make_failing_call()
+    runtime.line = "hold"
+    failing.add("llm")
+    say_phrase(runtime)
+    assert runtime.poll() == []
+    assert runtime.alerts == ["service"]
+
+
+def test_goodbye_that_cannot_be_spoken_still_ends_the_call():
+    def broken(_text: str) -> array:
+        raise VoiceError("tts_failed")
+
+    runtime = make_runtime(reply=lambda _: SpokenReply("bye", True), synthesize=broken)
+    runtime.start()
+    push_frames(runtime, speech(20) + silence(30))
+    runtime.take_frame()
+    assert runtime.finished
+    assert runtime.end_reason == "assistant"
+
+
+def test_slow_reply_is_preceded_by_a_notice(monkeypatch):
+    monkeypatch.setattr("aidovox.telephony.runtime.WAIT_NOTICE_SECONDS", 0.01)
+    noticed = []
+
+    def reply(_text: str) -> str:
+        wait_for(lambda: runtime._outgoing)
+        noticed.append(len(runtime._outgoing))
+        return "hi"
+
+    runtime = make_runtime(reply=reply, phrases=lambda kind: kind)
+    runtime.start()
+    runtime.line = "person"
+    push_frames(runtime, speech(20) + silence(30))
+    assert noticed[0] > 0
+    assert len(runtime.poll()) > noticed[0]
+
+
+def test_no_notice_while_the_other_side_is_talking():
+    runtime = make_runtime(phrases=lambda kind: kind)
+    runtime.start()
+    runtime.line = "person"
+    runtime.hear(to_bytes(speech(20)))
+    runtime._say_wait()
+    assert runtime.poll() == []
+
+
+def test_recognition_starts_before_the_phrase_is_over():
+    heard: list[array] = []
+
+    def transcribe(audio: array) -> str:
+        heard.append(audio)
+        return f"phrase {len(heard)}"
+
+    runtime = make_runtime(transcribe=transcribe, early_transcription=True)
+    runtime.start()
+    push_frames(runtime, speech(20) + silence(13))
+    wait_for(lambda: heard)
+    assert runtime.turns == []
+    push_frames(runtime, silence(20))
+    assert len(heard) == 1
+    assert lines(runtime)[0] == ("user", "phrase 1")
+
+
+def test_early_recognition_is_discarded_when_the_phrase_goes_on():
+    heard: list[array] = []
+
+    def transcribe(audio: array) -> str:
+        heard.append(audio)
+        return str(len(audio))
+
+    runtime = make_runtime(transcribe=transcribe, early_transcription=True)
+    runtime.start()
+    push_frames(runtime, speech(20) + silence(14) + speech(20) + silence(30))
+    wait_for(lambda: len(heard) == 2)
+    assert len(heard) == 2
+    assert lines(runtime)[0] == ("user", str(max(len(audio) for audio in heard)))
+
+
+def test_reply_is_dropped_until_its_first_sound():
+    """They go on after the text is ready, while its first sound is being synthesized."""
+    runtime, voice = make_streaming_call(
+        ['{"text": "Good morning to everyone.", "end_call": true}']
+    )
+    synthesize = voice.synthesize
+
+    def slow(*args) -> bytes:
+        if len(voice.spoken) == 0:
+            runtime.hear(to_bytes(speech(20)))
+        return synthesize(*args)
+
+    voice.synthesize = slow
+    runtime.hear(to_bytes(speech(20)))
+    push_frames(runtime, speech(20) + silence(30))
+    assert runtime.poll() == []
+    assert lines(runtime) == [("user", "hello there")]
+    assert not runtime._ending
+    push_frames(runtime, speech(20) + silence(30))
+    assert lines(runtime)[-1] == ("agent", "Good morning to everyone.")
+    assert runtime.poll()

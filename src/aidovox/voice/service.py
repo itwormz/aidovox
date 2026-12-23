@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import ipaddress
 import json
+import logging
 import math
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
+
+import httpx
 
 from ..storage.database import Database
 from ..storage.filesystem import ensure_private_directory, ensure_private_file
@@ -26,7 +30,10 @@ from .contracts import (
     StatusContext,
     StatusReport,
     VoiceError,
+    describe_failure,
 )
+
+logger = logging.getLogger(__name__)
 
 COMPONENTS: tuple[Component, ...] = ("stt", "llm", "tts")
 SECRET_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
@@ -72,6 +79,24 @@ def _validate_headers(headers: dict[str, str]) -> None:
             raise VoiceError("invalid_header_value")
 
 
+# A live call repeats a request that failed for a passing reason. Prepaid services also
+# answer 402 while parallel requests hold the remaining credit.
+TRANSIENT_STATUSES = {402, 408, 409, 425, 429, 500, 502, 503, 504, 529}
+CALL_RETRY_DELAYS = (0.3, 0.8)
+# No more repeats after this long: the caller has waited enough.
+CALL_RETRY_WINDOW = 12.0
+# A cloud model silent for this long will not answer in time for a conversation.
+CALL_TIMEOUT_SECONDS = 10
+# Enough for a spoken reply with its notes and for the final report.
+CALL_MAX_TOKENS = 1500
+
+
+def is_transient(error: Exception) -> bool:
+    if isinstance(error, httpx.HTTPStatusError):
+        return error.response.status_code in TRANSIENT_STATUSES
+    return isinstance(error, httpx.TransportError)
+
+
 class VoiceService:
     """Persisted STT/LLM/TTS profile source contract and safe capability/health status."""
 
@@ -84,6 +109,40 @@ class VoiceService:
         self.db = database
         self.secret_dir = secret_dir
         self.clock = clock
+        self.in_call = False
+
+    def for_calls(self) -> VoiceService:
+        """The same service for a live call: quick timeouts and repeated requests."""
+        service = copy.copy(self)
+        service.in_call = True
+        return service
+
+    def _attempts(self, code: str, request: Callable[[], object]):
+        """Run ``request``, again after passing failures, and yield its result.
+
+        A generator so that a stream can be repeated until its first piece arrives.
+        """
+        started = time.monotonic()
+        delays = CALL_RETRY_DELAYS if self.in_call else ()
+        for delay in (*delays, None):
+            begun = False
+            try:
+                result = request()
+                if not isinstance(result, Iterator):
+                    yield result
+                    return
+                for piece in result:
+                    begun = True
+                    yield piece
+                return
+            except Exception as error:  # noqa: BLE001 - mapped to a safe code
+                late = time.monotonic() - started >= CALL_RETRY_WINDOW
+                if delay is None or begun or late or not is_transient(error):
+                    if isinstance(error, VoiceError):
+                        raise
+                    raise VoiceError(code) from error
+                logger.warning("Repeating a voice request: %s", describe_failure(error))
+            time.sleep(delay)
 
     def list_profiles(self, account_id: str) -> list[ComponentProfileView]:
         rows = {
@@ -235,14 +294,13 @@ class VoiceService:
         adapter = build_adapter("stt", view, self._read_token(row["credential_ref"]))
         if not hasattr(adapter, "transcribe"):
             raise VoiceError("stt_not_active")
-        try:
+
+        def request():
             if detect_language and hasattr(adapter, "transcribe_with_language"):
                 return adapter.transcribe_with_language(audio)
             return adapter.transcribe(audio, language=language), None
-        except VoiceError:
-            raise
-        except Exception as error:  # noqa: BLE001 - mapped to a safe code
-            raise VoiceError("stt_failed") from error
+
+        return next(self._attempts("stt_failed", request))
 
     def chat(self, account_id: str, messages: list[dict[str, str]]) -> str:
         row = self._row(account_id, "llm")
@@ -250,14 +308,11 @@ class VoiceService:
             raise VoiceError("llm_not_active")
         view = self._view(account_id, "llm", row)
         adapter = build_adapter("llm", view, self._read_token(row["credential_ref"]))
+        if self.in_call and hasattr(adapter, "max_tokens"):
+            adapter.max_tokens = CALL_MAX_TOKENS
         if not hasattr(adapter, "chat"):
             raise VoiceError("llm_not_active")
-        try:
-            return adapter.chat(messages)
-        except VoiceError:
-            raise
-        except Exception as error:  # noqa: BLE001 - mapped to a safe code
-            raise VoiceError("llm_failed") from error
+        return next(self._attempts("llm_failed", lambda: adapter.chat(messages)))
 
     def chat_stream(self, account_id: str, messages: list[dict[str, str]]):
         """Yield the reply as it is written; in one piece if the adapter cannot stream."""
@@ -266,15 +321,12 @@ class VoiceService:
             raise VoiceError("llm_not_active")
         view = self._view(account_id, "llm", row)
         adapter = build_adapter("llm", view, self._read_token(row["credential_ref"]))
+        if self.in_call and hasattr(adapter, "max_tokens"):
+            adapter.max_tokens = CALL_MAX_TOKENS
         if not hasattr(adapter, "chat_stream"):
             yield self.chat(account_id, messages)
             return
-        try:
-            yield from adapter.chat_stream(messages)
-        except VoiceError:
-            raise
-        except Exception as error:  # noqa: BLE001 - mapped to a safe code
-            raise VoiceError("llm_failed") from error
+        yield from self._attempts("llm_failed", lambda: adapter.chat_stream(messages))
 
     def synthesize(self, account_id: str, text: str, response_format: str = "mp3") -> bytes:
         row = self._row(account_id, "tts")
@@ -284,12 +336,7 @@ class VoiceService:
         adapter = build_adapter("tts", view, self._read_token(row["credential_ref"]))
         if not hasattr(adapter, "synthesize"):
             raise VoiceError("tts_not_active")
-        try:
-            return adapter.synthesize(text, response_format)
-        except VoiceError:
-            raise
-        except Exception as error:  # noqa: BLE001 - mapped to a safe code
-            raise VoiceError("tts_failed") from error
+        return next(self._attempts("tts_failed", lambda: adapter.synthesize(text, response_format)))
 
     def synthesize_stream(self, account_id: str, text: str, response_format: str = "pcm"):
         row = self._row(account_id, "tts")
@@ -299,12 +346,9 @@ class VoiceService:
         adapter = build_adapter("tts", view, self._read_token(row["credential_ref"]))
         if not hasattr(adapter, "synthesize_stream"):
             raise VoiceError("tts_not_active")
-        try:
-            yield from adapter.synthesize_stream(text, response_format)
-        except VoiceError:
-            raise
-        except Exception as error:  # noqa: BLE001 - mapped to a safe code
-            raise VoiceError("tts_failed") from error
+        yield from self._attempts(
+            "tts_failed", lambda: adapter.synthesize_stream(text, response_format)
+        )
 
     def is_active(self, account_id: str, component: Component) -> bool:
         row = self._row(account_id, component)
@@ -353,13 +397,16 @@ class VoiceService:
     def _view(self, account_id: str, component: Component, row) -> ComponentProfileView:
         if row is None:
             return ComponentProfileView(component=component)
+        timeout = row["timeout_seconds"]
+        if self.in_call and urlsplit(row["base_url"] or "").hostname == "openrouter.ai":
+            timeout = min(timeout or CALL_TIMEOUT_SECONDS, CALL_TIMEOUT_SECONDS)
         return ComponentProfileView(
             component=component,
             source_kind=row["source_kind"],
             adapter=row["adapter"],
             model_id=row["model_id"],
             base_url=row["base_url"],
-            timeout_seconds=row["timeout_seconds"],
+            timeout_seconds=timeout,
             headers=json.loads(row["headers"]),
             voice=row["voice"],
             credential_configured=bool(row["credential_ref"]),

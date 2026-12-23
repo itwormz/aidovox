@@ -253,3 +253,20 @@ def test_chat_stream_yields_text_and_reports_a_late_failure():
     assert list(stream("data: [DONE]")) == ["one ", "two"]
     with pytest.raises(VoiceError):
         list(stream('data: {"error":{"code":502},"choices":[]}'))
+
+
+@pytest.mark.parametrize(
+    ("base_url", "expected"),
+    [("https://openrouter.ai/api/v1", 900), ("https://example.invalid/v1", None)],
+)
+def test_reply_limit_is_sent_only_to_openrouter(base_url: str, expected: int | None):
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    model = adapter(handler=handler, base_url=base_url)
+    model.max_tokens = 900
+    assert model.chat([]) == "ok"
+    assert sent[0].get("max_tokens") == expected
