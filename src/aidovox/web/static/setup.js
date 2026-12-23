@@ -23,7 +23,7 @@ function createSetup({ tr, node, button, row, info, panel, options, langs, home,
     }
     const card = panel(steps[step]);
     const later = button(tr("Настроить позже", "Set up later"), () => home(), "text-action");
-    const top = row(node("h2", t("wizard"), "section-head"), later);
+    const top = row(node("h1", t("wizard")), later);
     const frame = node("div", null, "setup-frame");
     frame.append(top, nav, card);
     box.replaceChildren(frame);

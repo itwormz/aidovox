@@ -191,7 +191,7 @@ To configure a profile by hand, choose the **External endpoint** source, the
 timeout of `60`. Enter the model ID and the OpenRouter key, then press
 **Save**, **Check** and **Activate**. OpenRouter may bill the check.
 
-**Balances** on the upcoming-calls page show what is left on Telnyx, ElevenLabs and
+**Settings → Balances** shows what is left on Telnyx, ElevenLabs and
 OpenRouter. An ordinary OpenRouter key reports only its spending, so either enter your
 balance to count down from or add an optional management key.
 

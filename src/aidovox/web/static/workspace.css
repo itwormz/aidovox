@@ -1,47 +1,57 @@
 :root:root {
-  --bg: #fcfcfc;
+  --bg: #fcfcfd;
+  --side: #f4f6fb;
   --surface: #fff;
-  --surface-2: #f4f4f5;
-  --text: #27272a;
-  --muted: #71717b;
-  --border: #e4e4e7;
-  --border-strong: #d4d4d8;
+  --surface-2: #f3f4f7;
+  --text: #1f2430;
+  --muted: #676d7c;
+  --border: #e3e6ed;
+  --border-strong: #cfd4de;
   --accent: #1b4ed8;
   --accent-soft: #e8eefc;
   --accent-ink: #fff;
   --success: #047857;
   --success-soft: #dcf5ea;
-  --warning: #a35c00;
-  --warning-soft: #fcf4e8;
-  --danger: #c81e2a;
+  --warning: #955300;
+  --warning-soft: #fcf0da;
+  --danger: #c0202b;
   --danger-soft: #fde8e9;
+  --violet: #6d3fc4;
+  --violet-soft: #efe8fc;
+  --teal: #0b7285;
+  --teal-soft: #dcf2f5;
   --font-head: var(--font-body);
   --rail: 236px;
   --radius: 16px;
   --radius-sm: 10px;
   --shadow: none;
-  --dark-bg: #000;
-  --dark-paper: #111;
-  --dark-text: #f5f5f5;
-  --dark-line: #222;
+  --dark-bg: #0b0c0f;
+  --dark-paper: #15181f;
+  --dark-text: #f1f3f7;
+  --dark-line: #272c37;
 }
 :root:root[data-theme="dark"] {
   --bg: var(--dark-bg);
+  --side: #101319;
   --surface: var(--dark-paper);
-  --surface-2: #18181b;
+  --surface-2: #1d212a;
   --text: var(--dark-text);
-  --muted: #8f8f96;
+  --muted: #9aa1b0;
   --border: var(--dark-line);
-  --border-strong: #2e2e33;
-  --accent: #346bf1;
-  --accent-soft: #14213f;
-  --accent-ink: #fff;
-  --success: #10b981;
-  --success-soft: #0b2a20;
-  --warning: #fe9a00;
-  --warning-soft: #312108;
-  --danger: #fb414a;
-  --danger-soft: #3a1215;
+  --border-strong: #3a4150;
+  --accent: #6b95ff;
+  --accent-soft: #17264d;
+  --accent-ink: #081027;
+  --success: #34d399;
+  --success-soft: #0c2d22;
+  --warning: #fbb650;
+  --warning-soft: #33240c;
+  --danger: #ff7b82;
+  --danger-soft: #3a1519;
+  --violet: #b79bff;
+  --violet-soft: #261c40;
+  --teal: #5fd0e0;
+  --teal-soft: #0d2c33;
 }
 body {
   font-size: 15px;
@@ -102,13 +112,12 @@ body:has(#workspace:not([hidden])) main {
   position: fixed;
   inset: 0 auto 0 0;
   width: var(--rail);
-  background: var(--surface);
+  background: var(--side);
   border-right: 1px solid var(--border);
-  padding: 32px 16px 22px;
+  padding: 20px 12px 16px;
   display: flex;
   flex-flow: column nowrap;
   margin: 0;
-  gap: 6px;
   overflow: auto;
   z-index: 3;
 }
@@ -119,39 +128,71 @@ body:has(#workspace:not([hidden])) main {
   align-items: center;
   font-weight: 550;
 }
+.rail-group:not([hidden]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+.rail-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: auto;
+}
+.rail-caption {
+  margin: 0;
+  padding: 16px 12px 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
 #rail button {
   border: 0;
   color: var(--muted);
-  padding: 13px 15px;
+  background: transparent;
+  padding: 9px 12px;
+  text-align: left;
+}
+#rail button svg {
+  flex: none;
+}
+#rail button[hidden],
+.rail-caption[hidden] {
+  display: none;
+}
+#rail button:hover {
+  background: var(--surface-2);
 }
 #rail button[aria-current] {
   background: var(--accent-soft);
   color: var(--accent);
 }
-#rail hr {
-  width: 90%;
-  margin: 16px auto;
-  border: 0;
+#rail button.rail-back {
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 650;
+}
+.account-name {
+  margin: 0 0 4px;
+  padding: 8px 10px;
   border-bottom: 1px solid var(--border);
 }
-.theme-switch {
-  display: flex;
-  margin-top: auto;
-  padding: 4px;
-  background: var(--bg);
-  border-radius: 12px;
+.account-name :is(strong, small) {
+  display: block;
+  overflow-wrap: anywhere;
 }
-#rail .theme-switch button {
-  flex: 1;
-  padding: 9px 5px;
-  justify-content: center;
-  font-size: 13px;
+#logout {
+  color: var(--danger);
+}
+header .menu > summary {
+  border-color: transparent;
   background: transparent;
+  color: var(--muted);
 }
-#rail .theme-switch button[aria-pressed="true"] {
-  background: var(--surface);
+header .menu > summary:hover,
+header .menu[open] > summary {
+  background: var(--surface-2);
   color: var(--text);
-  box-shadow: 0 1px 5px #142b6219;
 }
 #message:empty {
   display: none;
@@ -524,17 +565,32 @@ audio {
     background: none;
     margin: 8px 0 20px;
     padding: 0;
+  }
+  .rail-group:not([hidden]) {
+    flex-flow: row nowrap;
     gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  #rail-main:not([hidden]) {
     justify-content: space-between;
+  }
+  .rail-foot {
+    margin: 0;
+  }
+  #rail .rail-caption,
+  #rail .rail-foot button:not([data-route="settings"]) {
+    display: none;
+  }
+  .rail-group button {
+    white-space: nowrap;
   }
   #rail button {
     padding: 10px 8px;
     gap: 6px;
     font-size: 14px;
   }
-  .wordmark,
-  .theme-switch,
-  #rail hr {
+  .wordmark {
     display: none;
   }
   h1 {
@@ -558,30 +614,39 @@ audio {
   .account {
     gap: 8px;
   }
-  #username {
-    display: none;
-  }
-  #rail {
+  #rail-main:not([hidden]) {
     display: grid;
     grid-template-columns: repeat(5, 1fr);
     gap: 1px;
   }
-  #rail button {
+  #rail-main button {
+    justify-content: center;
+    text-align: center;
     flex-direction: column;
     padding: 8px 1px;
     font-size: 11px;
     gap: 4px;
     white-space: normal;
   }
-  #rail button[data-route="library"] span {
+  #rail-main button[data-route="library"] span {
     font-size: 0;
   }
-  #rail button[data-route="library"] span:before {
+  #rail-main button[data-route="library"] span:before {
     content: "Люди";
     font-size: 11px;
   }
-  html[lang="en"] #rail button[data-route="library"] span:before {
+  html[lang="en"] #rail-main button[data-route="library"] span:before {
     content: "People";
+  }
+  #rail-main button[data-route="settings"] span {
+    font-size: 0;
+  }
+  #rail-main button[data-route="settings"] span:before {
+    content: "Настройки";
+    font-size: 11px;
+  }
+  html[lang="en"] #rail-main button[data-route="settings"] span:before {
+    content: "Settings";
   }
   .tabs button {
     font-size: 13px;
@@ -658,21 +723,26 @@ audio {
 @media (prefers-color-scheme: dark) {
   :root:root:not([data-theme="light"]) {
     --bg: var(--dark-bg);
+    --side: #101319;
     --surface: var(--dark-paper);
-    --surface-2: #18181b;
+    --surface-2: #1d212a;
     --text: var(--dark-text);
-    --muted: #8f8f96;
+    --muted: #9aa1b0;
     --border: var(--dark-line);
-    --border-strong: #2e2e33;
-    --accent: #346bf1;
-    --accent-soft: #14213f;
-    --accent-ink: #fff;
-    --success: #10b981;
-    --success-soft: #0b2a20;
-    --warning: #fe9a00;
-    --warning-soft: #312108;
-    --danger: #fb414a;
-    --danger-soft: #3a1215;
+    --border-strong: #3a4150;
+    --accent: #6b95ff;
+    --accent-soft: #17264d;
+    --accent-ink: #081027;
+    --success: #34d399;
+    --success-soft: #0c2d22;
+    --warning: #fbb650;
+    --warning-soft: #33240c;
+    --danger: #ff7b82;
+    --danger-soft: #3a1519;
+    --violet: #b79bff;
+    --violet-soft: #261c40;
+    --teal: #5fd0e0;
+    --teal-soft: #0d2c33;
   }
 }
 
@@ -1289,10 +1359,6 @@ body:has(#workspace:not([hidden])) main {
   font-size: var(--text-lg);
   line-height: 1.3;
 }
-#workspace h2.section-head {
-  font-size: 22px;
-  letter-spacing: -0.4px;
-}
 #workspace p {
   overflow-wrap: break-word;
 }
@@ -1444,7 +1510,6 @@ body:has(#workspace:not([hidden])) main {
   margin: 0;
   white-space: nowrap;
 }
-#settings-tabs,
 #call-tabs > div {
   display: flex;
   flex-wrap: nowrap;
@@ -1452,7 +1517,7 @@ body:has(#workspace:not([hidden])) main {
   overflow-x: auto;
   scrollbar-width: none;
 }
-#settings-tabs::-webkit-scrollbar,
+.rail-group::-webkit-scrollbar,
 #call-tabs > div::-webkit-scrollbar,
 .segmented::-webkit-scrollbar {
   display: none;
@@ -1487,7 +1552,7 @@ body:has(#workspace:not([hidden])) main {
 
 /* 9. Logo in the rail keeps the wordmark look; hidden in the compact rail. */
 #rail button.wordmark {
-  padding: 0 10px 26px;
+  padding: 0 10px 18px;
   color: var(--text);
   font-size: 23px;
   font-weight: 720;
@@ -1512,14 +1577,10 @@ body:has(#workspace:not([hidden])) main {
   :root:root {
     --text-xl: 24px;
   }
-  #workspace h2.section-head {
-    font-size: 19px;
-  }
-  #workspace :is(.card, .pane):not(:is(#queue, #history, #tasks) > *) {
+    #workspace :is(.card, .pane):not(:is(#queue, #history, #tasks) > *) {
     padding: var(--s-4);
   }
   #workspace .tabs,
-  #settings-tabs,
   #call-tabs > div {
     gap: var(--s-4);
   }
@@ -1539,26 +1600,29 @@ body:has(#workspace:not([hidden])) main {
 }
 /* Card header: title left, status pill right — same on every card. */
 #workspace .model-card {
-  border-top-width: 1px;
+  border-top: 1px solid var(--border);
 }
 #workspace .model-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-3);
-}
-#workspace .model-head > .badge {
-  grid-area: 1 / 2;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-3);
 }
 #workspace .model-head > h3 {
-  grid-area: 1 / 1;
+  order: -1;
 }
 #workspace .model-head > :not(.badge, h3) {
-  grid-column: 1 / -1;
+  flex-basis: 100%;
 }
 #workspace .model-head .badge {
   margin: 0;
-  flex: none;
+}
+/* A long label wraps inside its card instead of sticking out. */
+#workspace :is(.model-head, .status-card) .badge {
+  max-width: 100%;
+  white-space: normal;
+  border-radius: 12px;
 }
 #workspace .model-head > :is(h2, h3) {
   margin: 0;

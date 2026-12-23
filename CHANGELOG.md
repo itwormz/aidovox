@@ -6,6 +6,16 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Settings open in their own side menu, grouped by topic, and the back link returns to
+  the screen you came from. The main menu has quick links to telephony, models and
+  balances instead of the theme switch.
+- The header has three menus: language, theme and account. The user name and signing
+  out are in the account menu.
+- Balances moved from the upcoming-calls page to the settings.
+- New light and dark palette.
+
 ## [0.0.4] - 2026-12-23
 
 ### Added
