@@ -96,8 +96,10 @@ def test_a_reply_that_was_not_heard_is_not_a_repetition():
         runtime._take_turn(speech)
     runtime.synthesize = lambda _: array("h", [500] * 480)
     runtime._take_turn(speech)
+    assert runtime.take_frame()
     assert runtime.issues.items == []
     runtime._take_turn(speech)
+    assert runtime.take_frame()
     assert [issue["kind"] for issue in runtime.issues.items] == ["repeated"]
 
 
@@ -115,5 +117,10 @@ def test_a_reply_silenced_by_a_pause_is_not_a_repetition():
     runtime._take_turn(speech)
     runtime.resume()
     runtime.synthesize = lambda _: array("h", [500] * 480)
+    # Queued, but the pause comes before its first frame plays.
     runtime._take_turn(speech)
+    runtime.pause()
+    runtime.resume()
+    runtime._take_turn(speech)
+    assert runtime.take_frame()
     assert runtime.issues.items == []

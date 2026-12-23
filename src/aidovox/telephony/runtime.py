@@ -308,7 +308,8 @@ class ReplySpeech:
     error: Exception | None = None
     audible: bool = False  # its first sound is on the way to the other side
     dropped: bool = False  # they went on talking before that sound
-    sounded: bool = False  # audio was queued for the other side
+    sounded: bool = False  # its first frame was handed off for playback
+    when_heard: Callable[[], None] | None = None
     settled: threading.Event = field(default_factory=threading.Event)
 
     def begin(self, continuing: bool) -> bool:
@@ -319,10 +320,15 @@ class ReplySpeech:
 
     def note_sound(self) -> None:
         self.sounded = True
+        if self.when_heard is not None:
+            self.when_heard()
 
-    def was_heard(self) -> bool:
-        """Whether any audio went out; none does while the call is paused."""
-        return self.sounded
+    def tell_when_heard(self, tell: Callable[[], None]) -> None:
+        """Call ``tell`` once any of the reply plays: now, with its first frame, or never."""
+        if self.sounded:
+            tell()
+        else:
+            self.when_heard = tell
 
     def went_ahead(self) -> bool:
         """Wait for the first sound; False if the reply was dropped instead."""
@@ -1110,8 +1116,9 @@ class CallRuntime:
             metrics = self._pending_metrics
             if frame is not None:
                 self._echo_until = self.clock() + 0.2
-                if metrics is not None:
-                    metrics.setdefault("first_pcm", self.clock())
+                if metrics is not None and "first_pcm" not in metrics:
+                    metrics["first_pcm"] = self.clock()
+                    metrics.pop("on_sound")()
             elif self._ending:
                 self.finished = True
             if metrics is not None and {"first_pcm", "reply_audio_ms"} <= metrics.keys():
@@ -1422,8 +1429,9 @@ class CallRuntime:
                     self.end_reason = self.end_reason or "assistant"
             raise
         finally:
-            if speech.was_heard() and self.with_person:
-                self.issues.said(answer, number)
+            if self.with_person:
+                with self._lock:
+                    speech.tell_when_heard(lambda: self.issues.said(answer, number))
 
     def _speak(
         self,
@@ -1439,7 +1447,7 @@ class CallRuntime:
 
         The text may come in parts while it is written; ``end_call`` is asked at the end.
         ``begin`` is asked before the first sound and may still cancel the speech;
-        ``on_sound`` is told once audio is on its way, which a pause prevents.
+        ``on_sound`` is told with the first frame played, so never for a discarded reply.
         """
         synth_started = self.clock()
         parts = (text,) if isinstance(text, str) else text
@@ -1465,12 +1473,10 @@ class CallRuntime:
                 if not silenced and frames:
                     if record is None and metrics is not None:
                         waited = round((self.clock() - synth_started) * 1000)
-                        record = {**metrics, "tts_buffer_ms": waited}
+                        record = {**metrics, "tts_buffer_ms": waited, "on_sound": on_sound}
                         record["output_rate_hz"] = self.sample_rate
                         self._pending_metrics = record
                     self._outgoing.extend(frames)
-                    if not queued:
-                        on_sound()
                     queued += len(frames)
                 if last:
                     if record is not None:
