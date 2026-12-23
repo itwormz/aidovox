@@ -5,16 +5,17 @@
 const Library = (() => {
   const words = {
     title: ["Люди и данные", "People and data"],
-    subtitle: ["Сведения о вас и о тех, за кого вы звоните. Что можно сообщать собеседнику, решает каждый сценарий.", "Details about you and the people you call for. Each scenario decides what may be told to the other side."],
+    subtitle: ["Раздел или отдельное значение можно разрешить помощнику в каждом сценарии.", "Each scenario can allow the assistant a whole section or single values."],
     owner: ["Мои данные", "My data"], addPerson: ["Добавить человека", "Add person"], newPerson: ["Новый человек", "New person"],
     name: ["Как назвать человека", "What to call this person"], nameHint: ["Название нужно только вам. Имя для разговора добавьте как значение.", "The name is only for you. Add the name used in calls as a value."],
     deletePerson: ["Удалить человека", "Delete person"], deletePersonHelp: ["Вместе с человеком удалятся его значения и наборы.", "The person's values and sets are deleted too."],
     category_basic: ["Основное", "Basics"], category_contacts: ["Контакты", "Contacts"], category_ids: ["Документы и номера", "Documents and numbers"], category_other: ["Другое", "Other"],
     addValue: ["Добавить значение", "Add value"], label: ["Название", "Name"], value: ["Значение", "Value"], remove: ["Удалить", "Delete"],
     expiry: ["Действует до", "Valid until"], expired: ["Срок истёк", "Expired"], review: ["Нужно проверить", "Needs review"], correct: ["Всё верно", "It is correct"],
-    noValues: ["Пока пусто. Добавьте первое значение, например имя или телефон.", "Nothing here yet. Add the first value, such as a name or a phone."],
-    sets: ["Наборы", "Sets"], setsHelp: ["Набор помогает выбрать в сценарии сразу несколько значений. Нажмите на значение, чтобы включить его в набор.", "A set lets a scenario pick several values at once. Press a value to put it in the set."],
-    addSet: ["Создать набор", "Create a set"], setName: ["Название набора", "Set name"], missing: ["удалено", "deleted"],
+    noValues: ["Пока пусто", "Nothing here yet"],
+    addSection: ["Добавить раздел", "Add section"], sectionName: ["Название раздела", "Section name"], removeSection: ["Удалить раздел", "Delete section"], more: ["Ещё", "More"],
+    moveTo: ["Перенести в раздел", "Move to section"], moveValues: ["Значения перейдут в раздел «{to}». Сценарии, где разрешён этот раздел целиком, нужно будет проверить заново.", "Its values move to “{to}”. Scenarios that allow the whole section will need a new review."],
+    alsoIn: ["Также входит:", "Also includes:"], missing: ["удалено", "deleted"],
     types: ["Виды значений", "Kinds of values"], typesHelp: ["Из этого списка выбирается новое значение. Встроенные виды можно переименовать, но не удалить.", "A new value is chosen from this list. Built-in kinds can be renamed but not deleted."],
     addType: ["Добавить вид", "Add a kind"], labelRu: ["По-русски", "In Russian"], labelEn: ["По-английски", "In English"], category: ["Раздел", "Section"], validator: ["Проверка", "Check"],
     validator_text: ["Любой текст", "Any text"], validator_phone: ["Телефон", "Phone"], validator_email: ["Почта", "Email"], validator_date: ["Дата", "Date"],
@@ -75,10 +76,24 @@ const Library = (() => {
   function startPerson(id) {
     view = "person"; personId = id; wrong = {};
     const person = people().find(p => p.id === id);
+    const groups = (catalog?.groups || []).filter(g => g.person_id === id).map(g => ({ key: g.id, id: g.id, name: g.name, also: g.field_ids.filter(x => !(g.missing_fields || {})[x]), missing: Object.values(g.missing_fields || {}) }));
+    const section = field => {
+      const home = groups.find(g => g.also.includes(field.id));
+      if (home) { home.also = home.also.filter(x => x !== field.id); return home.key; }
+      // A value outside every section gets one by its kind; it is stored with the next save.
+      const name = sectionFor(field);
+      let own = groups.find(g => g.name === name);
+      if (!own) groups.push(own = { key: `new-${++counter}`, id: null, name, also: [], missing: [] });
+      own.fresh = true;
+      return own.key;
+    };
+    const known = (catalog?.fields || []).filter(f => f.person_id === id);
+    const fields = [...known].sort((a, b) => CATEGORIES.indexOf(typeOf(a.field_type).category) - CATEGORIES.indexOf(typeOf(b.field_type).category))
+      .map(f => ({ key: f.id, id: f.id, section: section(f), type: f.field_type, label: f.label, value: f.value ?? "", expires: f.expires_at || null, reviewed: false }));
+    if (!groups.length) groups.push({ key: `new-${++counter}`, id: null, name: text("category_basic"), also: [], missing: [] });
     draft = {
       name: person?.kind === "owner" ? "" : person?.display_name || "",
-      fields: (catalog?.fields || []).filter(f => f.person_id === id).map(f => ({ key: f.id, id: f.id, type: f.field_type, label: f.label, value: f.value ?? "", expires: f.expires_at || null, reviewed: false })),
-      groups: (catalog?.groups || []).filter(g => g.person_id === id).map(g => ({ key: g.id, id: g.id, name: g.name, members: g.field_ids.filter(x => !(g.missing_fields || {})[x]), missing: Object.values(g.missing_fields || {}) })),
+      fields, groups,
     };
     original = essence();
   }
@@ -149,32 +164,56 @@ const Library = (() => {
     const person = people().find(p => p.id === personId), card = el("div", null, "card pane");
     const head = el("div", null, "spread");
     head.append(el("h2", person ? nameOf(person) : text("newPerson")));
-    if (person && person.kind !== "owner") head.append(button(text("deletePerson"), "library-delete-person", () => removePerson(person), "text-action danger-link"));
+    const tools = el("div", null, "actions"); head.append(tools);
+    tools.append(button(text("addSection"), "library-add-section", () => { const key = `new-${++counter}`; draft.groups.push({ key, id: null, name: "", also: [], missing: [] }); draw(); $(`library-section-${key}`).focus(); }, "btn-compact"));
+    if (person && person.kind !== "owner") tools.append(iconButton("trash", text("deletePerson"), "library-delete-person", () => removePerson(person)));
     card.append(head);
     if (person?.kind !== "owner") {
       const label = el("label"); label.append(el("span", text("name")), input("library-name", text("name"), draft.name, v => { draft.name = v; }), el("small", text(wrong.name ? "wrong_label" : "nameHint"), wrong.name ? "field-error" : "muted"));
       card.append(label);
     }
-    if (!draft.fields.length) card.append(el("p", text("noValues"), "muted"));
-    for (const category of CATEGORIES) {
-      const items = draft.fields.filter(item => (CATEGORIES.includes(typeOf(item.type).category) ? typeOf(item.type).category : "other") === category);
-      if (!items.length) continue;
-      const group = el("div", null, "value-list"); group.append(el("h3", text(`category_${category}`), "day"));
-      for (const item of items) group.append(valueRow(item));
-      card.append(group);
-    }
-    card.append(typeMenu());
-    body.append(card, setsCard());
+    for (const group of draft.groups) card.append(sectionView(group));
+    body.append(card);
   }
-  function typeMenu() {
-    const menu = el("details", null, "menu add-value"), list = el("div", null, "menu-pop");
-    const summary = el("summary", text("addValue")); summary.id = "library-add-value"; menu.append(summary, list);
-    for (const item of typesOf()) list.append(button(typeLabel(item), `library-add-${item.key}`, () => {
+  function menu(name, label, id, cls) {
+    const box = el("details", null, `menu ${cls || ""}`), summary = el("summary", null, "icon-button"), list = el("div", null, "menu-pop"), icon = window.Workspace?.ui?.icon;
+    if (icon) summary.append(icon(name));
+    summary.id = id; summary.setAttribute("aria-label", label); summary.title = label;
+    box.append(summary, list); box.list = list;
+    return box;
+  }
+  function sectionView(group) {
+    const box = el("div", null, "data-section"), head = el("div", null, "section-head");
+    const name = input(`library-section-${group.key}`, text("sectionName"), group.name, v => { group.name = v; }); name.placeholder = text("sectionName");
+    const add = menu("plus", `${text("addValue")}: ${group.name}`, `library-add-value-${group.key}`);
+    for (const item of typesOf()) add.list.append(button(typeLabel(item), `library-add-${group.key}-${item.key}`, () => {
       const key = `new-${++counter}`;
-      draft.fields.push({ key, id: null, type: item.key, label: typeLabel(item), value: "", expires: null, reviewed: false });
+      draft.fields.push({ key, id: null, section: group.key, type: item.key, label: typeLabel(item), value: "", expires: null, reviewed: false });
       draw(); $(`library-value-${key}`).focus();
     }));
-    return menu;
+    head.append(name, add);
+    if (draft.groups.length > 1) head.append(iconButton("trash", `${text("removeSection")}: ${group.name}`, `library-remove-section-${group.key}`, () => removeSection(group)));
+    box.append(head);
+    if (wrong[group.key]) box.append(el("small", text("wrong_label"), "field-error"));
+    const rows = draft.fields.filter(item => item.section === group.key);
+    for (const item of rows) box.append(valueRow(item));
+    if (!rows.length && !group.also.length) box.append(el("p", text("noValues"), "muted section-empty"));
+    if (group.also.length || group.missing.length) {
+      const also = el("div", null, "section-also"); also.append(el("small", text("alsoIn")));
+      for (const key of group.also) also.append(button(`${draft.fields.find(f => f.key === key)?.label} ×`, `library-also-${group.key}-${key}`, () => { group.also = group.also.filter(x => x !== key); draw(); }, "chip"));
+      for (const label of group.missing) also.append(button(`${label} · ${text("missing")} ×`, null, () => { group.missing = group.missing.filter(x => x !== label); draw(); }, "chip danger-link"));
+      box.append(also);
+    }
+    return box;
+  }
+  async function removeSection(group) {
+    if (busy) return;
+    const to = draft.groups.find(g => g !== group), rows = draft.fields.filter(item => item.section === group.key), version = epoch;
+    if (rows.length && !(await askConfirm(text("moveValues").replace("{to}", to.name), { title: `${text("removeSection")}: ${group.name}?`, ok: text("removeSection"), danger: true }))) return;
+    if (version !== epoch) return;
+    for (const item of rows) { item.section = to.key; to.also = to.also.filter(key => key !== item.key); }
+    draft.groups = draft.groups.filter(g => g !== group);
+    draw();
   }
   function valueRow(item) {
     const saved = catalog.fields.find(f => f.id === item.id), validator = typeOf(item.type).validator, row = el("div", null, "value-row");
@@ -182,10 +221,18 @@ const Library = (() => {
     const value = input(`library-value-${item.key}`, item.label || text("value"), item.value, v => { item.value = v; }, validator === "date" ? "date" : "text");
     if (validator === "phone") value.inputMode = "tel";
     if (validator === "email") value.inputMode = "email";
-    const showExpiry = item.expires || item.open;
-    row.append(label, value,
-      iconButton("clock", text("expiry"), `library-expiry-toggle-${item.key}`, () => { item.open = !item.open; draw(); $(`library-expiry-${item.key}`)?.focus(); }),
-      iconButton("trash", `${text("remove")}: ${item.label}`, `library-remove-${item.key}`, () => removeValue(item)));
+    const actions = menu("dots", `${text("more")}: ${item.label}`, `library-more-${item.key}`), showExpiry = item.expires || item.open;
+    const fill = () => {
+      actions.list.replaceChildren();
+      if (!showExpiry) actions.list.append(button(text("expiry"), `library-expiry-toggle-${item.key}`, () => { item.open = true; draw(); $(`library-expiry-${item.key}`)?.focus(); }));
+      const others = draft.groups.filter(g => g.key !== item.section && g.name.trim());
+      if (others.length) actions.list.append(el("p", text("moveTo"), "menu-group"));
+      for (const group of others) actions.list.append(button(group.name, `library-move-${item.key}-${group.key}`, () => { item.section = group.key; group.also = group.also.filter(key => key !== item.key); draw(); }));
+      actions.list.append(button(text("remove"), `library-remove-${item.key}`, () => removeValue(item), "danger-link"));
+    };
+    fill();
+    actions.ontoggle = () => { if (actions.open) fill(); }; // sections may have been named since
+    row.append(label, value, actions);
     const extra = el("div", null, "value-extra");
     if (wrong[item.key]) { value.setAttribute("aria-invalid", "true"); extra.append(el("small", text(`wrong_${wrong[item.key]}`), "field-error")); }
     if (showExpiry) {
@@ -197,27 +244,6 @@ const Library = (() => {
     if (extra.children.length) row.append(extra);
     return row;
   }
-  function setsCard() {
-    const card = el("div", null, "card pane"), head = el("div", null, "spread");
-    head.append(el("h2", text("sets")), button(text("addSet"), "library-add-set", () => { const key = `new-${++counter}`; draft.groups.push({ key, id: null, name: "", members: [], missing: [] }); draw(); $(`library-set-${key}`).focus(); }));
-    card.append(head, el("p", text("setsHelp"), "muted"));
-    for (const group of draft.groups) {
-      const box = el("div", null, "set-row"), line = el("div", null, "set-head"), chips = el("div", null, "chips");
-      line.append(input(`library-set-${group.key}`, text("setName"), group.name, v => { group.name = v; }), iconButton("trash", `${text("remove")}: ${group.name}`, `library-remove-set-${group.key}`, () => { draft.groups = draft.groups.filter(g => g !== group); draw(); }));
-      line.children[0].placeholder = text("setName");
-      for (const item of draft.fields) {
-        const included = group.members.includes(item.key);
-        const chip = button(item.label || text("value"), `library-member-${group.key}-${item.key}`, () => { group.members = included ? group.members.filter(key => key !== item.key) : [...group.members, item.key]; draw(); $(chip.id).focus(); }, "chip");
-        chip.setAttribute("aria-pressed", String(included)); chips.append(chip);
-      }
-      for (const label of group.missing) chips.append(button(`${label} · ${text("missing")} ×`, null, () => { group.missing = group.missing.filter(x => x !== label); draw(); }, "chip danger-link"));
-      box.append(line, chips);
-      if (wrong[group.key]) box.append(el("small", text("wrong_label"), "field-error"));
-      card.append(box);
-    }
-    return card;
-  }
-
   function drawTypes(body) {
     const card = el("div", null, "card pane"), head = el("div", null, "spread");
     head.append(el("h2", text("types")), button(text("addType"), "library-add-type", () => { const key = `kind_${Date.now().toString(36)}`; draft.types.push({ key, label_ru: "", label_en: "", category: "other", validator: "text", builtin: false, saved: false }); draw(); $(`library-ru-${key}`).focus(); }));
@@ -254,7 +280,7 @@ const Library = (() => {
       if (version !== epoch) return;
     }
     draft.fields = draft.fields.filter(x => x !== item);
-    for (const group of draft.groups) group.members = group.members.filter(key => key !== item.key);
+    for (const group of draft.groups) group.also = group.also.filter(key => key !== item.key);
     draw();
   }
   async function removePerson(person) {
@@ -282,15 +308,18 @@ const Library = (() => {
   }
   // Only the rows that differ from the saved card.
   function cardPayload() {
-    const before = JSON.parse(original), same = (list, item) => plain(list.find(x => x.id === item.id)) === plain(item);
+    const before = JSON.parse(original), content = item => plain({ ...item, section: 0 });
+    const same = item => content(before.fields.find(x => x.id === item.id) || {}) === content(item);
+    const members = (data, group) => [...data.fields.filter(item => item.section === group.key).map(item => item.key), ...group.also];
+    const kept = group => { const old = before.groups.find(x => x.key === group.key); return group.id && !group.fresh && old.name === group.name && plain([members(before, old), old.missing]) === plain([members(draft, group), group.missing]); };
     const version = (list, id) => list.find(x => x.id === id)?.version;
     const removed = (list, now, all) => list.filter(x => x.id && !now.some(y => y.id === x.id)).map(x => ({ id: x.id, version: version(all, x.id) }));
     const person = people().find(p => p.id === personId);
     return {
       expected_version: person.version,
       display_name: person.kind === "owner" ? person.display_name : draft.name.trim(),
-      fields: draft.fields.filter(item => !item.id || !same(before.fields, item)).map(item => ({ key: item.key, label: item.label.trim(), value: tidy(item), expires_at: item.expires, ...(item.id ? { id: item.id, version: version(catalog.fields, item.id) } : { field_type: item.type }) })),
-      groups: draft.groups.filter(item => !item.id || !same(before.groups, item)).map(item => ({ name: item.name.trim(), fields: item.members, ...(item.id ? { id: item.id, version: version(catalog.groups, item.id) } : {}) })),
+      fields: draft.fields.filter(item => !item.id || !same(item)).map(item => ({ key: item.key, label: item.label.trim(), value: tidy(item), expires_at: item.expires, ...(item.id ? { id: item.id, version: version(catalog.fields, item.id) } : { field_type: item.type }) })),
+      groups: draft.groups.filter(item => !kept(item)).map(item => ({ name: item.name.trim(), fields: members(draft, item), ...(item.id ? { id: item.id, version: version(catalog.groups, item.id) } : {}) })),
       removed_fields: removed(before.fields, draft.fields, catalog.fields),
       removed_groups: removed(before.groups, draft.groups, catalog.groups),
     };
@@ -352,5 +381,7 @@ const Library = (() => {
   }
   function setBusy(value) { busy = value; draw(); updateButtons(); }
   function invalidate() { editVersion++; snapshot = null; startKey = null; validated = false; $("confirm-check").checked = false; }
-  return { open, hasChanges, reset, translate: draw, isBusy: () => busy, expire: () => say("session") };
+  // The default section of a value that was not put into one.
+  const sectionFor = field => { const { category } = typeOf(field.field_type); return text(`category_${CATEGORIES.includes(category) ? category : "other"}`); };
+  return { open, hasChanges, sectionFor, reset, translate: draw, isBusy: () => busy, expire: () => say("session") };
 })();

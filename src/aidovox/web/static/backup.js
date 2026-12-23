@@ -76,7 +76,9 @@ window.Backup = (() => {
     const repeat = field(form, tr("Повторите пароль", "Repeat password"));
     const button = el("button", tr("Скачать копию", "Download backup"), "primary");
     const state = status();
-    form.append(button, state);
+    const actions = el("div", null, "actions full");
+    actions.append(button);
+    form.append(state, actions);
     form.onsubmit = async (event) => {
       event.preventDefault();
       if (password.value !== repeat.value) {
@@ -115,7 +117,9 @@ window.Backup = (() => {
     password.autocomplete = "off";
     const button = el("button", tr("Проверить и подготовить", "Check and prepare"));
     const state = status();
-    form.append(button, state);
+    const actions = el("div", null, "actions full");
+    actions.append(button);
+    form.append(state, actions);
     form.onsubmit = async (event) => {
       event.preventDefault();
       const chosen = file.files?.[0];

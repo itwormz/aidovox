@@ -53,6 +53,8 @@ window.Workspace = (() => {
     invalid_case_answers: ["Проверьте ответы в отмеченных полях", "Check the answers in the marked fields"],
     case_not_found: ["Такого кейса нет — обновите страницу", "This case no longer exists: reload the page"],
     importScenario: ["Импорт сценария", "Import scenario"],
+    more: ["Ещё", "More"],
+    refresh: ["Обновить", "Refresh"],
     exportScenario: ["Экспорт в YAML", "Export as YAML"],
     drafts: ["Черновики", "Drafts"],
     upcoming: ["Предстоящие", "Upcoming"],
@@ -178,6 +180,12 @@ window.Workspace = (() => {
   };
   const row = (...items) => {
     const n = node("div", null, "spread");
+    n.append(...items);
+    return n;
+  };
+  // The buttons under a form: on the right, the main one last (see ui-guidelines.md).
+  const actions = (...items) => {
+    const n = node("div", null, "actions");
     n.append(...items);
     return n;
   };
@@ -622,7 +630,7 @@ window.Workspace = (() => {
       ),
     );
     const save = node("button", t("save"), "primary");
-    form.append(save);
+    form.append(actions(save));
     form.onsubmit = (e) => {
       e.preventDefault();
       run(async () => {
@@ -723,7 +731,7 @@ window.Workspace = (() => {
           "Changes require new preflight reviews. Ongoing calls keep their current instructions.",
         ),
       ),
-      row(
+      actions(
         save,
         button(tr("Вернуть исходный текст", "Restore original text"), () => {
           for (const [k, v] of Object.entries(assistant.defaults)) {
@@ -1664,6 +1672,9 @@ window.Workspace = (() => {
     database: '<ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M3 5v14a9 3 0 0 0 18 0V5" /><path d="M3 12a9 3 0 0 0 18 0" />',
     "list-checks": '<path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8" />',
     plug: '<path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />',
+    dots: '<circle cx="12" cy="5" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="12" cy="19" r="1" />',
+    copy: '<rect width="14" height="14" x="8" y="8" rx="2" /><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2" />',
+    external: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />',
     clock: '<circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" />',
     trash: '<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M10 11v6M14 11v6" />',
     info: '<circle cx="12" cy="12" r="10" /><path d="M12 16v-4M12 8h.01" />',
@@ -1740,10 +1751,10 @@ window.Workspace = (() => {
     return loopback ? location.origin.replace("localhost", "127.0.0.1") : "http://127.0.0.1:" + (location.port || "4185");
   }
   function snippet(text) {
-    const copy = button(tr("Копировать", "Copy"), async () => {
+    const copy = keyAction("copy", tr("Копировать", "Copy"), async () => {
       await navigator.clipboard.writeText(text);
       note("copied");
-    }, "btn-compact");
+    });
     const box = node("div", null, "snippet-box");
     box.append(node("pre", text, "snippet"), copy);
     return box;
@@ -1828,6 +1839,7 @@ window.Workspace = (() => {
     const stale = keys.filter((k) => !usable.includes(k));
     const createButton = button(tr("Создать ключ", "Create key"), () => {
       form.hidden = false;
+      createButton.hidden = true;
       name.focus();
     }, "primary");
     const header = node("div", null, "spread");
@@ -1889,9 +1901,16 @@ window.Workspace = (() => {
       scopes.append(label);
     }
     const save = node("button", tr("Создать ключ", "Create key"), "primary");
-    const actions = [save];
-    if (usable.length) actions.push(button(tr("Отмена", "Cancel"), () => (form.hidden = true)));
-    form.append(grid, scopes, row(...actions));
+    const buttons = actions(save);
+    if (usable.length)
+      buttons.prepend(
+        button(tr("Отмена", "Cancel"), () => {
+          form.hidden = true;
+          createButton.hidden = false;
+        }),
+      );
+    createButton.hidden = !form.hidden;
+    form.append(grid, scopes, buttons);
     form.onsubmit = (e) => {
       e.preventDefault();
       run(async () => {
@@ -1933,12 +1952,17 @@ window.Workspace = (() => {
       list.append(old);
     }
     parts.push(list);
-    if (!created) parts.push(panel(tr("Как подключить", "How to connect"), ...connectionSteps()));
+    if (!created) {
+      const how = details(tr("Как подключить агента", "How to connect an agent"), ...connectionSteps());
+      how.className = "card pane";
+      how.open = !usable.length;
+      parts.push(how);
+    }
     if (journal.commands.length) {
       const log = panel(tr("Что делали агенты", "What agents did"));
       for (const c of journal.commands) {
         const line = node("div", null, "log-row"), text = node("div", null, "call-name");
-        text.append(node("strong", AGENT_TOOLS[c.tool] ? tr(...AGENT_TOOLS[c.tool]) : c.tool), node("small", c.key_name || "—"));
+        text.append(node("span", AGENT_TOOLS[c.tool] ? tr(...AGENT_TOOLS[c.tool]) : c.tool), node("small", c.key_name || "—"));
         line.append(text, node("span", when(c.created_at), "call-time"), node("span", c.outcome === "ok" ? tr("Готово", "Done") : tr("Отказ", "Refused"), "badge " + (c.outcome === "ok" ? "ok" : "warn")));
         line.title = c.outcome;
         log.append(line);
@@ -1991,7 +2015,7 @@ window.Workspace = (() => {
     return null;
   }
   return {
-    ui: { tr, node, button, icon, panel, info, row, fmt, langs },
+    ui: { tr, node, button, icon, panel, info, row, actions, fmt, langs },
     home,
     queue,
     wizard,

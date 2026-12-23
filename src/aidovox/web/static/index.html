@@ -82,9 +82,9 @@
         </div>
       </nav>
       <div id="agent-requests" role="status" hidden></div><div id="dial-strip" role="status" hidden></div><div id="live-strip" hidden></div>
-      <section id="setup-panel" hidden></section><section id="assistant-panel" hidden></section><section id="agents-panel" hidden></section><section id="storage-panel" hidden></section><section id="about-panel" hidden></section><section id="balances-panel" hidden><h1 data-i18n="balancesTitle"></h1><p class="muted" data-i18n="balancesHelp"></p><div id="balances" hidden></div></section><section id="case-panel" hidden></section>
+      <section id="setup-panel" hidden></section><section id="assistant-panel" hidden></section><section id="agents-panel" hidden></section><section id="storage-panel" hidden></section><section id="about-panel" hidden></section><section id="balances-panel" hidden><div class="spread"><h1 data-i18n="balancesTitle"></h1><button id="balances-refresh" data-i18n="refresh"></button></div><p class="muted" data-i18n="balancesHelp"></p><div id="balances" hidden></div></section><section id="case-panel" hidden></section>
       <div id="calls-heading" hidden>
-        <div class="spread"><h1 data-i18n="callsHome"></h1><div class="actions"><button id="import-task" data-i18n="importScenario"></button><button id="new-call" class="primary" data-icon="plus"><span data-i18n="newCall"></span></button></div></div>
+        <div class="spread"><h1 data-i18n="callsHome"></h1><button id="new-call" class="primary" data-icon="plus"><span data-i18n="newCall"></span></button></div>
         <div class="spread tabs" id="call-tabs"><div><button data-route="history" data-i18n="callHistory"></button><button data-route="upcoming" data-i18n="upcoming"></button><button data-route="drafts" data-i18n="drafts"></button></div><input id="find-call" type="search"></div>
       </div>
       <section id="home-panel" hidden><div class="spread"><div><h1 data-i18n="homeTitle"></h1><p id="home-date" class="muted"></p></div><button id="home-new-call" class="primary" data-icon="plus"><span data-i18n="newCall"></span></button></div><div id="home"></div></section>
@@ -98,21 +98,20 @@
       </section>
       <div id="active-strip" hidden><span data-i18n="activeRun"></span><button id="return-call" data-i18n="returnCall"></button><button id="active-stop" class="danger" data-i18n="stop"></button></div>
       <section id="task-list">
-        <div class="spread"><h1 data-i18n="tasks"></h1><button id="new-scenario" class="primary" data-i18n="newScenario"></button></div><details><summary data-i18n="demoTitle"></summary><button id="demo" data-i18n="createDemo"></button>
+        <div class="spread"><h1 data-i18n="tasks"></h1><div class="actions"><button id="import-task" data-i18n="importScenario"></button><button id="new-scenario" class="primary" data-i18n="newScenario"></button></div></div><details><summary data-i18n="demoTitle"></summary><button id="demo" data-i18n="createDemo"></button>
         <p data-i18n="demoHelp"></p></details><div id="tasks"></div>
       </section>
       <section id="library-panel" hidden></section>
       <section id="editor" hidden>
-        <h1 id="task-title"></h1><p data-i18n="editorHelp"></p>
-        <p id="draft-status" role="status"></p>
-        <div class="actions"><button id="copy-task" data-i18n="copyTask"></button><button id="export-task" data-i18n="exportScenario"></button><button id="editor-mode" data-i18n="advancedEditor"></button><button id="discard" data-i18n="discardChanges" disabled></button></div>
+        <div class="spread"><h1 id="task-title"></h1><details class="menu" id="task-menu"><summary data-i18n="more"></summary><div class="menu-pop"><button id="copy-task" data-i18n="copyTask"></button><button id="export-task" data-i18n="exportScenario"></button><button id="editor-mode" data-i18n="advancedEditor"></button></div></details></div>
+        <p class="muted" data-i18n="editorHelp"></p>
         <div class="editor-grid">
           <div><form id="scenario-form" novalidate></form>
             <div id="json-editor" hidden><p data-i18n="advancedHelp"></p><label for="document" data-i18n="scenario"></label><textarea id="document" rows="18" spellcheck="false"></textarea></div>
           </div>
           <aside class="editor-summary"><h2 data-i18n="scenarioSummary"></h2><div id="draft-summary"></div></aside>
         </div>
-        <div class="actions"><button id="save" class="primary" data-i18n="save"></button><button id="validate" data-i18n="validate"></button><button id="preflight" data-i18n="preflight" disabled></button></div>
+        <div class="actions"><p id="draft-status" class="muted" role="status"></p><button id="discard" data-i18n="discardChanges" disabled></button><button id="save" class="primary" data-i18n="save"></button><button id="validate" data-i18n="validate"></button><button id="preflight" data-i18n="preflight" disabled></button></div>
         <ul id="issues" aria-live="polite"></ul>
       </section>
       <section id="preflight-panel" hidden>
@@ -165,7 +164,7 @@
       <section id="models-panel" hidden><h1 data-i18n="modelsTitle"></h1><p data-i18n="modelsHelp"></p><div id="models-components"></div></section>
       <section id="status-panel" hidden><div class="spread"><h1 data-i18n="diagnostics"></h1><button class="primary" data-route="monitor" data-i18n="debug"></button></div><p id="status-context"></p><div class="actions"><div class="segmented" id="status-window" role="group" aria-label="context"><button type="button" data-status-window="synthetic_test" data-i18n="statusContext_synthetic_test"></button><button type="button" data-status-window="current_call" data-i18n="statusContext_current_call"></button><button type="button" data-status-window="recent_5m" data-i18n="statusContext_recent_5m"></button><button type="button" data-status-window="recent_1h" data-i18n="statusContext_recent_1h"></button></div><button id="status-pause" data-i18n="statusPause"></button></div><div id="status-pipeline" class="card"></div><div id="status-components"></div><details class="card"><summary data-i18n="readinessTitle"></summary><div id="readiness"></div></details><details class="card" id="connection"><summary data-i18n="lineScenario"></summary><p class="muted" data-i18n="lineScenarioHelp"></p><div id="telephony-supervision"></div></details><div class="card"><h3 data-i18n="loopbackTitle"></h3><p data-i18n="loopbackHelp"></p><input type="file" id="loopback-audio" accept="audio/wav"><button id="loopback-run" data-i18n="loopbackRun"></button><button id="loopback-record" data-i18n="loopbackRecord"></button><div id="loopback-result"></div></div></section>
       <section id="voices-panel" hidden><h1 data-i18n="voicesTitle"></h1><p data-i18n="voicesHelp"></p><div class="card"><h3 data-i18n="voiceCreateTitle"></h3><div class="voice-create-grid"><label><span data-i18n="voiceName"></span><input id="voice-name" maxlength="128"></label><label class="check"><input type="checkbox" id="voice-consent"><span data-i18n="voiceConsent"></span></label><button id="voice-create" class="primary" data-i18n="voiceCreate"></button></div></div><div id="voices-list"></div></section>
-      <section id="telephony-panel" hidden><h1 data-i18n="telephonyTitle"></h1><p data-i18n="telephonyHelp"></p><div class="actions"><button id="telephony-add" class="primary" data-i18n="integrationAdd"></button></div><div id="phone-lines"></div><div id="telephony-integrations"></div></section>
+      <section id="telephony-panel" hidden><div class="spread"><h1 data-i18n="telephonyTitle"></h1><button id="telephony-add" class="primary" data-i18n="integrationAdd"></button></div><p data-i18n="telephonyHelp"></p><div id="phone-lines"></div><div id="telephony-integrations"></div></section>
     </section>
   </main>
 </body>

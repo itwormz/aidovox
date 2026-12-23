@@ -123,7 +123,7 @@ window.Balances = (() => {
       const section = part();
       const threshold = field(
         section,
-        tr("Предупреждать, когда останется меньше", "Warn when less than this is left"),
+        tr("Порог предупреждения", "Low-balance warning"),
         "number",
         source.threshold,
       );
@@ -159,70 +159,66 @@ window.Balances = (() => {
     return box;
   }
 
-  function card(source, redraw) {
-    const box = el("div", null, "card pane balance" + (source.low ? " low" : ""));
-    const head = el("div", null, "balance-head");
+  function line(source, redraw) {
+    const box = el("div", null, "balance" + (source.low ? " low" : ""));
     const main = source.components[0];
     const tile = el("span", null, "tile tone-" + (source.low ? "warn" : TONES[main] || "accent"));
     tile.append(icon(GLYPHS[main] || "dollar"));
-    const name = el("div", null, "call-name");
-    name.append(el("strong", source.title), el("small", source.components.map(component).join(", "), "muted"));
-    head.append(tile, name);
-    if (source.low) head.append(el("span", tr("Мало средств", "Running low"), "badge warn"));
-    box.append(head);
+
+    const name = el("div", null, "balance-name");
+    const title = el("div", null, "agent-name");
+    title.append(el("strong", source.title));
+    if (source.low) title.append(el("span", tr("Мало средств", "Running low"), "badge warn"));
+    name.append(title, el("small", source.components.map(component).join(", "), "muted"));
+
     const spent = source.spending;
-    for (const a of source.amounts) {
-      const sum = el("div", null, "balance-sum");
-      const total = a.total != null ? tr("из ", "of ") + amount(a.total, source.unit) + " · " : "";
-      sum.append(el("strong", amount(a.remaining, source.unit)), el("small", total + kind(a.kind), "muted"));
-      if (a.total > 0) {
+    const usage = el("div", null, "balance-spent muted");
+    if (spent && spent.day != null && spent.month != null)
+      usage.append(
+        el("span", tr("Сегодня ", "Today ") + amount(spent.day, source.unit)),
+        el("span", tr("За месяц ", "This month ") + amount(spent.month, source.unit)),
+      );
+
+    const sum = el("div", null, "balance-sum");
+    const [first, ...others] = source.amounts;
+    if (first) {
+      sum.append(el("strong", amount(first.remaining, source.unit)));
+      if (first.total > 0) {
         const meter = el("div", null, "meter"), fill = el("i");
-        fill.style.width = Math.min(100, Math.max(0, (a.remaining / a.total) * 100)) + "%";
+        fill.style.width = Math.min(100, Math.max(0, (first.remaining / first.total) * 100)) + "%";
         meter.append(fill);
         sum.append(meter);
       }
-      box.append(sum);
-    }
-    if (!source.amounts.length && spent) {
-      const sum = el("div", null, "balance-sum");
       sum.append(
-        el("strong", amount(spent.total, source.unit)),
-        el("small", tr("потрачено этим ключом", "spent by this key"), "muted"),
+        el("small", (first.total != null ? tr("из ", "of ") + amount(first.total, source.unit) + " · " : "") + kind(first.kind), "muted"),
       );
-      box.append(sum);
-    }
-    if (spent && spent.day != null && spent.month != null) {
-      const facts = el("dl", null, "facts");
-      facts.append(
-        el("dt", tr("Потрачено сегодня", "Spent today")),
-        el("dd", amount(spent.day, source.unit)),
-        el("dt", tr("За месяц", "This month")),
-        el("dd", amount(spent.month, source.unit)),
-      );
-      box.append(facts);
-    }
-    if (source.problem) box.append(el("p", problem(source.problem), "muted"));
-    if (source.virtual_outdated)
-      box.append(
-        el(
-          "p",
-          tr("Ключ заменён: задайте «Мой баланс» заново.", "The key was replaced: set “My balance” again."),
-          "muted",
-        ),
-      );
+      for (const a of others) sum.append(el("small", amount(a.remaining, source.unit) + " · " + kind(a.kind), "muted"));
+    } else if (spent)
+      sum.append(el("strong", amount(spent.total, source.unit)), el("small", tr("потрачено этим ключом", "spent by this key"), "muted"));
+
     const actions = el("div", null, "balance-actions");
     if (source.billing_url) {
-      const link = el("a", tr("Пополнить у провайдера", "Top up at the provider"), "text-action");
+      const link = el("a", null, "icon-button");
       Object.assign(link, { href: source.billing_url, target: "_blank", rel: "noopener noreferrer" });
+      link.title = tr("Кабинет провайдера", "Provider's billing page");
+      link.setAttribute("aria-label", link.title + ": " + source.title);
+      link.append(icon("external"));
       actions.append(link);
     }
-    box.append(actions);
+    box.append(tile, name, usage, sum, actions);
+    const note = source.problem
+      ? problem(source.problem)
+      : source.virtual_outdated && tr("Ключ заменён: задайте «Мой баланс» заново.", "The key was replaced: set “My balance” again.");
+    if (note) box.append(el("small", note, "balance-note"));
     if (source.amounts.length || source.can_set_virtual || source.can_add_management_key) {
       const form = settings(source, redraw);
       form.hidden = true;
-      const toggle = el("button", tr("Настроить", "Set up"), "text-action");
+      const toggle = el("button", null, "icon-button");
       toggle.type = "button";
+      toggle.title = tr("Настроить", "Set up");
+      toggle.setAttribute("aria-label", toggle.title + ": " + source.title);
       toggle.setAttribute("aria-expanded", "false");
+      toggle.append(icon("settings"));
       toggle.onclick = () => {
         form.hidden = !form.hidden;
         toggle.setAttribute("aria-expanded", String(!form.hidden));
@@ -252,19 +248,21 @@ window.Balances = (() => {
     const redraw = (reply) => {
       if (drawn === session) draw(target, reply.balances);
     };
-    const refresh = el("button", tr("Обновить", "Refresh"), "text-action");
-    refresh.type = "button";
-    refresh.onclick = async () => {
-      refresh.disabled = true;
-      try {
-        redraw(await api("/api/balances?refresh=true"));
-      } catch {
-        refresh.disabled = false;
-      }
-    };
-    const grid = el("div", null, "balance-grid");
-    grid.append(...balances.map((source) => card(source, redraw)));
-    target.replaceChildren(refresh, grid);
+    const refresh = document.getElementById?.("balances-refresh");
+    if (refresh)
+      refresh.onclick = async () => {
+        refresh.disabled = true;
+        try {
+          redraw(await api("/api/balances?refresh=true"));
+        } catch {
+          // the figures on the screen stay
+        } finally {
+          refresh.disabled = false;
+        }
+      };
+    const list = el("div", null, "card balance-list");
+    list.append(...balances.map((source) => line(source, redraw)));
+    target.replaceChildren(list);
   }
 
   async function render(target) {

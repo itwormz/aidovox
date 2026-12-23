@@ -21,10 +21,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - People and data is one screen: people on the left, everything about one of them on the
-  right. All edits are saved together with a single button, or not at all. Sets are edited
-  in the same place, and wrong values are explained next to the field.
-- Balances are shown as cards with the amount left, a bar, today's and monthly spending
-  and a low-balance mark.
+  right, in sections you name yourself. All edits are saved together with a single button,
+  or not at all, and wrong values are explained next to the field.
+- A scenario may tell a whole section of someone's data or single values from it, chosen in
+  one list.
+- Balances are a list with the amount left, a bar, today's and monthly spending and a
+  low-balance mark.
 - Agents (MCP): keys, permissions and the log are described in plain words, and connecting
   an agent is three steps.
 - The call history is compact: grouped by day, with the kind of call, who was called, the
@@ -38,6 +40,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
   out are in the account menu.
 - Balances moved from the upcoming-calls page to the settings.
 - New light and dark palette.
+- Screens are more compact, and buttons keep the same places: the page action in the header,
+  form buttons at the bottom right, row actions as icons. Copying, exporting and the JSON
+  view of a scenario are in its "More" menu.
 
 ## [0.0.4] - 2026-12-23
 

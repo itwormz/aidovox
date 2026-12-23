@@ -381,23 +381,25 @@ test("returning from JSON resets once; explicitly reselected grants survive subs
   assert.equal(JSON.parse(ui.element("document").value).disclosure.fields[0].mode, "requires_approval");
 });
 
-test("picker searches metadata, previews groups and needs an explicit disclosure mode", () => {
+test("a scenario allows a whole section, single values in it, or values outside sections", () => {
   const ui = participantEditor();
-  ui.execute(`catalog = {people:[{id:'owner',kind:'owner',display_name:'Owner'},{id:'old',kind:'represented',display_name:'Synthetic friend'}],fields:[{id:'email',person_id:'old',reference_key:'email',label:'Email label',field_type:'email'}],groups:[{id:'contact',person_id:'old',reference_key:'contact',name:'Contact group',search_tags:['service'],field_ids:['email']}]}; drawEditor();`);
-  const find = id => ui.element("scenario-form").querySelectorAll("*").find(e => e.id === id);
-  const search = find("data-search-represented_party");
-  assert.ok(search, "person-scoped picker is visible");
-  search.value = "service"; search.oninput();
-  const item = find("data-item-represented_party");
-  assert.equal(item.children.length, 2); // placeholder + matching group
-  item.value = "groups:contact"; item.onchange();
-  assert.match(find("data-preview-represented_party").textContent, /Email label/);
-  assert.equal(find("data-add-represented_party").disabled, true);
-  const mode = find("data-mode-represented_party");
-  mode.value = "requires_approval"; mode.onchange();
-  assert.equal(find("data-add-represented_party").disabled, false);
-  find("data-add-represented_party").onclick();
-  assert.equal(JSON.parse(ui.element("document").value).disclosure.groups[0].ref, "participants.represented_party.data_groups.contact");
+  ui.execute(`catalog = {people:[{id:'owner',kind:'owner',display_name:'Owner'},{id:'old',kind:'represented',display_name:'Synthetic friend'}],
+    fields:[{id:'email',person_id:'old',reference_key:'mail',label:'Email',field_type:'email'},{id:'phone',person_id:'old',reference_key:'phone',label:'Phone',field_type:'phone'},{id:'note',person_id:'old',reference_key:'note',label:'Note',field_type:'custom_text'}],
+    groups:[{id:'contact',person_id:'old',reference_key:'contact',name:'Contacts',field_ids:['email','phone']}],
+    field_types:[{key:'custom_text',category:'other',validator:'text'}]}; drawEditor();`);
+  const find = id => ui.element("scenario-form").querySelectorAll("*").find(e => e.id === `data-mode-represented_party-${id}`);
+  const rules = type => JSON.parse(ui.element("document").value).disclosure[type].filter(r => r.ref.startsWith("participants.represented_party.")).map(r => [r.ref.split(".").slice(2).join("."), r.mode]);
+  const before = rules("fields").length;
+  const choose = (id, mode) => { find(id).value = mode; find(id).onchange(); };
+  choose("contact", "allowed");
+  assert.deepEqual(rules("groups"), [["data_groups.contact", "allowed"]]);
+  assert.equal(find("phone").children[0].textContent, "Same as the section");
+  choose("phone", "forbidden");
+  choose("Other", "requires_approval");
+  assert.deepEqual(rules("fields").slice(before), [["phone", "forbidden"], ["note", "requires_approval"]]);
+  choose("contact", ""); choose("phone", ""); choose("note", "");
+  assert.deepEqual(rules("groups"), []);
+  assert.equal(rules("fields").length, before);
 });
 
 const PEOPLE = {
@@ -438,9 +440,8 @@ test("one save sends every change of a person together and nothing that was not 
   assert.equal(ui.find("library-value-other"), undefined);
   ui.type("library-value-ref", " NEW ");
   assert.equal(ui.find("library-save").parent.hidden, false);
-  ui.find("library-add-phone").onclick();
+  ui.find("library-add-g-phone").onclick();
   ui.type("library-value-new-1", "+1 (000) 000-00-02");
-  ui.find("library-member-g-new-1").onclick();
   await ui.find("library-remove-phone").onclick();
   ui.execute("snapshot = {id: 'old'}; validated = true;");
   await ui.find("library-save").onclick();
@@ -458,6 +459,39 @@ test("one save sends every change of a person together and nothing that was not 
   assert.equal(ui.execute("snapshot"), null);
   assert.equal(ui.execute("validated"), false);
   assert.equal(ui.execute("Library.hasChanges()"), false);
+});
+
+test("sections are the user's own: values without one get it by kind, move and survive its deletion", async () => {
+  const ui = await library();
+  ui.execute("Library.reset()");
+  ui.saved = { ...PEOPLE, groups: [{ ...PEOPLE.groups[0], field_ids: ["phone"] }] };
+  await ui.execute("Library.open('people')");
+  const nodes = () => ui.element("library-panel").querySelectorAll("*");
+  const sections = () => nodes().filter(e => /^library-section-/.test(String(e.id))).map(e => e.value);
+  assert.deepEqual(sections(), ["Contacts", "Other"]);
+  assert.equal(ui.execute("Library.hasChanges()"), false);
+  ui.find("library-move-ref-g").onclick();
+  const other = nodes().find(e => /^library-remove-section-new-/.test(String(e.id)));
+  await other.onclick();
+  ui.type("library-section-g", "For booking");
+  await ui.find("library-save").onclick();
+  const { groups, fields, removed_groups } = ui.calls.at(-1).body;
+  assert.deepEqual(groups.map(g => [g.id, g.name, [...g.fields].sort()]), [["g", "For booking", ["phone", "ref"]]]);
+  assert.deepEqual([fields, removed_groups], [[], []]);
+});
+
+test("deleting a section moves its values to another one", async () => {
+  const ui = await library();
+  ui.find("library-add-section").onclick();
+  const key = ui.element("library-panel").querySelectorAll("*").map(e => String(e.id)).find(id => id.startsWith("library-section-new-")).slice("library-section-".length);
+  ui.type(`library-section-${key}`, "Spare");
+  await ui.find("library-remove-section-g").onclick();
+  assert.equal(ui.find("library-value-ref").value, "OLD");
+  await ui.find("library-save").onclick();
+  const body = ui.calls.at(-1).body;
+  assert.deepEqual(body.groups.map(g => [g.name, [...g.fields].sort()]), [["Spare", ["phone", "ref"]]]);
+  assert.deepEqual(body.removed_groups, [{ id: "g", version: 4 }]);
+  assert.deepEqual(body.removed_fields, []);
 });
 
 test("typing the saved value back is not a change", async () => {
@@ -588,10 +622,12 @@ test("a new person whose values were rejected is not created twice", async () =>
   const ui = await library((path, body, method) => method === "PUT" ? fail("offline", 503) : { id: "guest", kind: "represented", display_name: "Guest", version: 1 });
   await ui.find("library-add-person").onclick();
   ui.type("library-name", "Guest");
-  ui.find("library-add-custom_text").onclick();
-  ui.type("library-value-new-1", "VALUE");
+  const id = prefix => ui.element("library-panel").querySelectorAll("*").map(e => String(e.id)).find(x => x.startsWith(prefix));
+  ui.find(id("library-add-new-")).onclick();
+  const value = id("library-value-new-");
+  ui.type(value, "VALUE");
   await ui.find("library-save").onclick();
-  assert.equal(ui.find("library-value-new-1").value, "VALUE");
+  assert.equal(ui.find(value).value, "VALUE");
   await ui.find("library-save").onclick();
   assert.deepEqual(ui.calls.map(c => c.path), ["/api/library/people", "/api/library/people/guest/card", "/api/library/people/guest/card"]);
 });

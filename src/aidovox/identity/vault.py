@@ -586,7 +586,7 @@ class IdentityVault:
     def list_groups(self, account_id: str, person_id: str | None = None) -> tuple[DataGroup, ...]:
         if person_id is None:
             rows = self.database.connection.execute(
-                "SELECT * FROM data_groups WHERE account_id = ? ORDER BY name, id",
+                "SELECT * FROM data_groups WHERE account_id = ? ORDER BY rowid",
                 (account_id,),
             ).fetchall()
         else:
@@ -594,7 +594,7 @@ class IdentityVault:
             rows = self.database.connection.execute(
                 """
                 SELECT * FROM data_groups
-                WHERE account_id = ? AND person_id = ? ORDER BY name, id
+                WHERE account_id = ? AND person_id = ? ORDER BY rowid
                 """,
                 (account_id, person_id),
             ).fetchall()
