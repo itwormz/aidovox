@@ -554,6 +554,7 @@ class Database:
         self.path = path
         self._connection: sqlite3.Connection | None = None
         self._lock = threading.RLock()
+        self._depth = 0  # nested transaction() calls of the thread holding the lock
 
     def open(self) -> None:
         ensure_private_directory(self.path.parent)
@@ -585,13 +586,19 @@ class Database:
     def transaction(self) -> Iterator[sqlite3.Connection]:
         with self._lock:
             connection = self.connection
+            if self._depth:  # part of the outer transaction, which commits or rolls back
+                yield connection
+                return
             connection.execute("BEGIN IMMEDIATE")
+            self._depth = 1
             try:
                 yield connection
                 connection.commit()
             except Exception:
                 connection.rollback()
                 raise
+            finally:
+                self._depth = 0
 
     def ping(self) -> bool:
         return self.connection.execute("SELECT 1").fetchone()[0] == 1

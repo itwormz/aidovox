@@ -463,6 +463,76 @@ def test_library_crud_membership_conflicts_and_explicit_reveal(instance):
     assert app.state.identity_vault.get_group(account, groups[1]["id"]).field_ids == (field["id"],)
 
 
+def test_person_card_saves_everything_together_or_nothing(instance):
+    app, client, account, task, snapshot = instance
+    vault = app.state.identity_vault
+    owner = vault.owner(account)
+    path = f"/api/library/people/{owner.id}/card"
+    card = {
+        "expected_version": owner.version,
+        "display_name": owner.display_name,
+        "fields": [
+            {"key": "a", "field_type": "custom_text", "label": "Reference", "value": "FIRST"},
+            {"key": "b", "field_type": "phone", "label": "Phone", "value": "+1" + "0000000009"},
+        ],
+        "groups": [{"name": "Contacts", "fields": ["a", "b"]}],
+    }
+    before = len(vault.list_fields(account))
+    broken = json.loads(json.dumps(card))
+    broken["fields"][1]["value"] = "SECRET_INVALID_VALUE"
+    response = client.put(path, json=broken)
+    assert response.status_code == 422
+    assert response.json()["detail"] == {"code": "invalid_values", "fields": {"b": "phone"}}
+    assert len(vault.list_fields(account)) == before
+
+    assert client.put(path, json=card).status_code == 200
+    group = next(g for g in vault.list_groups(account) if g.name == "Contacts")
+    first, second = (vault.get_field(account, item) for item in group.field_ids)
+    assert {first.value, second.value} == {"FIRST", "+1" + "0000000009"}
+    assert first.confirmed_at and second.confirmed_at
+    first, second = sorted((first, second), key=lambda item: item.label, reverse=True)
+
+    change = {
+        "expected_version": owner.version,
+        "display_name": owner.display_name,
+        "fields": [
+            {
+                "key": first.id,
+                "id": first.id,
+                "version": first.version,
+                "label": "Renamed",
+                "value": "SECOND",
+            }
+        ],
+        "groups": [
+            {
+                "id": group.id,
+                "version": group.version,
+                "name": "Contacts",
+                "fields": [first.id],
+            }
+        ],
+        "removed_fields": [{"id": second.id, "version": second.version + 1}],
+    }
+    # The last step of the save conflicts, so the first ones are undone too.
+    assert client.put(path, json=change).status_code == 409
+    assert vault.get_field(account, first.id).value == "FIRST"
+    assert set(vault.get_group(account, group.id).field_ids) == {first.id, second.id}
+
+    change["removed_fields"][0]["version"] = second.version
+    other = client.post("/api/library/people", json={"display_name": "Synthetic friend"}).json()
+    wrong = {**change, "expected_version": other["version"], "display_name": "Synthetic friend"}
+    assert client.put(f"/api/library/people/{other['id']}/card", json=wrong).status_code == 422
+    assert client.put(path, json=change).status_code == 200
+    assert vault.get_field(account, first.id).value == "SECOND"
+    assert vault.get_group(account, group.id).field_ids == (first.id,)
+    assert second.id not in {item.id for item in vault.list_fields(account)}
+
+    csrf = client.headers.pop("X-CSRF-Token")
+    assert client.put(path, json=change).status_code == 403
+    client.headers["X-CSRF-Token"] = csrf
+
+
 def test_library_requires_human_session_csrf_and_does_not_leak_errors(instance):
     app, client, account, task, snapshot = instance
     owner = app.state.identity_vault.owner(account)

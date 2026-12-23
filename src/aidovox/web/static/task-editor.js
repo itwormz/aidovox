@@ -179,13 +179,14 @@ const TaskEditor = (() => {
     return copy;
   }
   function selectDisclosure(doc, catalog, role, type, id, mode) {
-    if (!["caller", "represented_party"].includes(role) || !["fields", "groups"].includes(type) || !modes.some(option => option[0] === mode)) throw new Error("invalid_request");
+    if (!["caller", "represented_party"].includes(role) || !["fields", "groups"].includes(type) || (mode !== null && !modes.some(option => option[0] === mode))) throw new Error("invalid_request");
     const item = catalog[type].find(item => item.id === id && item.person_id === doc.participants?.[role]?.person_profile_id);
     if (!item || (type === "groups" && !item.field_ids.length)) throw new Error("invalid_request");
     const ref = `participants.${role}.${type === "groups" ? "data_groups." : ""}${item.reference_key}`;
     const copy = JSON.parse(JSON.stringify(doc));
     const existing = copy.disclosure[type].find(rule => rule.ref === ref);
-    if (existing) existing.mode = mode;
+    if (!mode) copy.disclosure[type] = copy.disclosure[type].filter(rule => rule.ref !== ref);
+    else if (existing) existing.mode = mode;
     else copy.disclosure[type].push({ref, mode});
     return copy;
   }

@@ -34,12 +34,12 @@ const messages = {
     activeRun: "Идёт текстовый прогон.", returnCall: "К управлению", createDemo: "Создать тестовый сценарий",
     demoHelp: "Создаётся отдельный сценарий с вымышленными данными и тремя режимами раскрытия. Его можно изменить и повторно проверить.",
     editorHelp: "Заполните разделы, сохраните версию, затем проверьте её. Сохранение не разрешает запуск: подтверждение выполняется отдельно перед прогоном.",
-    advancedEditor: "Расширенный редактор JSON", formEditor: "Вернуться к форме", discardChanges: "Отменить несохранённые изменения", scenarioSummary: "Сводка сценария",
+    advancedEditor: "Расширенный редактор JSON", formEditor: "Вернуться к форме", discardChanges: "Отменить правки", scenarioSummary: "Сводка сценария",
     advancedHelp: "Полный документ для редких настроек и импорта. При возвращении к форме остальные поля сохраняются. Ошибочный JSON не применяется и не удаляется.",
     draftDirty: "Черновик изменён — требуется сохранение и новая проверка.", draftSaved: "Версия сохранена — ещё не проверена.", draftValid: "Сохранённая версия проверена для текстового прогона.", savedWithChanges: "Отправленная версия сохранена. Более свежие изменения остались в черновике — сохраните их отдельно.",
     listHelp: "Один пункт на строку", moreFields: "Дополнительно", loadingData: "Загружаем данные…", telnyxLoading: "Проверяем аккаунт Telnyx…", notChecked: "Не проверено", sectionIssues: "Нужно исправить", sectionChecked: "Проверено", backEditor: "Вернуться к редактированию",
     identityHelp: "Звонящий — владелец учётной записи. Можно выбрать, в интересах какого сохранённого человека он действует.",
-    dataHelp: "Выберите поле или группу, посмотрите состав, затем укажите режим раскрытия. Отдельное правило поля имеет приоритет над группами; из нескольких групп действует более строгий режим. Удаление правила поля возвращает режим его групп, а не обязательно запрет. Библиотека при этом не меняется.",
+    dataHelp: "Выберите, что помощник может назвать собеседнику: раздел целиком или отдельные значения. Выбор у значения важнее выбора у раздела.",
     factsTitle:"Факты сценария", factsHelp:"Факты хранятся в сценарии. Для защищённых значений используйте библиотеку. Новый факт запрещён к раскрытию, пока вы явно не выберете режим.",
     factAdd:"Добавить факт", factEdit:"Изменить факт", factDelete:"Удалить факт", factApply:"Применить к черновику", factCancel:"Отменить",
     factKey:"Ключ факта", factType:"Тип значения", factValue:"Значение факта", factType_string:"Текст", factType_number:"Число", factType_boolean:"Да / нет", factType_null:"Нет значения (null)", factTrue:"Да (true)", factFalse:"Нет (false)",
@@ -70,7 +70,7 @@ const messages = {
     runtimeWarning: "В этом стенде выбранные модели, расписание, повторы и автоматическое удаление ещё не исполняются. Текстовые прогоны используют ручной тестовый драйвер или внешний агент через MCP. Используйте вымышленные данные; текст хранится в локальной базе. Режим «без мозга» не допускает разговорный прогон.",
     conversationPolicyWarning: "Текстовый драйвер проверяет явное отклонение от темы, шаблоны исключений и разрешение текстовых подсказок. IVR, готовность голоса, режим наблюдения и срок одноразового ввода пока только сохраняются.",
     schedulePolicyWarning: "Расписание и повторы сохраняются в сценарии, но этот стенд не запускает их автоматически.",
-    disclosureReview: "Точный объём раскрытия", authorityReview: "Полномочия на эту версию", defaultDeny: "Неуказанные данные и действия запрещены. Подтверждение прогона не расширяет эти разрешения.",
+    dataNone: "Не называть", dataAsSection: "Как раздел", dataMixed: "Выборочно", disclosureReview: "Точный объём раскрытия", authorityReview: "Полномочия на эту версию", defaultDeny: "Неуказанные данные и действия запрещены. Подтверждение прогона не расширяет эти разрешения.",
     participantsLabel: "Участники (ссылки)", factsLabel: "Факты сценария", retentionLabel: "Хранение (запрошенные настройки)", verificationFields: "Что перепроверять", revisionLabel: "Версия", snapshotLabel: "Снимок разрешений", noEntries: "Нет выбранных элементов", invalidJson: "JSON не распознан. Исправьте синтаксис или отмените изменения.",
     callBudget: "Бюджет звонка", taskBudget: "Бюджет всей задачи", commitmentBudget: "Лимит финансовых обязательств",
     dialogue_driver_required: "Выбран режим только диагностики. Для разговорного прогона выберите встроенную LLM или внешнего агента.",
@@ -230,12 +230,12 @@ const messages = {
     activeRun: "A text simulation is running.", returnCall: "Open controls", createDemo: "Create test scenario",
     demoHelp: "Creates a separate scenario with fictional facts and three disclosure modes. You can edit it and validate again.",
     editorHelp: "Complete the sections, save a revision, then validate it. Saving does not authorize a run: review and confirmation are separate steps.",
-    advancedEditor: "Advanced JSON editor", formEditor: "Return to form", discardChanges: "Discard unsaved changes", scenarioSummary: "Scenario summary",
+    advancedEditor: "Advanced JSON editor", formEditor: "Return to form", discardChanges: "Discard edits", scenarioSummary: "Scenario summary",
     advancedHelp: "Full document for less common settings and imports. Other fields are preserved when returning to the form. Invalid JSON is neither applied nor discarded.",
     draftDirty: "Draft changed — save and validate again.", draftSaved: "Revision saved — not yet validated.", draftValid: "Saved revision validated for text simulation.", savedWithChanges: "Submitted revision saved. Newer edits remain in the draft — save them separately.",
     listHelp: "One item per line", moreFields: "More settings", loadingData: "Loading…", telnyxLoading: "Checking the Telnyx account…", notChecked: "Not validated", sectionIssues: "Needs attention", sectionChecked: "Validated", backEditor: "Back to editing",
     identityHelp: "The caller is the account owner. Choose a saved person when acting on someone else's behalf.",
-    dataHelp: "Choose a field or group, review its members, then choose a disclosure mode. Explicit field rules override groups; overlapping groups use the stricter mode. Removing a field rule restores its group rules, not necessarily a prohibition. The library is unchanged.",
+    dataHelp: "Choose what the assistant may tell: a whole section or single values. The choice for a value wins over the one for its section.",
     catalogLoad: "Load / refresh data catalog", catalogUnavailable: "Data catalog is unavailable. Retry loading it; your draft is preserved.",
     catalogEmpty: "No saved fields or groups for this participant. Add them in Personal data.",
     callerPerson: "Caller's identity", representedPerson: "Acting on behalf of", selfOnly: "Only on my own behalf", missingPerson: "Participant unavailable",
@@ -257,7 +257,7 @@ const messages = {
     runtimeWarning: "Selected models, schedules, retries and automatic deletion are not executed by this workbench yet. Text simulations use the manual test driver or an external agent through MCP. Use fictional data; text is stored in the local database. No-engine mode cannot start a conversational simulation.",
     conversationPolicyWarning: "The text driver exercises explicit off-topic decisions, exception templates, and text-coaching permission. IVR, voice readiness, supervision mode, and one-time input lifetime are stored settings only.",
     schedulePolicyWarning: "Schedule and retry settings are saved with the scenario, but this workbench does not run them automatically.",
-    disclosureReview: "Exact disclosure scope", authorityReview: "Authority for this revision", defaultDeny: "Unlisted data and actions are forbidden. Confirming the run does not extend these permissions.",
+    dataNone: "Do not tell", dataAsSection: "Same as the section", dataMixed: "Some of them", disclosureReview: "Exact disclosure scope", authorityReview: "Authority for this revision", defaultDeny: "Unlisted data and actions are forbidden. Confirming the run does not extend these permissions.",
     participantsLabel: "Participants (references)", factsLabel: "Scenario facts", retentionLabel: "Retention (requested settings)", verificationFields: "Values to verify", revisionLabel: "Revision", snapshotLabel: "Permission snapshot", noEntries: "No items selected", invalidJson: "Cannot parse JSON. Fix its syntax or discard changes.",
     callBudget: "Call budget", taskBudget: "Total task budget", commitmentBudget: "Financial commitment limit",
     dialogue_driver_required: "Diagnostics-only mode is selected. Choose a built-in LLM or external agent for a conversational simulation.",
@@ -826,10 +826,10 @@ function drawParticipants(parent, doc) {
   const owner = catalog?.people.find(p => p.id === doc.participants?.caller?.person_profile_id);
   summaryLine(parent, t("callerPerson"), owner?.display_name || doc.participants?.caller?.person_profile_id || "—");
   if (participantReset) { const warning = document.createElement("p"); warning.className = "notice"; warning.textContent = t("participantReset"); parent.append(warning); }
-  const refresh = document.createElement("button"); refresh.type = "button"; refresh.textContent = t("catalogLoad");
-  refresh.onclick = () => run(async () => { catalog = await api("/api/identity-catalog"); if (task) drawEditor(); }, refresh);
-  parent.append(refresh);
-  if (!catalog) { summaryLine(parent, t("participantsLabel"), t("catalogUnavailable")); return; }
+  if (!catalog) {
+    const refresh = document.createElement("button"); refresh.type = "button"; refresh.textContent = t("catalogLoad");
+    refresh.onclick = () => run(async () => { catalog = await api("/api/identity-catalog"); if (task) drawEditor(); }, refresh);
+    parent.append(refresh); summaryLine(parent, t("participantsLabel"), t("catalogUnavailable")); return; }
   const select = pickerControl(parent, "participant-represented", t("representedPerson"));
   select.dataset.path = "participants.represented_party.person_profile_id";
   pickerOption(select, "", t("selfOnly"));
@@ -849,42 +849,61 @@ function drawParticipants(parent, doc) {
   parent.append(apply);
 }
 
+// What the assistant may tell: a whole section with one choice, or single values inside it.
 function drawDataPicker(parent, doc, role) {
   const personId = doc.participants?.[role]?.person_profile_id;
   if (!personId) return;
-  const group = document.createElement("fieldset"), legend = document.createElement("legend");
-  legend.textContent = `${t(role === "caller" ? "callerPerson" : "representedPerson")}: ${catalog.people.find(p => p.id === personId)?.display_name || t("missingPerson")}`;
-  group.append(legend); parent.append(group);
-  const items = ["fields", "groups"].flatMap(type => catalog[type].filter(item => item.person_id === personId).map(item => ({...item, type})));
-  if (!items.length) { const empty = document.createElement("p"); empty.textContent = t("catalogEmpty"); group.append(empty); return; }
-  const search = pickerControl(group, `data-search-${role}`, t("dataSearch"), "input"); search.type = "search";
-  const select = pickerControl(group, `data-item-${role}`, t("dataItem"));
-  const preview = document.createElement("p"); preview.id = `data-preview-${role}`; preview.setAttribute("aria-live", "polite"); group.append(preview);
-  const mode = pickerControl(group, `data-mode-${role}`, t("dataMode"));
-  pickerOption(mode, "", t("chooseMode"));
-  for (const value of ["allowed", "requires_approval", "forbidden"]) pickerOption(mode, value, t(value));
-  const add = document.createElement("button"); add.id = `data-add-${role}`; add.type = "button"; add.textContent = t("addData"); add.disabled = true; group.append(add);
-  const selected = () => items.find(item => `${item.type}:${item.id}` === select.value);
-  const update = () => {
-    const item = selected();
-    preview.textContent = !item ? t("metadataOnly") : item.type === "groups" ? `${t("groupMembers")}: ${item.field_ids.map(id => catalog.fields.find(f => f.id === id && f.person_id === personId)?.label || t("missingData")).join(" · ") || t("emptyGroup")}` : `${item.label} · ${item.field_type}${item.expires_at ? ` · ${item.expires_at}` : ""}`;
-    add.disabled = !item || !mode.value || (item.type === "groups" && !item.field_ids.length);
+  const make = (tag, text, cls) => { const node = document.createElement(tag); if (text) node.textContent = text; if (cls) node.className = cls; return node; };
+  const person = catalog.people.find(p => p.id === personId), box = make("div", "", "data-picker full");
+  box.append(make("h3", !person ? t("missingPerson") : person.kind === "owner" ? t("callerPerson") : person.display_name)); parent.append(box);
+  const fields = catalog.fields.filter(f => f.person_id === personId), left = new Set(fields.map(f => f.id));
+  if (!fields.length) { box.append(make("p", t("catalogEmpty"), "muted")); return; }
+  const rule = (type, item) => {
+    const ref = `participants.${role}.${type === "groups" ? "data_groups." : ""}${item.reference_key}`;
+    const index = doc.disclosure[type].findIndex(entry => entry.ref === ref);
+    return { mode: index < 0 ? "" : doc.disclosure[type][index].mode, path: `disclosure.${type}.${index}.mode` };
   };
-  const filter = () => {
-    select.replaceChildren(); pickerOption(select, "", t("chooseItem"));
-    const query = search.value.trim().toLocaleLowerCase();
-    const matches = items.filter(item => [item.label, item.name, item.field_type, item.reference_key, ...(item.search_tags || [])].filter(Boolean).join(" ").toLocaleLowerCase().includes(query));
-    for (const item of matches) pickerOption(select, `${item.type}:${item.id}`, `${t(item.type === "groups" ? "groupLabel" : "fieldLabel")}: ${item.name || item.label} · ${item.reference_key}${item.type === "groups" && !item.field_ids.length ? ` · ${t("emptyGroup")}` : ""}`, item.type === "groups" && !item.field_ids.length);
-    select.value = ""; update(); if (!matches.length) preview.textContent = t("noMatches");
+  const line = (name, cls, id, empty, { mode, path }, change) => {
+    const row = make("label", "", cls), select = make("select");
+    select.id = `data-mode-${role}-${id}`; if (path) select.dataset.path = path;
+    pickerOption(select, "", empty);
+    for (const value of ["allowed", "requires_approval", "forbidden"]) pickerOption(select, value, t(value));
+    select.value = mode; select.onchange = () => run(() => change(select.value));
+    row.append(make("span", name), select); box.append(row);
   };
-  search.oninput = filter; select.onchange = update; mode.onchange = update;
-  add.onclick = () => { const item = selected(); if (!add.disabled && item) applyDraft(TaskEditor.selectDisclosure(documentDraft(), catalog, role, item.type, item.id, mode.value)); };
-  filter();
+  const set = (draft, type, item, mode) => TaskEditor.selectDisclosure(draft, catalog, role, type, item.id, mode || null);
+  const values = (items, empty) => {
+    for (const item of items) {
+      left.delete(item.id);
+      line(item.label, "data-value", item.id, empty, rule("fields", item), mode => applyDraft(set(documentDraft(), "fields", item, mode)));
+    }
+  };
+  for (const group of catalog.groups.filter(g => g.person_id === personId && g.field_ids.length)) {
+    const own = rule("groups", group), members = fields.filter(f => group.field_ids.includes(f.id) && left.has(f.id));
+    line(group.name, "data-group", group.id, t("dataNone"), own, mode => applyDraft(set(documentDraft(), "groups", group, mode)));
+    values(members, t(own.mode ? "dataAsSection" : "dataNone"));
+  }
+  // Values outside the saved sections: one choice sets each of them.
+  const rest = fields.filter(f => left.has(f.id));
+  for (const name of new Set(rest.map(Library.sectionFor))) {
+    const items = rest.filter(f => Library.sectionFor(f) === name), modes = new Set(items.map(f => rule("fields", f).mode));
+    line(name, "data-group", name, t(modes.size > 1 ? "dataMixed" : "dataNone"), { mode: modes.size === 1 ? [...modes][0] : "" }, mode => applyDraft(items.reduce((draft, item) => set(draft, "fields", item, mode), documentDraft())));
+    values(items, t("dataNone"));
+  }
 }
 
 function dataButton(parent, id, key, action, disabled = false) {
   const button=document.createElement("button"); button.id=id; button.type="button";
   button.textContent=t(key); button.onclick=action; button.disabled=disabled; parent.append(button); return button;
+}
+
+// Turns a text button at the end of a row into an icon with the same name.
+function asIcon(button, name) {
+  const icon = window.Workspace?.ui?.icon;
+  if (!icon) return button;
+  button.setAttribute("aria-label", button.textContent); button.title = button.textContent;
+  button.className = "icon-button"; button.replaceChildren(icon(name));
+  return button;
 }
 
 function drawFacts(parent, doc) {
@@ -894,7 +913,7 @@ function drawFacts(parent, doc) {
   const entries=Object.entries(doc.context?.facts || {});
   if(!entries.length) summaryLine(panel,t("factsTitle"),t("noEntries"));
   for(const [index,[key,value]] of entries.entries()) {
-    const row=document.createElement("div"); row.className="card"; panel.append(row);
+    const row=document.createElement("div"); row.className="rule-row"; panel.append(row);
     summaryLine(row,key,JSON.stringify(value));
     const mode=pickerControl(row,`fact-mode-${index}`,t("dataMode"));
     pickerOption(mode,"",t("factDefaultDeny"));
@@ -902,11 +921,11 @@ function drawFacts(parent, doc) {
     mode.value=doc.disclosure?.fields?.find(item=>item?.ref===`context.facts.${key}`)?.mode || "";
     mode.disabled=!!factDraft;
     mode.onchange=()=>run(()=>applyDraft(TaskEditor.setFactDisclosure(documentDraft(),key,mode.value)));
-    dataButton(row,`fact-edit-${index}`,"factEdit",()=>{
+    asIcon(dataButton(row,`fact-edit-${index}`,"factEdit",()=>{
       factDraft={oldKey:key,key,type:value===null?"null":typeof value,value:value===null?"":String(value)};
       deletingFact=null; invalidateDraft(); drawEditor();
-    },!!factDraft);
-    dataButton(row,`fact-delete-${index}`,"factDelete",()=>{deletingFact=key;drawEditor();},!!factDraft);
+    },!!factDraft),"pencil");
+    asIcon(dataButton(row,`fact-delete-${index}`,"factDelete",()=>{deletingFact=key;drawEditor();},!!factDraft),"trash");
   }
   dataButton(panel,"fact-add","factAdd",()=>{
     factDraft={oldKey:null,key:"",type:"string",value:""}; deletingFact=null; invalidateDraft(); drawEditor();
@@ -943,8 +962,8 @@ function drawOutputFields(parent, doc) {
   const help=document.createElement("p");help.textContent=t("outputHelp");panel.append(help);
   for(const [index,[key,type]] of Object.entries(doc.output?.fields || {}).entries()) {
     const row=document.createElement("div");row.className="review-row";summaryLine(row,key,type);panel.append(row);
-    dataButton(row,`output-edit-${index}`,"outputEdit",()=>{outputDraft={oldKey:key,key,type};deletingOutput=null;invalidateDraft();drawEditor();},!!outputDraft);
-    dataButton(row,`output-delete-${index}`,"outputDelete",()=>{deletingOutput=key;drawEditor();},!!outputDraft);
+    asIcon(dataButton(row,`output-edit-${index}`,"outputEdit",()=>{outputDraft={oldKey:key,key,type};deletingOutput=null;invalidateDraft();drawEditor();},!!outputDraft),"pencil");
+    asIcon(dataButton(row,`output-delete-${index}`,"outputDelete",()=>{deletingOutput=key;drawEditor();},!!outputDraft),"trash");
   }
   dataButton(panel,"output-add","outputAdd",()=>{outputDraft={oldKey:null,key:"",type:"string"};deletingOutput=null;invalidateDraft();drawEditor();},!!outputDraft);
   if(deletingOutput !== null) {
@@ -1259,12 +1278,11 @@ function drawField(body, doc, field) {
   if (HALF_KINDS.has(field.kind) || field.kind === "lines") label.className = "half";
   label.append(caption, control); body.append(label);
   if (rule) {
-    if (rule.ref.startsWith("participants.")) {
-      const help = document.createElement("p"); help.className = "full";
-      help.textContent = !item ? t("missingData") : rulePath[1] === "groups" ? `${t("groupMembers")}: ${item.field_ids.map(id => catalog.fields.find(f => f.id === id)?.label || t("missingData")).join(" · ") || t("emptyGroup")}` : t("metadataOnly"); body.append(help);
-    }
-    const remove = document.createElement("button"); remove.type = "button"; remove.className = "full"; remove.textContent = `${t("removeRule")}: ${item?.name || item?.label || rule.ref}`;
-    remove.onclick = () => { const draft = documentDraft(); draft.disclosure[rulePath[1]].splice(Number(rulePath[2]), 1); applyDraft(draft); }; body.append(remove);
+    label.className = "rule-row full";
+    if (!item) { const help = document.createElement("small"); help.className = "field-error"; help.textContent = t("missingData"); caption.append(help); }
+    const remove = document.createElement("button"); remove.type = "button"; remove.textContent = `${t("removeRule")}: ${item?.name || item?.label || rule.ref}`;
+    remove.onclick = () => { const draft = documentDraft(); draft.disclosure[rulePath[1]].splice(Number(rulePath[2]), 1); applyDraft(draft); };
+    label.append(asIcon(remove, "trash"));
   }
 }
 
@@ -1335,7 +1353,8 @@ function drawEditor() {
         const rulePath = field.path.match(/^disclosure\.(groups|fields)\.(\d+)\.mode$/);
         const rule = doc.disclosure[rulePath[1]][Number(rulePath[2])];
         const factKey = rulePath[1] === "fields" && rule?.ref?.match(/^context\.facts\.([A-Za-z][A-Za-z0-9_-]*)$/)?.[1];
-        if (!(factKey && Object.hasOwn(doc.context?.facts || {}, factKey))) drawField(body, doc, field);
+        const shown = rule?.ref?.startsWith("participants.") && disclosureItem(doc, rulePath[1], rule.ref); // chosen in the list above
+        if (!shown && !(factKey && Object.hasOwn(doc.context?.facts || {}, factKey))) drawField(body, doc, field);
       }
       drawFacts(body,doc); drawVerificationPicker(body,doc);
     }
@@ -2548,7 +2567,7 @@ applyPalette();
 if (typeof document.addEventListener === "function") {
   document.addEventListener("click", event => {
     document.querySelectorAll("details.menu[open]").forEach(menu => {
-      if (!menu.contains(event.target)) menu.open = false;
+      if (!menu.contains(event.target) || event.target.closest(".menu-pop button")) menu.open = false;
     });
   });
 }

@@ -1,5 +1,5 @@
 "use strict";
-// Upcoming calls → Balances: what is left on the accounts that calls are paid from.
+// Settings → Balances: what is left on the accounts that calls are paid from.
 window.Balances = (() => {
   const tr = (ru, en) => (language === "ru" ? ru : en);
   const el = (tag, text, cls) => {
@@ -65,12 +65,15 @@ window.Balances = (() => {
     return input;
   }
 
+  const GLYPHS = { telephony: "phone", stt: "mic", llm: "cpu", tts: "message" };
+  const TONES = { telephony: "teal", stt: "violet", llm: "accent", tts: "violet" };
+  const icon = (name) => window.Workspace?.ui?.icon(name) || "";
+
   function settings(source, redraw) {
-    const details = el("details");
-    details.append(el("summary", tr("Настроить", "Set up")));
-    const state = el("p", null, "muted");
+    const box = el("div", null, "balance-settings");
+    const state = el("p", null, "field-error");
     state.setAttribute("role", "status");
-    const save = (label, action, cls) => {
+    const save = (label, action, cls = "btn-compact") => {
       const item = el("button", label, cls);
       item.type = "button";
       item.onclick = async () => {
@@ -85,24 +88,19 @@ window.Balances = (() => {
       };
       return item;
     };
+    const part = () => {
+      const section = el("section");
+      box.append(section);
+      return section;
+    };
     const path = "/api/balances/" + encodeURIComponent(source.id);
     const number = (input) => (input.value.trim() === "" ? null : Number(input.value));
 
-    if (source.amounts.length || source.can_set_virtual) {
-      const threshold = field(
-        details,
-        tr("Предупреждать, когда останется меньше", "Warn when less than this is left"),
-        "number",
-        source.threshold,
-      );
-      details.append(
-        save(tr("Сохранить порог", "Save threshold"), () => api(path, { threshold: number(threshold) }, "PUT")),
-      );
-    }
     if (source.can_set_virtual) {
+      const section = part();
       const current = source.amounts.find((a) => a.kind === "virtual");
       const virtual = field(
-        details,
+        section,
         tr("Мой баланс, $", "My balance, $"),
         "number",
         current?.total,
@@ -111,7 +109,7 @@ window.Balances = (() => {
           "Enter what you have now. Everything this key spends is counted down from it.",
         ),
       );
-      details.append(
+      section.append(
         save(tr("Начать отсчёт", "Start counting"), () => {
           const value = number(virtual);
           if (!(value > 0)) throw new Error("invalid");
@@ -119,18 +117,31 @@ window.Balances = (() => {
         }),
       );
       if (current || source.virtual_outdated)
-        details.append(save(tr("Убрать", "Remove"), () => api(path, { virtual_amount: null }, "PUT")));
+        section.append(" ", save(tr("Убрать", "Remove"), () => api(path, { virtual_amount: null }, "PUT")));
+    }
+    if (source.amounts.length || source.can_set_virtual) {
+      const section = part();
+      const threshold = field(
+        section,
+        tr("Порог предупреждения", "Low-balance warning"),
+        "number",
+        source.threshold,
+      );
+      section.append(
+        save(tr("Сохранить порог", "Save threshold"), () => api(path, { threshold: number(threshold) }, "PUT")),
+      );
     }
     if (source.can_add_management_key) {
+      const section = part();
       const keyPath = "/api/balances/openrouter.ai/management-key";
       if (source.management_key)
-        details.append(
+        section.append(
           el("p", tr("Ключ управления сохранён.", "The management key is saved."), "muted"),
           save(tr("Удалить ключ управления", "Delete management key"), () => api(keyPath, {}, "DELETE")),
         );
       else {
         const token = field(
-          details,
+          section,
           tr("Ключ управления (необязательно)", "Management key (optional)"),
           "password",
           "",
@@ -139,52 +150,82 @@ window.Balances = (() => {
             "Shows what is left on the whole account. It has more rights than an ordinary key: it manages other keys. It is kept only on your server.",
           ),
         );
-        details.append(
+        section.append(
           save(tr("Сохранить ключ", "Save key"), () => api(keyPath, { token: token.value.trim() }, "PUT")),
         );
       }
     }
-    details.append(state);
-    return details;
+    box.append(state);
+    return box;
   }
 
   function line(source, redraw) {
-    const box = el("div", null, "balance");
-    const head = el("div", null, "spread");
-    const name = el("div");
-    name.append(el("strong", source.title), el("small", source.components.map(component).join(", "), "muted"));
-    const values = el("div", null, "balance-values");
-    for (const text of describe(source)) values.append(el("span", text));
-    if (source.low) values.append(el("span", tr("Мало средств", "Running low"), "badge warn"));
-    head.append(name, values);
-    box.append(head);
+    const box = el("div", null, "balance" + (source.low ? " low" : ""));
+    const main = source.components[0];
+    const tile = el("span", null, "tile tone-" + (source.low ? "warn" : TONES[main] || "accent"));
+    tile.append(icon(GLYPHS[main] || "dollar"));
+
+    const name = el("div", null, "balance-name");
+    const title = el("div", null, "agent-name");
+    title.append(el("strong", source.title));
+    if (source.low) title.append(el("span", tr("Мало средств", "Running low"), "badge warn"));
+    name.append(title, el("small", source.components.map(component).join(", "), "muted"));
+
     const spent = source.spending;
+    const usage = el("div", null, "balance-spent muted");
     if (spent && spent.day != null && spent.month != null)
-      box.append(
-        el(
-          "small",
-          tr("Расход ключа: сегодня ", "Spent by the key: today ") +
-            amount(spent.day, source.unit) +
-            tr(", за месяц ", ", this month ") +
-            amount(spent.month, source.unit),
-          "muted",
-        ),
+      usage.append(
+        el("span", tr("Сегодня ", "Today ") + amount(spent.day, source.unit)),
+        el("span", tr("За месяц ", "This month ") + amount(spent.month, source.unit)),
       );
-    if (source.problem) box.append(el("p", problem(source.problem), "muted"));
-    if (source.virtual_outdated)
-      box.append(
-        el(
-          "p",
-          tr("Ключ заменён: задайте «Мой баланс» заново.", "The key was replaced: set “My balance” again."),
-          "muted",
-        ),
+
+    const sum = el("div", null, "balance-sum");
+    const [first, ...others] = source.amounts;
+    if (first) {
+      sum.append(el("strong", amount(first.remaining, source.unit)));
+      if (first.total > 0) {
+        const meter = el("div", null, "meter"), fill = el("i");
+        fill.style.width = Math.min(100, Math.max(0, (first.remaining / first.total) * 100)) + "%";
+        meter.append(fill);
+        sum.append(meter);
+      }
+      sum.append(
+        el("small", (first.total != null ? tr("из ", "of ") + amount(first.total, source.unit) + " · " : "") + kind(first.kind), "muted"),
       );
+      for (const a of others) sum.append(el("small", amount(a.remaining, source.unit) + " · " + kind(a.kind), "muted"));
+    } else if (spent)
+      sum.append(el("strong", amount(spent.total, source.unit)), el("small", tr("потрачено этим ключом", "spent by this key"), "muted"));
+
+    const actions = el("div", null, "balance-actions");
     if (source.billing_url) {
-      const link = el("a", tr("Кабинет провайдера", "Provider's billing page"));
+      const link = el("a", null, "icon-button");
       Object.assign(link, { href: source.billing_url, target: "_blank", rel: "noopener noreferrer" });
-      box.append(link);
+      link.title = tr("Кабинет провайдера", "Provider's billing page");
+      link.setAttribute("aria-label", link.title + ": " + source.title);
+      link.append(icon("external"));
+      actions.append(link);
     }
-    if (source.amounts.length || source.can_set_virtual) box.append(settings(source, redraw));
+    box.append(tile, name, usage, sum, actions);
+    const note = source.problem
+      ? problem(source.problem)
+      : source.virtual_outdated && tr("Ключ заменён: задайте «Мой баланс» заново.", "The key was replaced: set “My balance” again.");
+    if (note) box.append(el("small", note, "balance-note"));
+    if (source.amounts.length || source.can_set_virtual || source.can_add_management_key) {
+      const form = settings(source, redraw);
+      form.hidden = true;
+      const toggle = el("button", null, "icon-button");
+      toggle.type = "button";
+      toggle.title = tr("Настроить", "Set up");
+      toggle.setAttribute("aria-label", toggle.title + ": " + source.title);
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.append(icon("settings"));
+      toggle.onclick = () => {
+        form.hidden = !form.hidden;
+        toggle.setAttribute("aria-expanded", String(!form.hidden));
+      };
+      actions.append(toggle);
+      box.append(form);
+    }
     return box;
   }
 
@@ -207,19 +248,21 @@ window.Balances = (() => {
     const redraw = (reply) => {
       if (drawn === session) draw(target, reply.balances);
     };
-    const head = el("div", null, "spread");
-    const refresh = el("button", tr("Обновить", "Refresh"), "text-action");
-    refresh.type = "button";
-    refresh.onclick = async () => {
-      refresh.disabled = true;
-      try {
-        redraw(await api("/api/balances?refresh=true"));
-      } catch {
-        refresh.disabled = false;
-      }
-    };
-    head.append(el("h2", tr("Остатки", "What is left")), refresh);
-    target.replaceChildren(head, ...balances.map((source) => line(source, redraw)));
+    const refresh = document.getElementById?.("balances-refresh");
+    if (refresh)
+      refresh.onclick = async () => {
+        refresh.disabled = true;
+        try {
+          redraw(await api("/api/balances?refresh=true"));
+        } catch {
+          // the figures on the screen stay
+        } finally {
+          refresh.disabled = false;
+        }
+      };
+    const list = el("div", null, "card balance-list");
+    list.append(...balances.map((source) => line(source, redraw)));
+    target.replaceChildren(list);
   }
 
   async function render(target) {

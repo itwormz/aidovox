@@ -6,11 +6,16 @@ import uuid
 from dataclasses import asdict
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
 
 from aidovox.auth import Principal, timestamp
-from aidovox.identity.vault import VaultConflictError
+from aidovox.identity.vault import (
+    IdentityVault,
+    VaultConflictError,
+    VaultError,
+    validate_field_value,
+)
 from aidovox.web.api import Body, access
 
 
@@ -57,6 +62,41 @@ class GroupCreate(Body):
 class GroupWrite(GroupCreate):
     person_id: str | None = None
     expected_version: int = Field(ge=1)
+
+
+class CardField(Body):
+    """A new or changed value; `key` names it in the reply and in the card's sets."""
+
+    key: str = Field(min_length=1, max_length=80)
+    id: str | None = None
+    version: int = Field(default=1, ge=1)
+    field_type: str | None = None
+    label: str = Field(min_length=1, max_length=200)
+    value: str = Field(min_length=1, max_length=8000)
+    expires_at: str | None = None
+
+
+class CardGroup(Body):
+    id: str | None = None
+    version: int = Field(default=1, ge=1)
+    name: str = Field(min_length=1, max_length=200)
+    fields: tuple[str, ...] = ()  # keys of this card's fields or ids of saved ones
+
+
+class Removed(Body):
+    id: str
+    version: int = Field(ge=1)
+
+
+class PersonCard(Body):
+    """Only what the user changed; everything is saved together or not at all."""
+
+    expected_version: int = Field(ge=1)
+    display_name: str = Field(min_length=1, max_length=200)
+    fields: tuple[CardField, ...] = Field(default=(), max_length=500)
+    groups: tuple[CardGroup, ...] = Field(default=(), max_length=200)
+    removed_fields: tuple[Removed, ...] = Field(default=(), max_length=500)
+    removed_groups: tuple[Removed, ...] = Field(default=(), max_length=200)
 
 
 class Delete(Body):
@@ -113,6 +153,17 @@ def build_library_router() -> APIRouter:
                 expected_version=body.expected_version,
             )
         )
+
+    @router.put("/people/{person_id}/card")
+    async def save_card(
+        person_id: str,
+        body: PersonCard,
+        request: Request,
+        p: Annotated[Principal, Depends(access("tasks:write", human=True))],
+    ):
+        with request.app.state.database.transaction():
+            save_person_card(request.app.state.identity_vault, p, person_id, body)
+        return {"saved": True}
 
     @router.post("/fields", status_code=201)
     async def create_field(
@@ -300,6 +351,90 @@ def build_library_router() -> APIRouter:
         return {"deleted": True}
 
     return router
+
+
+def save_person_card(vault: IdentityVault, p: Principal, person_id: str, body: PersonCard) -> None:
+    account = p.account_id
+    person = vault.get_person(account, person_id)
+    if person.version != body.expected_version:
+        raise VaultConflictError("Person was changed by another request")
+
+    def own(item, saved):
+        if saved.person_id != person_id:
+            raise VaultError("The record belongs to another person")
+        if saved.version != item.version:
+            raise VaultConflictError("Record was changed by another request")
+        return saved
+
+    wrong = {}
+    for item in body.fields:
+        kind = (
+            own(item, vault.get_field(account, item.id)).field_type if item.id else item.field_type
+        )
+        validator = vault.field_type_validator(account, kind or "")
+        try:
+            validate_field_value(validator, item.value)
+        except VaultError:
+            wrong[item.key] = validator
+    if wrong:
+        raise HTTPException(422, {"code": "invalid_values", "fields": wrong})
+
+    if body.display_name.strip() != person.display_name:
+        vault.update_person(
+            account,
+            person_id,
+            display_name=body.display_name,
+            expected_version=body.expected_version,
+        )
+    ids = {}
+    for item in body.fields:
+        common = {
+            "label": item.label,
+            "value": item.value,
+            "expires_at": item.expires_at,
+            # The user has just looked at these values and saved them.
+            "confirmed_at": timestamp(),
+            "confirmed_by": p.username,
+        }
+        if item.id:
+            saved = vault.update_field(account, item.id, expected_version=item.version, **common)
+        else:
+            saved = vault.create_field(
+                account,
+                person_id,
+                reference_key="field_" + uuid.uuid4().hex,
+                field_type=item.field_type or "",
+                **common,
+            )
+        ids[item.key] = saved.id
+    for item in body.groups:
+        members = tuple(ids.get(key, key) for key in item.fields)
+        if item.id:
+            saved = own(item, vault.get_group(account, item.id))
+            vault.update_group(
+                account,
+                item.id,
+                name=item.name,
+                description=saved.description,
+                search_tags=saved.search_tags,
+                field_ids=members,
+                expected_version=item.version,
+            )
+        else:
+            vault.create_group(
+                account,
+                person_id,
+                reference_key="group_" + uuid.uuid4().hex,
+                name=item.name,
+                field_ids=members,
+            )
+    for item in body.removed_groups:
+        own(item, vault.get_group(account, item.id))
+        vault.delete_group(account, item.id)
+    # Last: the sets above no longer list these fields.
+    for item in body.removed_fields:
+        own(item, vault.get_field(account, item.id))
+        vault.delete_field(account, item.id)
 
 
 def library_usage(request: Request, account_id: str, kind: str, object_id: str):
