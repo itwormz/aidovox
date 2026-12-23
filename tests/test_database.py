@@ -63,6 +63,23 @@ def test_failed_migration_rolls_back_ddl_and_version(tmp_path, monkeypatch):
         database.close()
 
 
+def test_nested_transaction_is_undone_with_the_outer_one(tmp_path):
+    database = Database(tmp_path / "instance.sqlite3")
+    database.open()
+    try:
+        with pytest.raises(RuntimeError), database.transaction():
+            with database.transaction() as connection:
+                connection.execute("CREATE TABLE probe(value TEXT)")
+            raise RuntimeError
+        with pytest.raises(sqlite3.OperationalError):
+            database.connection.execute("SELECT * FROM probe")
+        with database.transaction() as connection:
+            connection.execute("CREATE TABLE probe(value TEXT)")
+        assert not database.connection.in_transaction
+    finally:
+        database.close()
+
+
 def test_library_metadata_upgrade_preserves_legacy_data(tmp_path, monkeypatch):
     database = Database(tmp_path / "instance.sqlite3")
     with monkeypatch.context() as legacy:

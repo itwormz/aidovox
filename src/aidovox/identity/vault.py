@@ -217,7 +217,7 @@ class IdentityVault:
             raise VaultNotFoundError("Field type not found")
         return _field_type(row)
 
-    def _field_type_validator(self, account_id: str, key: str) -> str:
+    def field_type_validator(self, account_id: str, key: str) -> str:
         self.list_field_types(account_id)
         row = self.database.connection.execute(
             "SELECT validator FROM field_types WHERE account_id = ? AND key = ?",
@@ -327,10 +327,10 @@ class IdentityVault:
     ) -> IdentityField:
         self.get_person(account_id, person_id)
         _validate_reference_key(reference_key)
-        validator = self._field_type_validator(account_id, field_type)
+        validator = self.field_type_validator(account_id, field_type)
         if not label.strip() or not value:
             raise VaultError("Field label and value are required")
-        _validate_field_value(validator, value)
+        validate_field_value(validator, value)
         _validate_optional_timestamp("expires_at", expires_at)
         _validate_optional_timestamp("confirmed_at", confirmed_at)
         field_id = str(uuid.uuid4())
@@ -426,8 +426,8 @@ class IdentityVault:
         if not label.strip() or not value:
             raise VaultError("Field label and value are required")
         current = self.get_field(account_id, field_id)
-        validator = self._field_type_validator(account_id, current.field_type)
-        _validate_field_value(validator, value)
+        validator = self.field_type_validator(account_id, current.field_type)
+        validate_field_value(validator, value)
         _validate_optional_timestamp("expires_at", expires_at)
         _validate_optional_timestamp("confirmed_at", confirmed_at)
         with self.database.transaction() as connection:
@@ -751,7 +751,7 @@ def _validate_reference_key(value: str) -> None:
         raise VaultError("Reference key must be a stable lowercase dotted identifier")
 
 
-def _validate_field_value(validator: str, value: str) -> None:
+def validate_field_value(validator: str, value: str) -> None:
     if validator == "phone" and not E164.fullmatch(value):
         raise VaultError("Phone value must use E.164 format")
     if validator == "email" and not EMAIL.fullmatch(value):

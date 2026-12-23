@@ -400,271 +400,229 @@ test("picker searches metadata, previews groups and needs an explicit disclosure
   assert.equal(JSON.parse(ui.element("document").value).disclosure.groups[0].ref, "participants.represented_party.data_groups.contact");
 });
 
-test("library field edits save independent group memberships without revealing a stored value", async () => {
+const PEOPLE = {
+  people: [{ id: "owner", kind: "owner", display_name: "Owner", version: 3 }, { id: "friend", kind: "represented", display_name: "Friend", version: 1 }],
+  fields: [
+    { id: "ref", person_id: "owner", field_type: "custom_text", label: "Reference", value: "OLD", version: 2, confirmed_at: "2026-01-01T00:00:00Z", expires_at: null },
+    { id: "phone", person_id: "owner", field_type: "phone", label: "Phone", value: "+1" + "0000000001", version: 1, confirmed_at: null, expires_at: null },
+    { id: "other", person_id: "friend", field_type: "custom_text", label: "Friend value", value: "FRIEND", version: 1, confirmed_at: null, expires_at: null },
+  ],
+  groups: [{ id: "g", person_id: "owner", name: "Contacts", field_ids: ["ref", "phone"], missing_fields: {}, version: 4 }],
+  field_types: [
+    { key: "custom_text", label_ru: "Текст", label_en: "Text", category: "other", validator: "text", builtin: true },
+    { key: "phone", label_ru: "Телефон", label_en: "Phone", category: "contacts", validator: "phone", builtin: true },
+    { key: "badge", label_ru: "Пропуск", label_en: "Badge", category: "ids", validator: "text", builtin: false },
+  ],
+};
+async function library(answer = () => ({})) {
   const ui = workbench();
-  assert.equal(ui.execute("typeof Library"), "object");
-  ui.execute(`catalog={people:[{id:'owner',kind:'owner',display_name:'Owner'}],fields:[{id:'field',person_id:'owner',field_type:'custom_text',label:'Reference',version:1}],groups:[{id:'a',person_id:'owner',name:'First',field_ids:['field'],search_tags:[],version:2},{id:'b',person_id:'owner',name:'Second',field_ids:[],search_tags:[],version:1}]}; api=async path => path.endsWith('/usage') ? {tasks:[],groups:[],version:1} : catalog;`);
-  await ui.execute("Library.open('fields'); Library.select('field')");
-  const find = id => ui.element("library-panel").querySelectorAll("*").find(e => e.id === id);
-  find("library-edit").onclick();
-  const membership = find("library-member-b"); membership.checked = true; await membership.onchange();
-  let payload;
-  ui.context.capture = body => { payload = body; };
-  ui.execute("api=async (path,body) => {if(body) {capture(body); throw new Error('library_conflict');} return catalog;}");
-  await find("library-save").onclick();
-  assert.equal(payload.value, undefined);
-  assert.equal(payload.memberships.a.included, true);
-  assert.equal(payload.memberships.b.included, true);
-  assert.equal(ui.execute("Library.hasChanges()"), true);
-  assert.equal(find("library-member-b").checked, true);
-});
-
-test("late reveal cannot restore a secret after leaving the library", async () => {
-  const ui = workbench();
-  assert.equal(ui.execute("typeof Library"), "object");
-  ui.execute(`catalog={people:[{id:'owner',display_name:'Owner'}],fields:[{id:'field',person_id:'owner',label:'Reference',field_type:'custom_text',version:1}],groups:[]}; api=async path => path.endsWith('/usage') ? {tasks:[],groups:[],version:1} : catalog;`);
-  await ui.execute("Library.open('fields'); Library.select('field')");
-  let finish;
-  ui.context.revealPromise = new Promise(resolve => { finish = resolve; });
-  ui.execute("api=async()=>revealPromise");
-  const reveal = ui.element("library-panel").querySelectorAll("*").find(e => e.id === "library-reveal").onclick();
-  ui.execute("Library.reset()");
-  finish({value:"SYNTHETIC_SECRET",version:1}); await reveal;
-  assert.equal(ui.element("library-panel").querySelectorAll("*").some(e => e.textContent.includes("SYNTHETIC_SECRET")), false);
-});
-
-function libraryEditor() {
-  const ui = workbench();
-  ui.execute(`catalog={people:[{id:'owner',kind:'owner',display_name:'Owner',version:1}],fields:[{id:'field',person_id:'owner',field_type:'custom_text',label:'Reference',version:1,confirmed_at:null}],groups:[]}; api=async path => path.endsWith('/usage') ? {tasks:[],groups:[],version:1,confirmation:'preview'} : catalog;`);
+  ui.calls = [];
+  ui.saved = PEOPLE;
+  ui.answer = answer;
+  ui.context.serve = async (path, body, method) => {
+    if (path.startsWith("/api/identity-catalog")) return JSON.parse(JSON.stringify(ui.saved));
+    ui.calls.push({ path, body: body && JSON.parse(JSON.stringify(body)), method });
+    return ui.answer(path, body, method);
+  };
+  ui.execute("api = serve; askConfirm = async () => true;");
   ui.find = id => ui.element("library-panel").querySelectorAll("*").find(e => e.id === id);
+  ui.type = (id, value) => { ui.find(id).value = value; ui.find(id).oninput(); };
+  await ui.execute("Library.open('people')");
   return ui;
 }
+const fail = (message, status, fields) => { throw Object.assign(Error(message), { status, fields }); };
 
-test("library save blocks navigation and logout while pending, then invalidates preflight", async () => {
-  const ui = libraryEditor();
-  await ui.execute("Library.open('fields'); Library.select('field')");
-  ui.find("library-edit").onclick();
-  ui.find("library-label").value = "Updated"; ui.find("library-label").oninput();
-  let finish;
-  ui.context.pending = new Promise(resolve => { finish = resolve; });
-  ui.execute("api=async (path,body) => body ? pending : catalog; snapshot={id:'old'}; validated=true;");
-  const saving = ui.find("library-save").onclick();
-  assert.equal(ui.execute("Library.hasChanges()"), true);
-  await ui.execute("Library.open('people')");
-  assert.ok(ui.find("library-label"));
-  assert.equal(ui.element("logout").disabled, true);
-  finish({id:'field',version:2}); await saving;
+test("one save sends every change of a person together and nothing that was not changed", async () => {
+  const ui = await library(path => path.endsWith("/usage") ? { tasks: [] } : { saved: true });
+  assert.equal(ui.find("library-save").parent.hidden, true);
+  assert.equal(ui.find("library-value-other"), undefined);
+  ui.type("library-value-ref", " NEW ");
+  assert.equal(ui.find("library-save").parent.hidden, false);
+  ui.find("library-add-phone").onclick();
+  ui.type("library-value-new-1", "+1 (000) 000-00-02");
+  ui.find("library-member-g-new-1").onclick();
+  await ui.find("library-remove-phone").onclick();
+  ui.execute("snapshot = {id: 'old'}; validated = true;");
+  await ui.find("library-save").onclick();
+  const saves = ui.calls.filter(c => c.method === "PUT");
+  assert.deepEqual(saves.map(c => c.path), ["/api/library/people/owner/card"]);
+  assert.deepEqual(saves[0].body, {
+    expected_version: 3, display_name: "Owner",
+    fields: [
+      { key: "ref", label: "Reference", value: "NEW", expires_at: null, id: "ref", version: 2 },
+      { key: "new-1", label: "Phone", value: "+1" + "0000000002", expires_at: null, field_type: "phone" },
+    ],
+    groups: [{ name: "Contacts", fields: ["ref", "new-1"], id: "g", version: 4 }],
+    removed_fields: [{ id: "phone", version: 1 }], removed_groups: [],
+  });
   assert.equal(ui.execute("snapshot"), null);
   assert.equal(ui.execute("validated"), false);
   assert.equal(ui.execute("Library.hasChanges()"), false);
 });
 
-test("library search and filters use metadata and reset; edit/reveal stay explicit", async () => {
-  const ui = libraryEditor();
-  await ui.execute("Library.open('fields'); Library.select('field')");
-  assert.equal(ui.find("library-value"), undefined);
-  ui.find("library-search").value = "absent"; ui.find("library-search").oninput();
-  assert.equal(ui.find("library-list").querySelectorAll("*").some(e => e.id === 'library-row-field'), false);
-  ui.find("library-clear-filters").onclick();
-  assert.ok(ui.find("library-row-field"));
-  ui.find("library-edit").onclick();
-  ui.find("library-value").value = "SYNTHETIC_DRAFT"; ui.find("library-value").oninput();
-  ui.execute("Library.translate()");
-  assert.equal(ui.find("library-value").value, "SYNTHETIC_DRAFT");
-  await ui.execute("api=async()=>({required:false}); showLogin()");
+test("typing the saved value back is not a change", async () => {
+  const ui = await library();
+  ui.type("library-value-ref", "DRAFT");
+  assert.equal(ui.execute("Library.hasChanges()"), true);
+  ui.type("library-value-ref", "OLD");
+  assert.equal(ui.execute("Library.hasChanges()"), false);
+  assert.equal(ui.find("library-save").parent.hidden, true);
+});
+
+test("a pending save blocks navigation, another save and logout", async () => {
+  const ui = await library();
+  ui.type("library-value-ref", "NEW");
+  let finish;
+  ui.answer = () => new Promise(resolve => { finish = resolve; });
+  const saving = ui.find("library-save").onclick();
+  await ui.find("library-save").onclick();
+  await ui.execute("Library.open('people')");
+  await ui.find("library-person-friend").onclick();
+  assert.equal(ui.find("library-value-ref").value, "NEW");
+  assert.equal(ui.find("library-value-ref").disabled, true);
+  assert.equal(ui.element("logout").disabled, true);
+  finish({}); await saving;
+  assert.equal(ui.calls.length, 1);
+  assert.equal(ui.element("logout").disabled, false);
+});
+
+test("signing out removes the values and a late reply cannot restore them", async () => {
+  const ui = await library();
+  let finish;
+  ui.context.late = new Promise(resolve => { finish = resolve; });
+  ui.execute("Library.reset(); api = () => late;");
+  const opening = ui.execute("Library.open('people')");
+  await ui.execute("Library.reset(); api = async () => ({required: false}); showLogin()");
+  finish(PEOPLE); await opening;
   assert.equal(ui.element("library-panel").children.length, 0);
 });
 
-test("late navigation and hide cannot erase a library draft", async () => {
-  const ui = libraryEditor();
-  await ui.execute("Library.open('fields'); Library.select('field')");
-  let finish;
-  ui.context.pendingNavigation = new Promise(resolve => { finish = resolve; });
-  ui.execute("api=async()=>pendingNavigation");
-  const navigation = ui.execute("loadTasks()");
-  ui.find("library-edit").onclick();
-  ui.find("library-label").value = "Draft"; ui.find("library-label").oninput();
-  finish([]); await navigation;
+test("late navigation, a catalog refresh and a language switch keep the draft", async () => {
+  const ui = await library();
+  let finish, refreshed;
+  ui.context.navigation = new Promise(resolve => { finish = resolve; });
+  ui.context.late = new Promise(resolve => { refreshed = resolve; });
+  ui.execute("api = () => navigation;");
+  const leaving = ui.execute("loadTasks()");
+  ui.execute("api = () => late;");
+  const refreshing = ui.find("library-cancel").onclick();
+  ui.type("library-value-ref", "DRAFT");
+  finish([]); await leaving;
+  refreshed(PEOPLE); await refreshing;
+  await new Promise(resolve => setImmediate(resolve));
+  ui.execute("Library.translate()");
   assert.equal(ui.element("library-panel").hidden, false);
-  assert.equal(ui.find("library-label").value, "Draft");
+  assert.equal(ui.find("library-value-ref").value, "DRAFT");
   assert.equal(ui.execute("Library.hasChanges()"), true);
 });
 
-test("catalog refresh cannot erase edits entered while its response is pending", async () => {
-  const ui=libraryEditor();
-  await ui.execute("Library.open('fields'); Library.select('field')");
-  ui.find("library-edit").onclick();
-  let finish;
-  const original=ui.execute("catalog");
-  ui.context.pendingRefresh=new Promise(resolve=>{finish=resolve;});
-  ui.execute("api=async()=>pendingRefresh");
-  const refreshing=ui.find("library-refresh").onclick();
-  ui.find("library-value").value="SYNTHETIC_DRAFT"; ui.find("library-value").oninput();
-  finish(original); await refreshing;
-  assert.equal(ui.find("library-value")?.value,"SYNTHETIC_DRAFT");
-  assert.equal(ui.execute("Library.hasChanges()"),true);
+test("a conflict or a rejected value keeps the draft and names the problem", async () => {
+  const ui = await library(() => fail("library_conflict", 409));
+  ui.type("library-value-ref", "NEW");
+  await ui.find("library-save").onclick();
+  assert.match(ui.find("library-status").textContent, /another tab/);
+  assert.equal(ui.find("library-value-ref").value, "NEW");
+  ui.answer = () => fail("invalid_values", 422, { ref: "email" });
+  await ui.find("library-save").onclick();
+  const row = ui.find("library-value-ref").parent;
+  assert.ok(row.querySelectorAll("*").some(e => e.textContent === "Check the email address"));
+  assert.equal(ui.execute("Library.hasChanges()"), true);
 });
 
-test("usage 404 on a deleted selection offers recovery without losing its draft", async () => {
-  const ui=libraryEditor();
-  await ui.execute("Library.open('fields')");
-  let reject;
-  ui.context.pendingUsage=new Promise((resolve,fail)=>{reject=fail;});
-  ui.execute("api=async(path)=>path.endsWith('/usage')?pendingUsage:{...catalog,fields:[]}");
-  const selecting=ui.execute("Library.select('field')");
-  ui.find("library-edit").onclick();
-  ui.find("library-value").value="SYNTHETIC_DRAFT"; ui.find("library-value").oninput();
-  reject(Object.assign(Error('missing'),{status:404}));
-  await selecting;
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.ok(ui.find("library-rebase"));
-  ui.find("library-rebase").onclick();
-  assert.equal(ui.find("library-value").value,"SYNTHETIC_DRAFT");
-  assert.equal(ui.find("library-save").disabled,false);
-});
-
-test("late conflict metadata cannot restore rebase after cancelling edits", async () => {
-  const ui=libraryEditor();
-  await ui.execute("Library.open('fields')");
-  let finish;
-  ui.context.pendingCatalog=new Promise(resolve=>{finish=resolve;});
-  ui.execute("api=async(path)=>{if(path.endsWith('/usage')) throw Object.assign(Error('missing'),{status:404}); return pendingCatalog;}");
-  const selecting=ui.execute("Library.select('field')");
-  ui.find("library-edit").onclick();
-  await selecting;
-  await new Promise(resolve=>setImmediate(resolve));
-  ui.find("library-cancel").onclick();
-  finish(ui.execute("({...catalog,fields:[]})"));
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(!!ui.find("library-rebase"),false);
-  assert.equal(ui.execute("Library.hasChanges()"),false);
-});
-
-test("a late reveal after entering edit cannot appear after cancel", async () => {
-  const ui=libraryEditor();
-  await ui.execute("Library.open('fields'); Library.select('field')");
-  let finish;
-  ui.context.revealPending=new Promise(resolve=>{finish=resolve;});
-  ui.execute("api=async()=>revealPending");
-  const reveal=ui.find("library-reveal").onclick();
-  ui.find("library-edit").onclick(); ui.find("library-cancel").onclick();
-  finish({value:"SYNTHETIC_SECRET",version:1}); await reveal;
-  assert.equal(ui.find("library-revealed").textContent,"••••••••");
+test("a wrong phone is explained before anything is sent", async () => {
+  const ui = await library();
+  ui.type("library-value-phone", "12");
+  await ui.find("library-save").onclick();
+  assert.equal(ui.calls.length, 0);
+  assert.equal(ui.find("library-value-phone").value, "12");
+  assert.equal(ui.find("library-save").disabled, false);
 });
 
 test("library recovers rotated session CSRF without submitting a draft to a different account", async () => {
-  const ui=libraryEditor();
-  await ui.execute("Library.open('fields'); Library.select('field')");
-  ui.find("library-edit").onclick(); ui.find("library-label").value="Draft"; ui.find("library-label").oninput();
-  ui.execute(`currentAccount='account-one'; csrf='expired'; const fixtureCatalog=catalog; api=async(path,body)=>{
-    if(path==='/auth/me') return {account:{id:'account-one'},csrf_token:'fresh'};
-    if(body && csrf==='expired') throw Object.assign(Error('csrf'),{status:403});
-    if(body) return {id:'field',version:2};
-    if(path.endsWith('/usage')) return {tasks:[],groups:[],version:2};
-    return fixtureCatalog;
-  }`);
+  const ui = await library();
+  ui.execute("currentAccount = 'account-one'; csrf = 'expired';");
+  ui.type("library-value-ref", "NEW");
+  let account = "account-one";
+  ui.answer = path => path === "/auth/me" ? { account: { id: account }, csrf_token: "fresh" } : ui.execute("csrf") === "expired" ? fail("csrf", 403) : {};
   await ui.find("library-save").onclick();
-  assert.equal(ui.execute("csrf"),"fresh");
-  assert.equal(ui.execute("Library.hasChanges()"),false);
-  assert.equal(ui.element("logout").disabled,false);
-  ui.find("library-edit").onclick(); ui.find("library-label").value="Still private"; ui.find("library-label").oninput();
-  ui.execute(`csrf='expired'; let writes=0; api=async(path,body)=>{
-    if(path==='/auth/me') return {account:{id:'another-account'},csrf_token:'another-token'};
-    if(body){writes++; throw Object.assign(Error('csrf'),{status:403});}
-    return fixtureCatalog;
-  }`);
+  assert.equal(ui.execute("csrf"), "fresh");
+  assert.equal(ui.execute("Library.hasChanges()"), false);
+  ui.type("library-value-ref", "Still private");
+  ui.execute("csrf = 'expired'"); account = "another-account"; ui.calls.length = 0;
   await ui.find("library-save").onclick();
-  assert.equal(ui.execute("writes"),1);
-  assert.equal(ui.execute("csrf"),"expired");
-  assert.equal(ui.execute("Library.hasChanges()"),true);
-  assert.equal(ui.find("library-label").value,"Still private");
-});
-
-test("new field conflict and deleted membership recover without losing the typed value", async () => {
-  const ui=libraryEditor();
-  ui.execute("catalog.groups=[{id:'g',person_id:'owner',name:'Contacts',version:1,field_ids:[],search_tags:[]}]");
-  await ui.execute("Library.open('fields')"); ui.find("library-add").onclick();
-  ui.find("library-label").value="Draft"; ui.find("library-label").oninput();
-  ui.find("library-value").value="SYNTHETIC_SECRET"; ui.find("library-value").oninput();
-  ui.find("library-member-g").checked=true; await ui.find("library-member-g").onchange();
-  ui.execute("const latestCatalog=JSON.parse(JSON.stringify(catalog)); latestCatalog.groups[0].version=2; api=async(path,body)=>{if(body) throw Object.assign(Error('conflict'),{status:409}); return path.endsWith('/usage')?{tasks:[],groups:[],version:2}:latestCatalog;}");
-  await ui.find("library-save").onclick();
-  assert.equal(ui.find("library-value").value,"SYNTHETIC_SECRET");
-  assert.ok(ui.find("library-rebase"));
-  ui.find("library-rebase").onclick();
-  assert.equal(ui.find("library-member-g").checked,true);
-  assert.equal(ui.find("library-value").value,"SYNTHETIC_SECRET");
-});
-
-test("deletion remains visible until success and failed DELETE can be reviewed again", async () => {
-  const ui=libraryEditor();
-  await ui.execute("Library.open('fields'); Library.select('field')");
-  await ui.find("library-delete").onclick();
-  assert.ok(ui.find("library-delete-confirm"));
-  ui.execute("api=async()=>{throw Object.assign(Error('changed'),{status:409});}");
-  await ui.find("library-delete-confirm").onclick();
-  assert.ok(ui.find("library-row-field"));
-  assert.equal(ui.find("library-delete-confirm"),undefined);
-  assert.ok(ui.find("library-delete"));
-});
-
-test("failed membership usage can retry without losing changes", async () => {
-  const ui=libraryEditor();
-  ui.execute("catalog.groups=[{id:'g',person_id:'owner',name:'Contacts',version:1,field_ids:[],search_tags:[]}]");
-  await ui.execute("Library.open('fields'); Library.select('field')"); ui.find("library-edit").onclick();
-  ui.execute("api=async()=>{throw Error('offline');}");
-  ui.find("library-member-g").checked=true; await ui.find("library-member-g").onchange();
-  assert.equal(ui.find("library-save").disabled,true);
-  assert.ok(ui.find("library-usage-retry-g"));
-  ui.execute("api=async()=>({tasks:[],groups:[],version:1})");
-  await ui.find("library-usage-retry-g").onclick();
-  assert.equal(ui.find("library-save").disabled,false);
-  assert.equal(ui.find("library-member-g").checked,true);
-});
-
-test("successful deletion with failed catalog refresh cannot leave actionable stale details", async () => {
-  const ui=libraryEditor();
-  await ui.execute("Library.open('fields'); Library.select('field')");
-  await ui.find("library-delete").onclick();
-  ui.execute("api=async(path,body)=>{if(body)return {deleted:true};throw Error('offline');}");
-  await ui.find("library-delete-confirm").onclick();
-  assert.ok(!ui.find("library-edit"));
-  assert.equal(ui.find("library-add").disabled,true);
-  assert.ok(ui.find("library-refresh"));
-});
-
-
-test("library defaults to the owner and scopes lists to the selected person", async () => {
-  const ui = workbench();
-  ui.execute(`catalog={people:[{id:'owner',kind:'owner',display_name:'Owner',version:1},{id:'other',kind:'represented',display_name:'Friend',version:1}],fields:[{id:'f-owner',person_id:'owner',field_type:'first_name',label:'Owner name',version:1},{id:'f-other',person_id:'other',field_type:'phone',label:'Friend phone',version:1}],groups:[]}; api=async path => path.endsWith('/usage') ? {tasks:[],groups:[],version:1} : catalog;`);
-  await ui.execute("Library.open('fields')");
-  const rows = () => ui.element("library-panel").querySelectorAll("*").filter(e => typeof e.id === "string" && e.id.startsWith("library-row-")).map(e => e.id);
-  assert.deepEqual(rows(), ["library-row-f-owner"]);
-  ui.execute("Library.selectPerson('other')");
-  assert.deepEqual(rows(), ["library-row-f-other"]);
-});
-
-test("dirty library draft blocks a person switch and is preserved", async () => {
-  const ui = workbench();
-  ui.execute(`catalog={people:[{id:'owner',kind:'owner',display_name:'Owner',version:1},{id:'other',kind:'represented',display_name:'Friend',version:1}],fields:[{id:'f-owner',person_id:'owner',field_type:'custom_text',label:'Ref',version:1}],groups:[]}; api=async path => path.endsWith('/usage') ? {tasks:[],groups:[],version:1} : catalog;`);
-  await ui.execute("Library.open('fields'); Library.select('f-owner')");
-  const find = id => ui.element("library-panel").querySelectorAll("*").find(e => e.id === id);
-  find("library-edit").onclick();
-  find("library-label").value = "Draft"; find("library-label").oninput();
-  ui.execute("Library.selectPerson('other')");
-  assert.equal(find("library-person").value, "owner");
-  assert.equal(find("library-label").value, "Draft");
+  assert.equal(ui.calls.filter(c => c.method === "PUT").length, 1);
+  assert.equal(ui.execute("csrf"), "expired");
+  assert.equal(ui.find("library-value-ref").value, "Still private");
   assert.equal(ui.execute("Library.hasChanges()"), true);
 });
 
-test("selecting a record opens the detail and back returns to the list", async () => {
-  const ui = workbench();
-  ui.execute(`catalog={people:[{id:'owner',kind:'owner',display_name:'Owner',version:1}],fields:[{id:'f-owner',person_id:'owner',field_type:'custom_text',label:'Ref',version:1}],groups:[]}; api=async path => path.endsWith('/usage') ? {tasks:[],groups:[],version:1} : catalog;`);
-  await ui.execute("Library.open('fields'); Library.select('f-owner')");
-  assert.equal(ui.element("library-panel").className.includes("detail-open"), true);
-  const find = id => ui.element("library-panel").querySelectorAll("*").find(e => e.id === id);
-  find("library-back").onclick();
-  assert.equal(ui.element("library-panel").className.includes("detail-open"), false);
+test("deleting a value that scenarios use needs consent and happens only on save", async () => {
+  const ui = await library(() => ({ tasks: [{ id: "t", title: "Repair" }] }));
+  const asked = [];
+  ui.context.ask = message => { asked.push(message); return false; };
+  ui.execute("askConfirm = async message => ask(message)");
+  await ui.find("library-remove-ref").onclick();
+  assert.match(asked[0], /Repair/);
+  assert.ok(ui.find("library-value-ref"));
+  ui.execute("askConfirm = async () => true");
+  await ui.find("library-remove-ref").onclick();
+  assert.equal(ui.find("library-value-ref"), undefined);
+  assert.ok(ui.calls.every(c => c.path.endsWith("/usage")));
+  ui.find("library-cancel").onclick();
+  assert.equal(ui.find("library-value-ref").value, "OLD");
+});
+
+test("switching to another person asks before dropping changes", async () => {
+  const ui = await library();
+  ui.type("library-value-ref", "DRAFT");
+  ui.execute("askConfirm = async () => false");
+  await ui.find("library-person-friend").onclick();
+  assert.equal(ui.find("library-value-ref").value, "DRAFT");
+  ui.execute("askConfirm = async () => true");
+  await ui.find("library-person-friend").onclick();
+  assert.equal(ui.find("library-value-ref"), undefined);
+  assert.equal(ui.find("library-value-other").value, "FRIEND");
+});
+
+test("a new person whose values were rejected is not created twice", async () => {
+  const ui = await library((path, body, method) => method === "PUT" ? fail("offline", 503) : { id: "guest", kind: "represented", display_name: "Guest", version: 1 });
+  await ui.find("library-add-person").onclick();
+  ui.type("library-name", "Guest");
+  ui.find("library-add-custom_text").onclick();
+  ui.type("library-value-new-1", "VALUE");
+  await ui.find("library-save").onclick();
+  assert.equal(ui.find("library-value-new-1").value, "VALUE");
+  await ui.find("library-save").onclick();
+  assert.deepEqual(ui.calls.map(c => c.path), ["/api/library/people", "/api/library/people/guest/card", "/api/library/people/guest/card"]);
+});
+
+test("deleting a person uses the reviewed version and a failure keeps the person", async () => {
+  const ui = await library((path, body, method) => method === "DELETE" ? fail("changed", 409) : { tasks: [], version: 1, confirmation_token: "seen" });
+  await ui.find("library-person-friend").onclick();
+  await ui.find("library-delete-person").onclick();
+  assert.deepEqual(ui.calls.at(-1), { path: "/api/library/people/friend", body: { expected_version: 1, confirmation_token: "seen" }, method: "DELETE" });
+  assert.ok(ui.find("library-person-friend"));
+  ui.answer = path => path.endsWith("/usage") ? { tasks: [], version: 1, confirmation_token: "seen" } : {};
+  ui.saved = { ...PEOPLE, people: [PEOPLE.people[0]] };
+  await ui.find("library-delete-person").onclick();
+  assert.equal(ui.find("library-person-friend"), undefined);
+  assert.equal(ui.find("library-value-ref").value, "OLD");
+});
+
+test("kinds of values are saved with one button and a kind in use stays", async () => {
+  const ui = await library();
+  await ui.find("library-open-types").onclick();
+  ui.type("library-en-custom_text", "Note");
+  ui.find("library-add-type").onclick();
+  const key = ui.element("library-panel").querySelectorAll("*").map(e => String(e.id)).find(id => id.startsWith("library-ru-kind_")).slice("library-ru-".length);
+  ui.type(`library-ru-${key}`, "Договор"); ui.type(`library-en-${key}`, "Contract");
+  await ui.find("library-save").onclick();
+  assert.deepEqual(ui.calls.map(c => [c.method, c.path]), [["PUT", "/api/library/field-types/custom_text"], [undefined, "/api/library/field-types"]]);
+  assert.equal(ui.calls[1].body.key, key);
+  ui.answer = () => fail("field_type_in_use", 409);
+  ui.find("library-remove-type-badge").onclick();
+  await ui.find("library-save").onclick();
+  assert.ok(ui.find("library-en-badge").parent.querySelectorAll("*").some(e => /in use/.test(e.textContent)));
 });
 
 

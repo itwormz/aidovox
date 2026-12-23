@@ -20,6 +20,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- People and data is one screen: people on the left, everything about one of them on the
+  right. All edits are saved together with a single button, or not at all. Sets are edited
+  in the same place, and wrong values are explained next to the field.
+- Balances are shown as cards with the amount left, a bar, today's and monthly spending
+  and a low-balance mark.
+- Agents (MCP): keys, permissions and the log are described in plain words, and connecting
+  an agent is three steps.
 - The call history is compact: grouped by day, with the kind of call, who was called, the
   scenario, the outcome, the length and the time, and a filter by outcome.
 - The scenario used on the line and the readiness list moved from the calls page to

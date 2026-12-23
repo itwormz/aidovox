@@ -1664,6 +1664,8 @@ window.Workspace = (() => {
     database: '<ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M3 5v14a9 3 0 0 0 18 0V5" /><path d="M3 12a9 3 0 0 0 18 0" />',
     "list-checks": '<path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8" />',
     plug: '<path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />',
+    clock: '<circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" />',
+    trash: '<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M10 11v6M14 11v6" />',
     info: '<circle cx="12" cy="12" r="10" /><path d="M12 16v-4M12 8h.01" />',
   };
   function wave() {
@@ -1703,43 +1705,82 @@ window.Workspace = (() => {
   messages.en.audioError = "Playback failed. Refresh history.";
   // Agents (MCP): keys, connection snippets, command journal, and dial requests from agents.
   const AGENT_SCOPES = [
-    ["tasks:read", "Читать сценарии, людей (без значений), линии", "Read tasks, people (no values), lines"],
-    ["tasks:write", "Создавать и менять черновики, проверки", "Create and edit drafts and reviews"],
-    ["calls:start", "Просить человека позвонить", "Ask the human to place a call"],
-    ["calls:control", "Подсказки и экстренная остановка звонка", "Coach and emergency stop"],
-    ["reports:read", "Статус, расшифровка и итог звонка", "Call status, transcript and result"],
+    ["tasks:read", "видеть сценарии, линии и список людей без их данных", "see scenarios, lines and the list of people without their data"],
+    ["tasks:write", "готовить черновики сценариев", "prepare scenario drafts"],
+    ["calls:start", "просить вас позвонить", "ask you to place a call"],
+    ["calls:control", "подсказывать в разговоре и останавливать звонок", "coach during a call and stop it"],
+    ["reports:read", "читать расшифровку и итог звонка", "read the transcript and the result"],
   ];
+  // Names for the log; polling and claiming calls keep their technical names.
+  const AGENT_TOOLS = {
+    get_call_brief: ["Прочитал инструкцию", "Read the brief"],
+    get_readiness: ["Проверил готовность к звонкам", "Checked readiness for calls"],
+    list_phone_lines: ["Посмотрел линии", "Looked at the lines"],
+    list_people_and_data: ["Посмотрел список людей", "Looked at the list of people"],
+    list_call_tasks: ["Посмотрел сценарии", "Looked at the scenarios"],
+    get_call_task: ["Открыл сценарий", "Opened a scenario"],
+    list_call_cases: ["Посмотрел типовые звонки", "Looked at the call types"],
+    draft_call_from_case: ["Подготовил сценарий", "Prepared a scenario"],
+    draft_call_task: ["Подготовил сценарий", "Prepared a scenario"],
+    create_call_task: ["Создал сценарий", "Created a scenario"],
+    update_call_task: ["Изменил сценарий", "Changed a scenario"],
+    validate_call_task: ["Проверил сценарий", "Checked a scenario"],
+    get_preflight: ["Открыл проверку перед звонком", "Opened the review before a call"],
+    request_dial: ["Попросил позвонить", "Asked to place a call"],
+    get_dial_request: ["Узнал ответ на просьбу", "Checked the answer to the request"],
+    start_call: ["Начал звонок", "Started a call"],
+    get_call_status: ["Посмотрел ход звонка", "Checked the call"],
+    coach_call: ["Подсказал в разговоре", "Coached the call"],
+    hangup_call: ["Остановил звонок", "Stopped the call"],
+    get_call_result: ["Прочитал итог звонка", "Read the call result"],
+  };
   const MCP_PACKAGE = "git+https://github.com/itwormz/aidovox";
   function coreOrigin() {
     const loopback = /^(127\.|\[::1\]|localhost)/.test(location.hostname);
     return loopback ? location.origin.replace("localhost", "127.0.0.1") : "http://127.0.0.1:" + (location.port || "4185");
   }
-  function snippet(title, text) {
-    const pre = node("pre", text, "snippet");
+  function snippet(text) {
     const copy = button(tr("Копировать", "Copy"), async () => {
       await navigator.clipboard.writeText(text);
       note("copied");
     }, "btn-compact");
     const box = node("div", null, "snippet-box");
-    box.append(node("strong", title), pre, copy);
+    box.append(node("pre", text, "snippet"), copy);
     return box;
   }
-  function connectionSnippets(token) {
+  function step(number, title, ...content) {
+    const body = node("div"), box = node("div", null, "connect-step");
+    body.append(node("strong", title), ...content);
+    box.append(node("span", number, "tile tone-accent"), body);
+    return box;
+  }
+  function connectionSteps(token) {
     const url = coreOrigin(),
-      keyFile = "~/.config/aidovox/mcp.key";
-    const save = token
-      ? `mkdir -p ~/.config/aidovox && (umask 077; printf '%s' '${token}' > ${keyFile})`
-      : `mkdir -p ~/.config/aidovox && (umask 077; printf '%s' '<token>' > ${keyFile})`;
+      keyFile = "~/.config/aidovox/mcp.key",
+      place = node("div"),
+      chips = node("div", null, "chips");
+    const clients = {
+      "Claude Code": `claude mcp add aidovox \\\n  -e AIDOVOX_MCP_CORE_URL=${url} \\\n  -e AIDOVOX_MCP_KEY_FILE=${keyFile} \\\n  -- uvx --from ${MCP_PACKAGE} aidovox-mcp`,
+      Codex: `[mcp_servers.aidovox]\ncommand = "uvx"\nargs = ["--from", "${MCP_PACKAGE}", "aidovox-mcp"]\nenv = { AIDOVOX_MCP_CORE_URL = "${url}", AIDOVOX_MCP_KEY_FILE = "${keyFile}" }`,
+    };
+    const choose = (name) => {
+      for (const chip of chips.children) chip.setAttribute("aria-pressed", String(chip.textContent === name));
+      place.replaceChildren(
+        info(name === "Codex" ? tr("Добавьте в файл ~/.codex/config.toml:", "Add to ~/.codex/config.toml:") : tr("Выполните в терминале:", "Run in a terminal:")),
+        snippet(clients[name]),
+      );
+    };
+    for (const name of Object.keys(clients)) chips.append(button(name, () => choose(name), "chip"));
+    choose("Claude Code");
     return [
-      snippet(tr("1. Сохраните токен в приватный файл", "1. Save the token to a private file"), save),
-      snippet(
-        "2. Claude Code",
-        `claude mcp add aidovox \\\n  -e AIDOVOX_MCP_CORE_URL=${url} \\\n  -e AIDOVOX_MCP_KEY_FILE=~/.config/aidovox/mcp.key \\\n  -- uvx --from ${MCP_PACKAGE} aidovox-mcp`,
+      step(
+        "1",
+        tr("Сохраните ключ на компьютере с агентом", "Save the key on the agent's computer"),
+        info(tr("Команда положит ключ в файл, который видите только вы.", "The command puts the key in a file only you can read.")),
+        snippet(`mkdir -p ~/.config/aidovox && (umask 077; printf '%s' '${token || tr("<ваш ключ>", "<your key>")}' > ${keyFile})`),
       ),
-      snippet(
-        "2. Codex · ~/.codex/config.toml",
-        `[mcp_servers.aidovox]\ncommand = "uvx"\nargs = ["--from", "${MCP_PACKAGE}", "aidovox-mcp"]\nenv = { AIDOVOX_MCP_CORE_URL = "${url}", AIDOVOX_MCP_KEY_FILE = "~/.config/aidovox/mcp.key" }`,
-      ),
+      step("2", tr("Добавьте AidoVox в агента", "Add AidoVox to the agent"), chips, place),
+      step("3", tr("Попросите агента подготовить звонок", "Ask the agent to prepare a call"), info(tr("Запрос появится здесь, и вы решите, звонить ли.", "The request appears here, and you decide whether to call."))),
     ];
   }
   const when = (value) => (value ? new Date(typeof value === "number" ? value * 1000 : value).toLocaleString(language, { dateStyle: "medium", timeStyle: "short" }) : "—");
@@ -1755,38 +1796,31 @@ window.Workspace = (() => {
     if (!key.expires_at) return null;
     return Math.max(1, Math.round((Date.parse(key.expires_at) - Date.parse(key.created_at)) / DAY));
   }
-  function keyCard(key, actions) {
-    const [, label, tone] = keyState(key);
-    const card = node("div", null, "key-card");
-    const meta = node("div");
-    const head = node("div", null, "key-head");
-    head.append(node("strong", key.name), node("span", label, "pill " + tone));
-    meta.append(
-      head,
-      node(
-        "small",
-        [
-          `av_${key.prefix}_…`,
-          tr("создан ", "created ") + when(key.created_at),
-          key.last_used_at ? tr("использован ", "used ") + when(key.last_used_at) : tr("не использовался", "never used"),
-          key.revoked_at
-            ? tr("отозван ", "revoked ") + when(key.revoked_at)
-            : key.expires_at
-              ? tr("до ", "until ") + when(key.expires_at)
-              : tr("бессрочно", "no expiry"),
-        ].join(" · "),
-      ),
-    );
-    const scopes = node("div", null, "key-scopes");
-    for (const scope of key.scopes) scopes.append(node("span", scope, "badge"));
-    meta.append(scopes);
-    card.append(meta);
-    if (actions.length) {
-      const box = node("div", null, "key-actions");
-      box.append(...actions);
-      card.append(box);
-    }
-    return card;
+  const day = (value) => new Date(value).toLocaleDateString(language, { day: "numeric", month: "long", year: "numeric" });
+  function keyRow(key, ...actions) {
+    const [state, label, tone] = keyState(key);
+    const working = ["active", "soon"].includes(state);
+    const tile = node("span", null, "tile tone-" + (state === "soon" ? "warn" : "violet"));
+    tile.append(icon("plug"));
+    const head = node("div", null, "agent-name"), text = node("div"), line = node("div", null, "agent-row");
+    head.append(node("strong", key.name), node("span", label, "badge " + (working ? tone : "")));
+    const known = AGENT_SCOPES.filter(([scope]) => key.scopes.includes(scope));
+    const rights = known.length === AGENT_SCOPES.length ? tr("Все права", "All rights") : tr("Может ", "May ") + known.map(([, ru, en]) => tr(ru, en)).join(", ");
+    const facts = [
+      key.last_used_at ? tr("Последний раз ", "Last used ") + day(key.last_used_at) : tr("Ещё не использовался", "Not used yet"),
+      key.revoked_at ? tr("отозван ", "revoked ") + day(key.revoked_at) : key.expires_at ? tr("действует до ", "valid until ") + day(key.expires_at) : tr("без срока", "no expiry"),
+    ];
+    text.append(head, node("p", facts.join(" · "), "muted"));
+    if (working) text.append(node("p", rights, "muted"));
+    line.append(tile, text, ...actions);
+    return line;
+  }
+  function keyAction(name, label, action) {
+    const item = button("", action, "icon-button");
+    item.replaceChildren(icon(name));
+    item.setAttribute("aria-label", label);
+    item.title = label;
+    return item;
   }
   async function agents(created, showForm = false) {
     const [keys, journal] = await Promise.all([api("/auth/admin/api-keys"), api("/api/agents/commands")]);
@@ -1801,8 +1835,8 @@ window.Workspace = (() => {
     const intro = node(
       "p",
       tr(
-        "Ключи доступа для AI-агентов (Claude Code, Codex и других MCP-клиентов). Агент готовит сценарий и просит позвонить, а звонок подтверждаете вы: набрать номер, подтвердить запись или одобрить действие сам он не может.",
-        "Access keys for AI agents (Claude Code, Codex and other MCP clients). The agent prepares the scenario and asks to call; you confirm the call. It cannot dial, confirm recording or approve actions by itself.",
+        "Claude Code, Codex или другой агент может подготовить звонок за вас. Набрать номер без вашего согласия он не сможет.",
+        "Claude Code, Codex or another agent can prepare a call for you. It cannot dial without your consent.",
       ),
       "muted",
     );
@@ -1814,13 +1848,13 @@ window.Workspace = (() => {
           node(
             "p",
             tr(
-              "Токен показывается один раз. Скопируйте его сейчас, после обновления страницы он будет недоступен.",
-              "The token is shown once. Copy it now; it is not available after you leave this page.",
+              "Ключ показывается один раз. Скопируйте его сейчас.",
+              "The key is shown once. Copy it now.",
             ),
             "notice",
           ),
-          snippet(tr("Токен", "Token"), created.token),
-          ...connectionSnippets(created.token),
+          snippet(created.token),
+          ...connectionSteps(created.token),
         ),
       );
     }
@@ -1842,22 +1876,22 @@ window.Workspace = (() => {
       ],
       "90",
     );
-    const scopes = node("div", null, "check-row scope-list");
-    scopes.append(info(tr("Права", "Scopes")));
+    const scopes = node("div", null, "scope-list");
+    scopes.append(node("strong", tr("Что можно агенту", "What the agent may do")));
     for (const [scope, ru, en] of AGENT_SCOPES) {
       const label = node("label", null, "check"),
         input = node("input");
       input.type = "checkbox";
       input.value = scope;
       input.checked = true;
-      label.append(input, `${tr(ru, en)} · ${scope}`);
+      const words = tr(ru, en);
+      label.append(input, words[0].toUpperCase() + words.slice(1));
       scopes.append(label);
     }
-    grid.append(scopes);
     const save = node("button", tr("Создать ключ", "Create key"), "primary");
     const actions = [save];
     if (usable.length) actions.push(button(tr("Отмена", "Cancel"), () => (form.hidden = true)));
-    form.append(grid, row(...actions));
+    form.append(grid, scopes, row(...actions));
     form.onsubmit = (e) => {
       e.preventDefault();
       run(async () => {
@@ -1869,61 +1903,48 @@ window.Workspace = (() => {
       }, save);
     };
     parts.push(form);
-    const list = panel(tr("Ключи", "Keys") + (usable.length ? " · " + usable.length : ""));
-    if (!usable.length) list.append(info(tr("Активных ключей нет. Создайте ключ, чтобы подключить агента.", "No active keys. Create one to connect an agent.")));
+    const list = panel(tr("Ключи", "Keys"));
+    if (!usable.length) list.append(info(tr("Ключей пока нет. Создайте первый, чтобы подключить агента.", "No keys yet. Create one to connect an agent.")));
     for (const key of usable)
       list.append(
-        keyCard(key, [
-          button(
-            tr("Перевыпустить", "Rotate"),
-            async () => {
-              const ask = tr("Для «", "A new token for “") + key.name + tr("» будет выпущен новый токен. Старый сразу перестанет работать — обновите его у агента.", "” will be issued. The old one stops working at once; update it in the agent.");
-              if (!(await askConfirm(ask, { title: tr("Перевыпустить ключ?", "Rotate key?"), ok: tr("Перевыпустить", "Rotate") }))) return;
-              const payload = { name: key.name, scopes: key.scopes };
-              const days = keyDays(key);
-              if (days) payload.expires_in_days = days;
-              const fresh = await api("/auth/admin/api-keys", payload);
-              await api("/auth/admin/api-keys/" + key.id, null, "DELETE");
-              await agents(fresh);
-            },
-            "btn-compact",
-          ),
-          button(
-            tr("Отозвать", "Revoke"),
-            async () => {
-              const ask = tr("Агент с ключом «", "The agent using “") + key.name + tr("» сразу потеряет доступ.", "” loses access immediately.");
-              if (!(await askConfirm(ask, { title: tr("Отозвать ключ?", "Revoke key?"), ok: tr("Отозвать", "Revoke"), danger: true }))) return;
-              await api("/auth/admin/api-keys/" + key.id, null, "DELETE");
-              await agents();
-            },
-            "btn-compact danger",
-          ),
-        ]),
+        keyRow(
+          key,
+          keyAction("redo", tr("Заменить ключ: ", "Replace key: ") + key.name, async () => {
+            const ask = tr("Для «", "A new key for “") + key.name + tr("» будет выпущен новый ключ. Старый сразу перестанет работать, его нужно заменить у агента.", "” will be issued. The old one stops working at once; replace it in the agent.");
+            if (!(await askConfirm(ask, { title: tr("Заменить ключ?", "Replace key?"), ok: tr("Заменить", "Replace") }))) return;
+            const payload = { name: key.name, scopes: key.scopes };
+            const days = keyDays(key);
+            if (days) payload.expires_in_days = days;
+            const fresh = await api("/auth/admin/api-keys", payload);
+            await api("/auth/admin/api-keys/" + key.id, null, "DELETE");
+            await agents(fresh);
+          }),
+          keyAction("trash", tr("Отозвать ключ: ", "Revoke key: ") + key.name, async () => {
+            const ask = tr("Агент с ключом «", "The agent using “") + key.name + tr("» сразу потеряет доступ.", "” loses access immediately.");
+            if (!(await askConfirm(ask, { title: tr("Отозвать ключ?", "Revoke key?"), ok: tr("Отозвать", "Revoke"), danger: true }))) return;
+            await api("/auth/admin/api-keys/" + key.id, null, "DELETE");
+            await agents();
+          }),
+        ),
       );
     if (stale.length) {
-      const old = details(tr("Отозванные и истёкшие · ", "Revoked and expired · ") + stale.length);
+      const old = details(tr("Отозванные и истёкшие: ", "Revoked and expired: ") + stale.length, ...stale.map((key) => keyRow(key)));
       old.classList.add("more");
-      for (const key of stale) old.append(keyCard(key, []));
       list.append(old);
     }
     parts.push(list);
-    if (!created) {
-      const how = details(tr("Как подключить агента", "How to connect an agent"), ...connectionSnippets());
-      how.classList.add("card", "pane", "how-to");
-      how.open = !usable.length;
-      parts.push(how);
+    if (!created) parts.push(panel(tr("Как подключить", "How to connect"), ...connectionSteps()));
+    if (journal.commands.length) {
+      const log = panel(tr("Что делали агенты", "What agents did"));
+      for (const c of journal.commands) {
+        const line = node("div", null, "log-row"), text = node("div", null, "call-name");
+        text.append(node("strong", AGENT_TOOLS[c.tool] ? tr(...AGENT_TOOLS[c.tool]) : c.tool), node("small", c.key_name || "—"));
+        line.append(text, node("span", when(c.created_at), "call-time"), node("span", c.outcome === "ok" ? tr("Готово", "Done") : tr("Отказ", "Refused"), "badge " + (c.outcome === "ok" ? "ok" : "warn")));
+        line.title = c.outcome;
+        log.append(line);
+      }
+      parts.push(log);
     }
-    const log = panel(tr("Журнал команд агентов", "Agent command log"));
-    if (!journal.commands.length) log.append(info(tr("Команд пока не было.", "No commands yet.")));
-    for (const c of journal.commands) {
-      const line = node("div", null, "status-line");
-      line.append(
-        node("span", `${when(c.created_at)} · ${c.key_name || "—"} · ${c.tool}`),
-        node("span", c.outcome, "pill " + (c.outcome === "ok" ? "ok" : "warn")),
-      );
-      log.append(line);
-    }
-    parts.push(log);
     $("agents-panel").replaceChildren(...parts);
     show("agents-panel");
   }
