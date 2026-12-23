@@ -1702,3 +1702,20 @@ def test_reply_is_dropped_until_its_first_sound():
     push_frames(runtime, speech(20) + silence(30))
     assert lines(runtime)[-1] == ("agent", "Good morning to everyone.")
     assert runtime.poll()
+
+
+def test_a_quick_pause_and_resume_does_not_continue_the_phrase():
+    def stream(_text):
+        yield array("h", [500] * 24000)
+        runtime.pause()
+        runtime.resume()
+        yield array("h", [500] * 24000)
+
+    runtime = CallRuntime(
+        transcribe=lambda _: "Hello.",
+        reply=lambda _: "A long reply in two parts.",
+        synthesize=lambda _: array("h"),
+        synthesize_stream=stream,
+    )
+    runtime._take_turn(array("h", [900] * 1600))
+    assert runtime.take_frame() is None

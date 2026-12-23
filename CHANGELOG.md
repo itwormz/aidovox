@@ -6,6 +6,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- After a quick pause and resume during a long reply, the assistant no longer goes on
+  from the middle of the phrase.
+
 ## [0.0.5] - 2026-12-23
 
 ### Added
