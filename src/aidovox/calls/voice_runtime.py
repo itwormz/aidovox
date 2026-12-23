@@ -172,6 +172,33 @@ def parse_decision(answer: str) -> dict | None:
     return None
 
 
+SPOKEN_TEXT = re.compile(r'"text"\s*:\s*"((?:[^"\\]|\\.)*)("?)')
+SENTENCE_END = re.compile(r"""[.!?…]["»”)]*\s+(?=\S)""")
+# The reply may start with a part of its first sentence, up to a comma.
+FIRST_CLAUSE = re.compile(r"""^.{25,}?[,;:.!?…]["»”)]*\s+(?=\S)""", re.DOTALL)
+# A shorter sentence waits for the next one: tiny pieces sound chopped.
+MIN_SPOKEN_PIECE = 20
+
+
+def ready_speech(raw: str) -> tuple[str, bool]:
+    """What can be spoken of the reply object so far; True once its text is complete.
+
+    Whole sentences, or the first clause while there is no whole sentence yet.
+    """
+    found = SPOKEN_TEXT.search(raw)
+    if not found or '"dtmf"' in raw[: found.start()]:  # keys go before words
+        return "", False
+    try:
+        text = json.loads(f'"{found[1]}"').lstrip()
+    except ValueError:
+        return "", False
+    if found[2]:
+        return text.rstrip(), True
+    ends = [match.end() for match in SENTENCE_END.finditer(text)]
+    clause = FIRST_CLAUSE.match(text)
+    return text[: max(ends[-1] if ends else 0, clause.end() if clause else 0)], False
+
+
 def clean_result(value, redact=lambda text: text) -> dict[str, object]:
     """Keep the short named values a model reports about the call; drop anything else."""
     if not isinstance(value, dict):
@@ -277,6 +304,35 @@ class VoiceCallRuntime:
             code = next((k for k, v in LANGUAGE_NAMES.items() if v == runtime.language), "")
             return self.voice.transcribe(self.account_id, wav, code)
 
+        chat_stream = getattr(self.voice, "chat_stream", None)
+
+        def generate(messages: list[dict[str, str]]) -> str | None:
+            """The model's answer, spoken sentence by sentence while it is written.
+
+            ``None`` when the other side went on talking before the first word.
+            """
+            raw = said = ""
+            try:
+                for piece in chat_stream(self.account_id, messages):
+                    raw += piece
+                    ready, complete = ready_speech(raw)
+                    fresh = ready[len(said) :]
+                    if not fresh or (len(fresh) < MIN_SPOKEN_PIECE and not complete):
+                        continue
+                    if self.guard is not None:
+                        if not complete and self.guard.undecided(ready):
+                            continue
+                        fresh = self.guard.apply(fresh)
+                    if not runtime.say(fresh):
+                        return None
+                    said = ready
+            except Exception as error:
+                if not said:
+                    raise
+                logger.warning("The reply broke off: %s", type(error).__name__)
+                return json.dumps({"text": said})
+            return raw
+
         def reply(text: str) -> SpokenReply:
             nonlocal presses, survey_presses
             requested = requested_language(text)
@@ -286,11 +342,19 @@ class VoiceCallRuntime:
             if mode == "ask_and_switch" and requested:
                 runtime.switch_language(requested)
             reply_language = runtime.language
-            history.append({"role": "user", "content": text})
+            said = {"role": "user", "content": text}
+            history.append(said)
             del history[: -self.history_limit]
+
+            def hold_back() -> SpokenReply:
+                history[:] = [line for line in history if line is not said]
+                return SpokenReply("", held_back=True)
+
             opening = runtime.greeting if runtime.greeting_pending else None
             if opening and runtime.last_utterance_ms < SHORT_ANSWER_MS and is_greeting(text):
                 # A short "Hello?" is a person: open without asking the model.
+                if runtime.continuing():
+                    return hold_back()
                 history.append({"role": "assistant", "content": own_reply(opening)})
                 return SpokenReply(opening, line="person")
             prompt = self._instructions(reply_language)
@@ -302,11 +366,21 @@ class VoiceCallRuntime:
             if opening:
                 messages.append({"role": "system", "content": PENDING_OPENING})
             runtime.record_request(messages)
-            answer = self.voice.chat(self.account_id, messages)
+            if chat_stream is None or opening:  # the opening is replaced as a whole
+                answer = self.voice.chat(self.account_id, messages)
+            else:
+                answer = generate(messages)
+                if answer is None:
+                    return hold_back()
             end_call = False
             keys = line = note = outcome = alert = ""
             result: dict[str, object] = {}
             decision = parse_decision(answer)
+            acts = decision is None or (
+                decision.get("text") or decision.get("dtmf") or decision.get("end_call") is True
+            )
+            if acts and runtime.continuing():
+                return hold_back()
             if decision is not None:
                 text_value = decision.get("text")
                 answer = text_value.strip() if isinstance(text_value, str) else ""

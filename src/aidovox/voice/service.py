@@ -259,6 +259,23 @@ class VoiceService:
         except Exception as error:  # noqa: BLE001 - mapped to a safe code
             raise VoiceError("llm_failed") from error
 
+    def chat_stream(self, account_id: str, messages: list[dict[str, str]]):
+        """Yield the reply as it is written; in one piece if the adapter cannot stream."""
+        row = self._row(account_id, "llm")
+        if row is None or row["state"] != "active":
+            raise VoiceError("llm_not_active")
+        view = self._view(account_id, "llm", row)
+        adapter = build_adapter("llm", view, self._read_token(row["credential_ref"]))
+        if not hasattr(adapter, "chat_stream"):
+            yield self.chat(account_id, messages)
+            return
+        try:
+            yield from adapter.chat_stream(messages)
+        except VoiceError:
+            raise
+        except Exception as error:  # noqa: BLE001 - mapped to a safe code
+            raise VoiceError("llm_failed") from error
+
     def synthesize(self, account_id: str, text: str, response_format: str = "mp3") -> bytes:
         row = self._row(account_id, "tts")
         if row is None or row["state"] != "active":

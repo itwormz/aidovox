@@ -182,8 +182,8 @@ AidoVox распознаёт речь собеседника (STT), формир
 
 | Профиль | ID модели | Голос (TTS) |
 | --- | --- | --- |
-| STT · Whisper Large V3 | `openai/whisper-large-v3` | Оставьте пустым |
-| LLM · GPT-4o mini | `openai/gpt-4o-mini` | Оставьте пустым |
+| STT · Inworld STT 1.5 | `inworld/inworld-stt-1.5` | Оставьте пустым |
+| LLM · Claude Haiku 5.5 | `anthropic/claude-haiku-5.5` | Оставьте пустым |
 | TTS · Eleven Flash v2.5 | `elevenlabs/eleven-flash-v2.5` | `george` |
 
 Для ручной настройки выберите в профиле источник **Внешний endpoint**,
