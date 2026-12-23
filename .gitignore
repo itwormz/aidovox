@@ -15,6 +15,8 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .coverage
+coverage.xml
+.hypothesis/
 htmlcov/
 
 # Runtime and privacy-sensitive artifacts

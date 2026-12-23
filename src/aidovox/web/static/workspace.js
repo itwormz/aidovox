@@ -2,14 +2,6 @@
 window.Workspace = (() => {
   const tr = (ru, en) => (language === "ru" ? ru : en);
   const words = {
-    syntheticOnly: [
-      "Сверьте цель, доступ к данным, выбранную линию и инструкции помощника.",
-      "Review the objective, data access, outgoing line and assistant instructions.",
-    ],
-    confirmText: [
-      "Я проверил эту версию и разрешаю использовать выбранные параметры.",
-      "I reviewed this version and approve the selected settings.",
-    ],
     homeTitle: ["Главная", "Home"],
     callsHome: ["Звонки", "Calls"],
     call_not_found: ["Этого звонка больше нет. Обновите историю.", "This call no longer exists. Refresh the history."],

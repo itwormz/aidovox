@@ -71,6 +71,8 @@ uv run pytest
 node --test tests/web/*.mjs
 uv run ruff check .
 uv run ruff format --check .
+uv run basedpyright
+npx --yes oxlint@1.99.0 --deny-warnings src/aidovox/web/static tests/web
 uv run python scripts/privacy_scan.py
 uv run python scripts/release.py check
 ```
@@ -80,11 +82,39 @@ When workflows change, run `actionlint` and `zizmor .github/workflows`.
 [deslop-please](https://github.com/deterministic-machines/deslop-please) finds
 structural problems; resolve them at their source.
 
+- `basedpyright` reports only new type errors. The known ones are in
+  `.basedpyright/baseline.json`; when a change fixes some, it updates the file, and the
+  update belongs in the same commit. Do not add new errors to it.
+- At least 80% of the Python lines a pull request changes must run in tests. To check:
+  `uv run pytest --cov=aidovox --cov-report=xml`, then
+  `uv run diff-cover coverage.xml --compare-branch=origin/dev`.
+- `tests/telephony/test_call_order.py` plays pauses, takeovers, replies and hang-ups in
+  random order. When you add something that can happen during a call, add it there.
+
 Use only synthetic test data: phone numbers from the `+1 202 555 01xx` range, names
 such as "Example Retailer", hosts under `example.invalid`. Tests never place real
 calls or call paid APIs; voice and telephony providers are replaced with fakes.
 Keep local settings, databases, recordings and tokens in the ignored `.local/`
 directory.
+
+## Review questions
+
+Tests written along with a change tend to cover what its author had in mind. Before
+asking for a review, go through what they may have missed:
+
+1. **A late or second answer.** What if a reply comes after the user went to another
+   screen, signed out or asked again? What if two requests run at once?
+2. **A failure halfway.** What is already saved, what does the screen show, and is it
+   safe to try again?
+3. **The same thing elsewhere.** Is this value, rule or limit also computed in another
+   place, on the server or on another screen? Do they agree?
+4. **Existing records.** What happens to saved calls, scenarios and people after an
+   edit, a deletion, an update or a restart?
+5. **The moment in a call.** What if a pause, a takeover, an interruption or the end of
+   the call comes right now, before the sound plays or while it is being prepared?
+6. **Whose is it?** Can a record end up with another call, account or person?
+
+A finding names the exact steps that lead to a wrong result. Turn it into a test.
 
 ## Releasing
 
