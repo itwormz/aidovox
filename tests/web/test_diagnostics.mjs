@@ -36,7 +36,7 @@ test("problems are told in words, the serious first, with every place", () => {
   assert.deepEqual(plain(diagnostics().grouped(list)), [
     { kind: "unheard", text: "Did not hear the other side", count: 1, turns: [3] },
     { kind: "slow", text: "Was slow to reply, waiting for the model", count: 3, turns: [2, 5, 6] },
-    { kind: "retry", text: "A service did not answer at once", count: 1, turns: [] },
+    { kind: "retry", text: "Repeated requests", count: 1, turns: [] },
   ]);
 });
 

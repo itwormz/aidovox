@@ -162,7 +162,7 @@ window.Diagnostics = (() => {
     repeated: () => tr("Повторял одно и то же", "Said the same thing again"),
     hurried: () => tr("Поторопился: собеседник ещё говорил", "Too early: the other side was still speaking"),
     slow: () => tr("Долго отвечал", "Was slow to reply"),
-    retry: () => tr("Сервис ответил не с первого раза", "A service did not answer at once"),
+    retry: () => tr("Повторы запросов", "Repeated requests"),
     hint: () => tr("Понадобилась ваша подсказка", "Needed your hint"),
     takeover: () => tr("Вы говорили сами", "You spoke yourself"),
   };
@@ -216,7 +216,12 @@ window.Diagnostics = (() => {
   function drawTroubles() {
     const card = $("diagnostics-troubles"), names = el("div", null, "trouble trouble-days"), days = el("span", null, "days");
     card.replaceChildren(el("h2", tr("Проблемы за неделю", "Problems this week")));
-    for (const { kind, times: at } of week(history, issues)) {
+    const rows = week(history, issues), checked = history.some((call) => issues[call.key]);
+    if (!rows.some((row) => row.times.length)) {
+      card.append(el("p", checked ? tr("Проблем не замечено", "No problems noticed") : tr("Подсчёт начнётся со следующего звонка", "Counting starts with the next call"), checked ? "issues-none" : "muted"));
+      return;
+    }
+    for (const { kind, times: at } of rows) {
       const row = el("button", null, "trouble"), bars = el("span", null, "days"), counts = byDay(at), top = Math.max(1, ...counts);
       row.type = "button";
       row.disabled = !at.length;
