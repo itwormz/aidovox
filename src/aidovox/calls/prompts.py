@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -12,23 +13,56 @@ TOKEN = re.compile(r"\{([a-z_]+)\}")
 MAX_TEXT = 12000
 
 
-SOURCE = Path(__file__).with_name("prompts.json").read_text(encoding="utf-8")
-TOKENS = set(TOKEN.findall(json.loads(SOURCE)["scenario"]))
+def _read(name: str) -> dict:
+    return json.loads(Path(__file__).with_name(name).read_text(encoding="utf-8"))
+
+
+ENGLISH = _read("prompts.json")
+# The Russian set has the instructions only: greetings and farewells already cover every language.
+SHIPPED = {"en": ENGLISH, "ru": {**ENGLISH, **_read("prompts.ru.json")}}
+TOKENS = set(TOKEN.findall(ENGLISH["scenario"]))
 IVR_TOKENS = {"attempts", "departments"}
-# Settings saved before these templates existed get the shipped text.
-IVR_DEFAULT = json.loads(SOURCE)["ivr"]
-TRANSLATE_DEFAULT = json.loads(SOURCE)["translate"]
-HOLD_DEFAULT = json.loads(SOURCE)["hold"]
-OUTCOME_DEFAULT = json.loads(SOURCE)["outcome"]
-SURVEY_DEFAULT = json.loads(SOURCE)["survey"]
-SURVEY_RATE_DEFAULT = json.loads(SOURCE)["survey_rate"]
-PLAYBOOK_DEFAULT = json.loads(SOURCE)["playbook"]
 # The rule that tells the model when to add "alert"; saved custom playbooks get it appended.
-ALERT_RULE = next(line for line in PLAYBOOK_DEFAULT.splitlines() if '"alert"' in line)
+ALERT_RULES = {
+    code: next(line for line in texts["playbook"].splitlines() if '"alert"' in line)
+    for code, texts in SHIPPED.items()
+}
 # A playbook has room for that rule on top of the usual limit, so migration keeps custom text.
-PLAYBOOK_MAX = MAX_TEXT + len(ALERT_RULE) + 1
-# Shipped playbooks from before "alert" (sha256); saved copies get the current text.
-SHIPPED_PLAYBOOKS = {"e39e74cea3c041caab2b63c2d4506ed68d4da8a73af3db432f170203c8da3a1a"}
+PLAYBOOK_MAX = MAX_TEXT + max(map(len, ALERT_RULES.values())) + 1
+# Texts of earlier releases (sha256, 16 digits). Older versions saved every text, also the ones
+# nobody had changed; such copies follow the shipped text again.
+RETIRED = {
+    "1fbe02e2f57b2fac",
+    "59620a8b06ea1b79",
+    "7f45f29356b3a282",
+    "62065f0aab553361",
+    "e61bfaa154a33be4",
+    "3fbcb917e7efe072",
+    "80337c1130fd23b0",
+    "9ff6539691f22aed",
+    "05bb66f168a1c43d",
+    "156ad150a6c31c2b",
+    "60e7c51eae136b7c",
+    "3deb325fc8d1f79d",
+    "e39e74cea3c041ca",
+}
+LANGUAGE_NAMES_RU = {
+    "Russian": "русский",
+    "English": "английский",
+    "Ukrainian": "украинский",
+    "Spanish": "испанский",
+}
+WEEKDAYS_RU = ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
+PENDING_OPENING = {
+    "en": (
+        'The opening line has not been spoken yet. If a person is speaking now, set "line": '
+        '"person" and leave "text" empty: the opening line is spoken for you.'
+    ),
+    "ru": (
+        'Первая фраза ещё не прозвучала. Если сейчас говорит человек, укажи "line": "person" '
+        'и оставь "text" пустым: первую фразу произнесут за тебя.'
+    ),
+}
 
 
 class Prompts(BaseModel):
@@ -36,21 +70,23 @@ class Prompts(BaseModel):
         extra="forbid", frozen=True, str_min_length=1, str_max_length=MAX_TEXT
     )
     initial_language: Literal["ru", "en", "es", "uk"] | None = None
+    # The language of the instructions themselves; it follows the interface.
+    text_language: Literal["en", "ru"] | None = None
     base: str
     greetings: dict[str, str]
     farewells: dict[str, str]
     scenario: str
     turn: str
-    ivr: str = Field(default=IVR_DEFAULT)
-    hold: str = Field(default=HOLD_DEFAULT)
-    outcome: str = Field(default=OUTCOME_DEFAULT)
-    survey: str = Field(default=SURVEY_DEFAULT)
-    survey_rate: str = Field(default=SURVEY_RATE_DEFAULT)
+    ivr: str = Field(default=ENGLISH["ivr"])
+    hold: str = Field(default=ENGLISH["hold"])
+    outcome: str = Field(default=ENGLISH["outcome"])
+    survey: str = Field(default=ENGLISH["survey"])
+    survey_rate: str = Field(default=ENGLISH["survey_rate"])
     # Reactions to common situations: transfers, menus, refusals, closed offices.
-    playbook: str = Field(default=PLAYBOOK_DEFAULT, max_length=PLAYBOOK_MAX)
+    playbook: str = Field(default=ENGLISH["playbook"], max_length=PLAYBOOK_MAX)
     language: str
     coach: str
-    translate: str = Field(default=TRANSLATE_DEFAULT)
+    translate: str = Field(default=ENGLISH["translate"])
     fallback: str
     loopback: str
 
@@ -107,12 +143,33 @@ class Prompts(BaseModel):
         rating = self.survey_rate if survey == "rate" else self.survey
         return "\n".join([self.playbook, self.render(values, self.outcome), rating])
 
+    def named(self, language: str) -> str:
+        """A language name in the language of the instructions."""
+        if self.text_language == "ru":
+            return LANGUAGE_NAMES_RU.get(language, language)
+        return language
+
+    def today(self, now: datetime) -> str:
+        """Today's date, needed for "tomorrow" and "on Monday"."""
+        if self.text_language == "ru":
+            return f"Сегодня {WEEKDAYS_RU[now.weekday()]}, {now:%Y-%m-%d}, у нас {now:%H:%M}."
+        return f"Today is {now:%A, %Y-%m-%d}, {now:%H:%M} on our side."
+
+    @property
+    def pending_opening(self) -> str:
+        return PENDING_OPENING[self.text_language or "en"]
+
     def compose(self, system: str, language: str) -> str:
-        language_rule = self.language.replace("{language}", language)
+        language_rule = self.language.replace("{language}", self.named(language))
         return "\n".join([system, self.turn, self.hold, language_rule])
 
 
-DEFAULTS = Prompts.model_validate_json(SOURCE)
+def shipped(language: str | None = None) -> Prompts:
+    """The texts that come with this release."""
+    return Prompts.model_validate({**SHIPPED[language or "en"], "text_language": language})
+
+
+DEFAULTS = shipped()
 
 
 def load_prompts(db, account_id: str) -> Prompts:
@@ -121,18 +178,42 @@ def load_prompts(db, account_id: str) -> Prompts:
     row = db.connection.execute(
         "SELECT settings FROM assistant_preferences WHERE account_id=?", (account_id,)
     ).fetchone()
-    return Prompts.model_validate(migrate(json.loads(row["settings"]))) if row else DEFAULTS
+    return restore(json.loads(row["settings"])) if row else DEFAULTS
 
 
-def migrate(settings: dict) -> dict:
-    """Bring saved settings up to the current rules without losing custom text.
+def restore(saved: dict) -> Prompts:
+    """The user's own texts over the shipped ones in the chosen language."""
+    language = saved.get("text_language")
+    texts = shipped(language).model_dump()
+    for key, value in own_texts(saved).items():
+        texts[key] = {**texts[key], **value} if isinstance(value, dict) else value
+    playbook = texts["playbook"]
+    if '"alert"' not in playbook:
+        texts["playbook"] = playbook.rstrip() + "\n" + ALERT_RULES[language or "en"]
+    return Prompts.model_validate(texts)
 
-    New edits are validated strictly; only stored settings are adjusted here.
+
+def own_texts(settings: dict) -> dict:
+    """What the user chose or wrote, without copies of shipped texts.
+
+    Everything else follows the interface language and improves with new releases.
     """
-    playbook = settings.get("playbook")
-    if isinstance(playbook, str) and '"alert"' not in playbook:
-        if hashlib.sha256(playbook.encode()).hexdigest() in SHIPPED_PLAYBOOKS:
-            settings = {k: v for k, v in settings.items() if k != "playbook"}
-        else:
-            settings = {**settings, "playbook": playbook.rstrip() + "\n" + ALERT_RULE}
-    return settings
+    own = {}
+    for key, value in settings.items():
+        if isinstance(value, dict):
+            changed = {
+                code: text for code, text in value.items() if not _is_shipped(key, text, code)
+            }
+            if changed:
+                own[key] = changed
+        elif value is not None and not _is_shipped(key, value):
+            own[key] = value
+    return own
+
+
+def _is_shipped(key: str, text: str, code: str | None = None) -> bool:
+    for texts in SHIPPED.values():
+        value = texts.get(key)
+        if text == (value.get(code) if isinstance(value, dict) else value):
+            return True
+    return hashlib.sha256(text.encode()).hexdigest()[:16] in RETIRED

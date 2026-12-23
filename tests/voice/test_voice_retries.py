@@ -3,6 +3,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
+from aidovox.storage.database import Database
 from aidovox.voice import service as voice_service
 from aidovox.voice.contracts import VoiceError, describe_failure
 from aidovox.voice.service import VoiceService
@@ -11,7 +12,10 @@ from aidovox.voice.service import VoiceService
 @pytest.fixture
 def voice(monkeypatch, tmp_path):
     monkeypatch.setattr(voice_service, "CALL_RETRY_DELAYS", (0, 0))
-    return VoiceService(None, tmp_path)
+    database = Database(tmp_path / "test.sqlite3")
+    database.open()
+    yield VoiceService(database, tmp_path)
+    database.close()
 
 
 def failure(status: int) -> httpx.HTTPStatusError:
@@ -35,8 +39,11 @@ def scripted(*steps):
 @pytest.mark.parametrize("error", [failure(402), failure(429), httpx.ReadTimeout("slow")])
 def test_call_repeats_a_request_after_a_passing_failure(voice, error):
     request, remaining = scripted(error, error, "text")
-    assert next(voice.for_calls()._attempts("llm_failed", request)) == "text"
+    repeated = []
+    calls = voice.for_calls(lambda: repeated.append(1))
+    assert next(calls._attempts("llm_failed", request)) == "text"
     assert not remaining
+    assert len(repeated) == 2
 
 
 def test_only_calls_repeat_requests(voice):

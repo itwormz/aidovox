@@ -6,6 +6,66 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-12-23
+
+### Added
+
+- A home page: what needs attention (a promised callback, a call worth repeating, a
+  failure, a low balance), the nearest and latest calls, and the state of the line,
+  the models and the balances.
+- Each saved call has its own page with the conversation, the result, the recording and
+  the call details, and its own address.
+- A saved conversation can be translated into the interface language. The translation is
+  kept and deleted with the transcript.
+- Calls can be renamed in the history and found by name, recipient, scenario or number.
+- The call result records the language and the average pause before a reply.
+- The assistant's instructions come in Russian and English and follow the interface
+  language, both on screen and in what the model receives.
+- Diagnostics tells what went wrong in a call in plain words: the assistant did not hear
+  or understand the other side, repeated itself, was slow, did not know an answer, needed
+  the operator, or a service failed. Pressing a problem shows its place in the
+  conversation. Only the kind and the place are stored, never the words. Calls made
+  before this version have no such list.
+- Diagnostics charts the delay of each reply by recognition, model and voice, and the
+  problems of the week by day; pressing a problem lists the calls that had it.
+- The call shown in diagnostics is found by its name, recipient or date.
+- During a call diagnostics shows who is speaking, what the assistant is doing, the
+  sound of the last minute and the conversation; you can listen, give a hint, speak yourself, pause or end the call there.
+  Between calls it shows the latest one or any call you choose.
+- Response times are kept across restarts, without any speech or text.
+
+### Changed
+
+- All delays are shown in seconds and counted from the other side's last word, including
+  the silence that ends a phrase. The call debugger is now the reply log, with the time of
+  recognition, the model and the voice for each reply.
+- Scenarios and models have coloured icons.
+- People and data is one screen: people on the left, everything about one of them on the
+  right, in sections you name yourself. Values are dragged into order and between
+  sections. All edits are saved together with a single button, or not at all, and wrong
+  values are explained next to the field.
+- A scenario may tell a whole section of someone's data or single values from it, chosen in
+  one list.
+- Balances are a list with the amount left, a bar, today's and monthly spending and a
+  low-balance mark.
+- Agents (MCP): keys, permissions and the log are described in plain words, and connecting
+  an agent is three steps.
+- The call history is compact: grouped by day, with the kind of call, who was called, the
+  scenario, the outcome, the length and the time, and a filter by outcome.
+- The scenario used on the line and the readiness list moved from the calls page to
+  Diagnostics.
+- Settings open in their own side menu, grouped by topic, and the back link returns to
+  the screen you came from. The main menu has quick links to telephony, models and
+  balances instead of the theme switch.
+- The header has three menus: language, theme and account. The user name and signing
+  out are in the account menu.
+- Balances moved from the upcoming-calls page to the settings.
+- Only the instructions you changed are saved; the others get better with each release.
+- New light and dark palette.
+- Screens are more compact, and buttons keep the same places: the page action in the header,
+  form buttons at the bottom right, row actions as icons. Copying, exporting and the JSON
+  view of a scenario are in its "More" menu.
+
 ## [0.0.4] - 2026-12-23
 
 ### Added
@@ -158,7 +218,8 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.4...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.5...dev
+[0.0.5]: https://github.com/itwormz/aidovox/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/itwormz/aidovox/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/itwormz/aidovox/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/itwormz/aidovox/compare/v0.0.1...v0.0.2

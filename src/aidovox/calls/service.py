@@ -10,6 +10,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 from aidovox.storage.database import Database
+from aidovox.tasks.cases import with_case
 from aidovox.tasks.policy import PolicySnapshot
 from aidovox.tasks.schema import TaskDocument
 from aidovox.tasks.store import TaskStore
@@ -187,11 +188,14 @@ class SimulationService:
 
     def list(self, account_id: str) -> list[dict]:
         rows = self.db.connection.execute(
-            "SELECT id, task_id, snapshot_id, state, started_at FROM simulation_calls "
+            "SELECT id, task_id, snapshot_id, state, started_at, "
+            "json_extract(task_document, '$.metadata.title') AS title, "
+            "json_extract(task_document, '$.target.organization') AS recipient, "
+            "json_extract(task_document, '$.metadata.tags') AS tags FROM simulation_calls "
             "WHERE account_id = ? ORDER BY started_at DESC LIMIT 100",
             (account_id,),
         ).fetchall()
-        return [dict(row) for row in rows]
+        return [with_case(dict(row)) for row in rows]
 
     def turn(
         self, account_id: str, call_id: str, request_id: str, text: str, decision: TestDecision

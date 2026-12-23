@@ -1,6 +1,6 @@
 [project]
 name = "aidovox"
-version = "0.0.4"
+version = "0.0.5"
 description = "Self-hosted companion for supervised outbound phone calls"
 readme = "README.md"
 license = "Apache-2.0"

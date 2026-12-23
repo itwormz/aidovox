@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 from array import array
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from aidovox.app import create_app
+from aidovox.calls.prompts import load_prompts
 from aidovox.calls.voice_runtime import (
     RuntimeCoordinator,
     VoiceCallRuntime,
@@ -27,6 +29,7 @@ from aidovox.telephony.audiosocket import (
     encode_frame,
 )
 from aidovox.telephony.runtime import AudioSocketServer, CallRuntime
+from aidovox.voice.turn_log import recent_turns
 
 CREDENTIALS = {"username": "synthetic-admin", "password": "synthetic-admin-password"}
 
@@ -342,6 +345,11 @@ def test_real_audio_session_saves_redacted_transcript_to_history(calls, agent_ha
         assert "202 555 0123" not in caplog.text
         metrics = client.get("/api/calls/runtime/metrics").json()
         assert metrics == {"calls": [], "turns": [record]}
+        since = {"since": record["timestamp"]}
+        assert client.get("/api/calls/runtime/metrics", params=since).json()["turns"] == []
+        assert recent_turns(client.app.state.database) == [record]
+        assert client.get(f"/api/calls/runtime/timings/{record['session']}").json() == [record]
+        assert client.get("/api/calls/runtime/issues").json() == {record["session"]: []}
     history = client.get("/api/calls/runtime/history").json()
     assert len(history) == 1
     artifact_id = history[0]["id"]
@@ -576,3 +584,126 @@ def test_saved_custom_playbook_survives_migration_and_the_next_save(calls):
     assert client.put(root + "/prompts", json=settings).status_code == 200
     saved = client.get(root + "/prompts").json()["settings"]
     assert saved["playbook"].startswith(custom.rstrip()) and saved["coach"] == settings["coach"]
+
+
+def test_instructions_follow_the_interface_language_and_keep_own_texts(calls):
+    app, client = calls
+    root = "/api/calls/runtime"
+    settings = client.get(root + "/prompts").json()["settings"]
+    settings["coach"] = "Operator says: {note}"
+    assert client.put(root + "/prompts", json=settings).status_code == 200
+    switched = client.put(root + "/prompts/language", json={"language": "ru"}).json()
+    assert switched["settings"]["base"] == switched["defaults"]["base"] != settings["base"]
+    assert switched["settings"]["coach"] == "Operator says: {note}"
+    assert client.get(root + "/prompts").json() == switched
+    account = client.get("/auth/me").json()["account"]["id"]
+    assert load_prompts(app.state.database, account).text_language == "ru"
+    assert client.put(root + "/prompts/language", json={"language": "xx"}).status_code == 422
+
+
+def test_history_names_a_call_and_describes_its_scenario(calls):
+    app, client = calls
+    account = client.get("/auth/me").json()["account"]["id"]
+    path = "/api/calls/runtime/history"
+    task = client.post("/api/simulation-demo", json={}).json()
+    document = client.get(f"/api/tasks/{task['id']}").json()["document"]
+    [revision] = app.state.database.connection.execute(
+        "SELECT id FROM task_revisions WHERE task_id = ?", (task["id"],)
+    ).fetchone()
+    text = app.state.artifacts.store(
+        account,
+        "call_transcript",
+        b"[]",
+        "until_deleted",
+        session_id="call",
+        task_id=task["id"],
+        revision_id=revision,
+    )
+    audio = app.state.artifacts.store(
+        account, "call_audio", b"test", "until_deleted", session_id="call"
+    )
+    [item] = client.get(path).json()
+    assert item["key"] == "call" and item["title"] == item["scenario"] == task["title"]
+    assert item["recipient"] == document["target"]["organization"]
+    assert item["phone"] == document["target"]["phone_number"]
+
+    # The scenario is changed after the call: the call keeps whom it was made to.
+    changed = json.loads(json.dumps(document))
+    changed["target"]["organization"] = "Another Company"
+    body = {"document": changed, "expected_revision": 1}
+    reply = client.put(f"/api/tasks/{task['id']}", json=body)
+    assert reply.status_code == 200, reply.text
+    [item] = client.get(path).json()
+    assert item["recipient"] == document["target"]["organization"]
+
+    renamed = client.put(path + "/call/title", json={"title": "  Shelf \x85 repair "})
+    assert renamed.json() == {"title": "Shelf repair"}
+    [item] = client.get(path).json()
+    assert (item["title"], item["scenario"]) == ("Shelf repair", task["title"])
+    assert client.put(path + "/other/title", json={"title": "x"}).status_code == 404
+    assert client.put(path + "/call/title", json={"title": ""}).json() == {"title": ""}
+    assert client.get(path).json()[0]["title"] == task["title"]
+
+    def names():
+        return app.state.database.connection.execute("SELECT * FROM call_titles").fetchall()
+
+    client.put(path + "/call/title", json={"title": "Shelf"})
+    client.delete("/api/artifacts/" + text)
+    assert len(names()) == 1
+    client.delete("/api/artifacts/" + audio)  # the name goes with the last file
+    assert names() == []
+
+
+def test_saved_transcript_is_translated_once_and_deleted_with_the_call(calls):
+    app, client = calls
+    account = client.get("/auth/me").json()["account"]["id"]
+    turns = [
+        {"role": "user", "text": "Buenos días, ¿en qué puedo ayudarle?"},
+        {"role": "agent", "text": "", "dtmf": "1"},
+        {"role": "agent", "text": "Здравствуйте, я звоню по поводу полки."},
+    ]
+    artifact = app.state.artifacts.store(
+        account, "call_transcript", json.dumps(turns).encode(), "until_deleted", session_id="call"
+    )
+    asked = []
+
+    class Voice:
+        def chat(self, account_id, messages):
+            asked.append(messages[-1]["content"])
+            return "Добрый день"
+
+    app.state.voice = Voice()
+    path = "/api/calls/runtime/history/" + artifact
+    assert client.get(path + "?language=ru").json() == turns  # reading never pays
+    for _ in range(2):
+        reply = client.post(path + "/translation", json={"language": "ru"}).json()
+        assert reply[0]["translation"] == {"language": "ru", "text": "Добрый день"}
+        assert "translation" not in reply[1]
+    assert asked == [turns[0]["text"]]
+    assert client.get(path + "?language=ru").json() == reply
+    assert client.get(path).json() == turns
+    assert client.post(path + "/translation", json={"language": "xx"}).status_code == 422
+    client.delete("/api/artifacts/" + artifact)
+    saved = app.state.database.connection.execute("SELECT * FROM transcript_translations")
+    assert saved.fetchall() == []
+    assert client.post(path + "/translation", json={"language": "ru"}).status_code == 404
+
+
+def test_simultaneous_translations_of_a_transcript_are_paid_once(calls):
+    app, client = calls
+    account = client.get("/auth/me").json()["account"]["id"]
+    turns = json.dumps([{"role": "user", "text": "Buenos días"}]).encode()
+    artifact = app.state.artifacts.store(account, "call_transcript", turns, "until_deleted")
+    asked = []
+
+    class Voice:
+        def chat(self, account_id, messages):
+            asked.append(1)
+            time.sleep(0.2)
+            return "Добрый день"
+
+    app.state.voice = Voice()
+    path = f"/api/calls/runtime/history/{artifact}/translation"
+    with ThreadPoolExecutor(2) as pool:
+        replies = list(pool.map(lambda _: client.post(path, json={"language": "ru"}), range(2)))
+    assert [reply.status_code for reply in replies] == [200, 200] and len(asked) == 1

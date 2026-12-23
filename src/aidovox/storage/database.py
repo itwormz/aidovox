@@ -529,6 +529,53 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         );
         """,
     ),
+    (
+        23,
+        """
+        CREATE TABLE call_titles (
+            account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            call_key TEXT NOT NULL,
+            title TEXT NOT NULL,
+            PRIMARY KEY (account_id, call_key)
+        );
+        CREATE TABLE transcript_translations (
+            artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+            language TEXT NOT NULL,
+            lines TEXT NOT NULL,
+            PRIMARY KEY (artifact_id, language)
+        );
+        """,
+    ),
+    (
+        24,
+        """
+        CREATE TABLE call_turn_timings (
+            session TEXT NOT NULL,
+            turn INTEGER NOT NULL,
+            recorded_at REAL NOT NULL,
+            record TEXT NOT NULL,
+            PRIMARY KEY (session, turn)
+        );
+        CREATE TABLE voice_repeats (at REAL NOT NULL);
+        """,
+    ),
+    (
+        25,
+        """
+        CREATE TABLE call_issues (
+            session TEXT PRIMARY KEY,
+            recorded_at REAL NOT NULL,
+            issues TEXT NOT NULL
+        );
+        """,
+    ),
+    (
+        26,
+        """
+        DROP TABLE voice_repeats;
+        ALTER TABLE artifacts ADD COLUMN revision_id TEXT;
+        """,
+    ),
 )
 
 
@@ -537,6 +584,7 @@ class Database:
         self.path = path
         self._connection: sqlite3.Connection | None = None
         self._lock = threading.RLock()
+        self._depth = 0  # nested transaction() calls of the thread holding the lock
 
     def open(self) -> None:
         ensure_private_directory(self.path.parent)
@@ -568,13 +616,19 @@ class Database:
     def transaction(self) -> Iterator[sqlite3.Connection]:
         with self._lock:
             connection = self.connection
+            if self._depth:  # part of the outer transaction, which commits or rolls back
+                yield connection
+                return
             connection.execute("BEGIN IMMEDIATE")
+            self._depth = 1
             try:
                 yield connection
                 connection.commit()
             except Exception:
                 connection.rollback()
                 raise
+            finally:
+                self._depth = 0
 
     def ping(self) -> bool:
         return self.connection.execute("SELECT 1").fetchone()[0] == 1

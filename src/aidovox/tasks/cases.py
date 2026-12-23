@@ -8,6 +8,7 @@ private notes, and authority comes only from the case and the chosen options.
 from __future__ import annotations
 
 import copy
+import json
 import re
 from pathlib import Path
 from typing import Any, Literal
@@ -96,6 +97,20 @@ class Question(BaseModel):
                 for option in self.options
             ]
         return view
+
+
+CASE_TAG = "case:"
+
+
+def case_of(tags: list[str] | None) -> str | None:
+    """The case a scenario was made from, by its tags."""
+    return next((tag[len(CASE_TAG) :] for tag in tags or [] if tag.startswith(CASE_TAG)), None)
+
+
+def with_case(row: dict) -> dict:
+    """Replace a row's stored JSON tags with the case they name."""
+    tags = json.loads(row["tags"] or "[]")
+    return {**{key: row[key] for key in row if key != "tags"}, "case": case_of(tags)}
 
 
 class Case(BaseModel):
@@ -387,8 +402,8 @@ def apply_case(
         notes = [existing, *private_lines]
         context["private_notes"] = "\n".join(line for line in notes if line)
     tags = _section(_section(result, "metadata", "metadata"), "tags", "metadata.tags", list)
-    if f"case:{case.id}" not in tags:
-        tags.append(f"case:{case.id}")
+    tags[:] = [tag for tag in tags if not str(tag).startswith(CASE_TAG)]
+    tags.append(CASE_TAG + case.id)
     return result
 
 

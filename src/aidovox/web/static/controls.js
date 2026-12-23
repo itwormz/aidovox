@@ -137,19 +137,43 @@
     }
     function move(step) {
       for (let i = active + step; i >= 0 && i < items.length; i += step)
-        if (!select.options[i].disabled) { active = i; break; }
+        if (!select.options[i].disabled && !items[i].hidden) { active = i; break; }
       mark();
       items[active]?.scrollIntoView({ block: "nearest" });
+    }
+    // A select with data-search gets a filter; every typed word must match.
+    const search = select.dataset.search && document.createElement("input");
+    if (search) {
+      const box = document.createElement("div"), none = document.createElement("div");
+      box.className = "ui-search";
+      none.className = "ui-option ui-placeholder";
+      none.textContent = say("Ничего не найдено", "Nothing found");
+      none.hidden = true;
+      search.type = "search";
+      search.placeholder = select.dataset.search;
+      search.setAttribute("aria-label", select.dataset.search);
+      box.append(search);
+      list.prepend(box);
+      list.append(none);
+      search.addEventListener("input", () => {
+        const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+        items.forEach((item) => (item.hidden = !words.every((word) => item.textContent.toLowerCase().includes(word))));
+        active = items.findIndex((item) => !item.hidden);
+        none.hidden = active >= 0;
+        mark();
+        placePopover();
+      });
     }
     let typed = "", typedAt = 0;
     list.addEventListener("keydown", (e) => {
       if (e.key === "ArrowDown") { e.preventDefault(); move(1); }
       else if (e.key === "ArrowUp") { e.preventDefault(); move(-1); }
+      else if (search && ["Home", "End"].includes(e.key)) return; // they move the text cursor
       else if (e.key === "Home") { e.preventDefault(); active = -1; move(1); }
       else if (e.key === "End") { e.preventDefault(); active = items.length; move(-1); }
-      else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(active); }
+      else if (e.key === "Enter" || (e.key === " " && !search)) { e.preventDefault(); if (active >= 0) choose(active); }
       else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); closePopover(true); }
-      else if (e.key.length === 1) {
+      else if (e.key.length === 1 && !search) {
         typed = (Date.now() - typedAt > 700 ? "" : typed) + e.key.toLowerCase();
         typedAt = Date.now();
         const hit = items.findIndex((item, i) => !select.options[i].disabled && item.textContent.toLowerCase().startsWith(typed));
@@ -159,7 +183,7 @@
     mark();
     openPopover(ui.button, list);
     items[active]?.scrollIntoView({ block: "nearest" });
-    list.focus({ preventScroll: true });
+    (search || list).focus({ preventScroll: true });
   }
   function enhanceSelect(select) {
     if (selects.has(select) || select.multiple || select.size > 1) return;

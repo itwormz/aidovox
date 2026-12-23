@@ -91,6 +91,7 @@ class ArtifactManager:
         *,
         session_id: str | None = None,
         task_id: str | None = None,
+        revision_id: str | None = None,
     ) -> str | None:
         if policy not in POLICIES:
             raise ArtifactError("invalid_retention_policy")
@@ -115,7 +116,8 @@ class ArtifactManager:
             connection.execute(
                 "INSERT INTO artifacts"
                 "(id, account_id, kind, policy, content, relative_path, size, created_at, "
-                "expires_at, session_id, task_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "expires_at, session_id, task_id, revision_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     artifact_id,
                     account_id,
@@ -128,6 +130,7 @@ class ArtifactManager:
                     expires_at,
                     session_id,
                     task_id,
+                    revision_id,
                 ),
             )
         return artifact_id
@@ -173,6 +176,13 @@ class ArtifactManager:
     def _remove(self, row) -> None:
         with self.db.transaction() as connection:
             connection.execute("DELETE FROM artifacts WHERE id = ?", (row["id"],))
+            key = row["session_id"] or row["id"]
+            # The name a call was given goes with its last file.
+            connection.execute(
+                "DELETE FROM call_titles WHERE account_id = ? AND call_key = ? AND NOT EXISTS "
+                "(SELECT 1 FROM artifacts WHERE account_id = ? AND session_id = ?)",
+                (row["account_id"], key, row["account_id"], key),
+            )
         path = self.artifact_dir / row["relative_path"]
         if path.is_file():
             path.unlink()

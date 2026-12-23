@@ -191,7 +191,7 @@ To configure a profile by hand, choose the **External endpoint** source, the
 timeout of `60`. Enter the model ID and the OpenRouter key, then press
 **Save**, **Check** and **Activate**. OpenRouter may bill the check.
 
-**Balances** on the upcoming-calls page show what is left on Telnyx, ElevenLabs and
+**Settings → Balances** shows what is left on Telnyx, ElevenLabs and
 OpenRouter. An ordinary OpenRouter key reports only its spending, so either enter your
 balance to count down from or add an optional management key.
 
@@ -199,7 +199,9 @@ balance to count down from or add an optional management key.
 
 ## 📞 Calls
 
-**Calls** shows upcoming tasks, drafts and history. **New call** starts with
+**Home** gathers what needs attention, the nearest and latest calls and the state of
+the line, models and balances. **Calls** shows the history, upcoming tasks and
+drafts. **New call** starts with
 ready-made cases: an appointment, price and availability, an order, a parcel by
 tracking number, a fault, cancelling a service and lowering a bill. Pick one and
 answer its questions; the draft opens in the editor with the goal, strategy,
@@ -216,7 +218,8 @@ Text simulation never dials.
   and instruction templates. An empty scenario greeting falls back to the
   shared one; a custom greeting is spoken word for word. The model sees both
   notes in "Scenario memory", so keep secrets out of them: the exact-match
-  filter does not prevent paraphrasing.
+  filter does not prevent paraphrasing. The instructions follow the interface
+  language, English or Russian; texts you changed stay as you wrote them.
 - 🔁 **Instruction changes.** Changing the shared instructions requires a new
   scenario review. A running conversation keeps its instructions. Until the
   selected scenario passes a new review, the voice server rejects new connections.
@@ -301,9 +304,15 @@ Text simulation never dials.
   transcripts; both are kept for seven days by default. Audio is recorded only
   if you confirmed the other party's consent when applying the scenario.
   Transcripts hide recognised phone numbers and e-mail addresses by default.
-  In **Calls → History** you can play a recording, download it as stereo WAV or delete it.
-- 🔬 **Debugging.** **Diagnostics → Call debugger** shows STT, LLM and TTS
-  timings, the time to the first audio frame and the latest model request.
+  Open a call in **Calls → History** to play its recording, download it as stereo WAV or
+  delete it. **Translate** adds your language under each line of a saved conversation:
+  one billable model request per line, once. The pencil renames a call.
+- 🔬 **Diagnostics.** What went wrong in a call, in plain words: the assistant did not hear
+  the other side, repeated itself, was slow, did not know an answer. Press a problem to see
+  its place in the conversation. Charts show the delay of each reply and the week's
+  problems. Any call can be found by name, recipient or date. During a call you see who is speaking and can listen, give a hint or speak
+  yourself. **Reply log** shows the time of recognition, the model and the voice for each
+  reply, and the latest model request.
 
 In Compose, Asterisk reaches AudioSocket at `core:9092` by default. For a
 separate PBX, set a host it can reach in `AIDOVOX_AUDIOSOCKET_HOST` and

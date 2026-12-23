@@ -6,6 +6,7 @@ import os
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from functools import partial
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -38,6 +39,7 @@ from .voice.contracts import VoiceError
 from .voice.loopback import VoiceLoopback
 from .voice.profiles import VoiceProfileService
 from .voice.service import VoiceService
+from .voice.turn_log import recent_turns, save_issues, save_turns
 from .web.agent import build_agent_admin_router, build_agent_router
 from .web.api import build_api_router
 from .web.artifacts import build_artifacts_router
@@ -120,6 +122,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.scheduler = SchedulerService(database, app.state.tasks, simulations)
         app.state.setting_up = False
         app.state.runtime_registry = RuntimeRegistry()
+        app.state.runtime_registry.restore_metrics(recent_turns(database))
+        app.state.runtime_registry.save_metrics = partial(save_turns, database)
+        app.state.runtime_registry.save_issues = partial(save_issues, database)
         app.state.runtime_server = None
         app.state.runtime_coordinator = None
 

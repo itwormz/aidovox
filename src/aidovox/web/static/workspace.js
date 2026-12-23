@@ -10,12 +10,51 @@ window.Workspace = (() => {
       "Я проверил эту версию и разрешаю использовать выбранные параметры.",
       "I reviewed this version and approve the selected settings.",
     ],
+    homeTitle: ["Главная", "Home"],
     callsHome: ["Звонки", "Calls"],
+    call_not_found: ["Этого звонка больше нет. Обновите историю.", "This call no longer exists. Refresh the history."],
+    // What the built-in cases report; other fields show their own name.
+    result_appointment_at: ["Когда", "When"],
+    result_available: ["Есть в наличии", "Available"],
+    result_available_from: ["Появится", "Available from"],
+    result_booking_required: ["Нужна запись", "Booking required"],
+    result_bring: ["Взять с собой", "Bring"],
+    result_cancellation_confirmed: ["Отключение подтверждено", "Cancellation confirmed"],
+    result_commitment_months: ["Обязательство, мес.", "Commitment, months"],
+    result_compensation: ["Компенсация", "Compensation"],
+    result_conditions: ["Условия", "Conditions"],
+    result_confirmation_number: ["Номер подтверждения", "Confirmation number"],
+    result_effective_at: ["Действует с", "Effective from"],
+    result_eta: ["Когда ждать", "Expected"],
+    result_final_charges: ["Последний платёж", "Final charges"],
+    result_location: ["Где", "Where"],
+    result_new_price: ["Новая цена", "New price"],
+    result_offered_times: ["Предложенное время", "Offered times"],
+    result_pickup_point: ["Пункт выдачи", "Pickup point"],
+    result_price: ["Цена", "Price"],
+    result_recommendations: ["Советы", "Advice"],
+    result_refund_due: ["К возврату", "Refund due"],
+    result_resolve_by: ["Решат до", "Resolved by"],
+    result_retention_offers: ["Предложили, чтобы остаться", "Offers to stay"],
+    result_starts_at: ["Начало", "Starts"],
+    result_status: ["Статус", "Status"],
+    result_stored_until: ["Хранят до", "Stored until"],
+    result_their_contact_for_questions: ["Контакт для вопросов", "Contact for questions"],
+    result_ticket_number: ["Номер заявки", "Ticket number"],
+    result_visit_at: ["Визит", "Visit"],
+    result_visit_times: ["Время визита", "Visit times"],
+    lineScenario: ["Сценарий на линии", "Scenario on the line"],
+    lineScenarioHelp: [
+      "По этому сценарию помощник поведёт следующий разговор. Кнопка «Позвонить» выбирает его сама, здесь его можно сменить для проверки линии.",
+      "The assistant follows this scenario in the next conversation. “Call now” selects it for you; change it here only to test the line.",
+    ],
     newCall: ["Новый звонок", "New call"],
     newScenario: ["Новый сценарий", "New scenario"],
     invalid_case_answers: ["Проверьте ответы в отмеченных полях", "Check the answers in the marked fields"],
     case_not_found: ["Такого кейса нет — обновите страницу", "This case no longer exists: reload the page"],
     importScenario: ["Импорт сценария", "Import scenario"],
+    more: ["Ещё", "More"],
+    refresh: ["Обновить", "Refresh"],
     exportScenario: ["Экспорт в YAML", "Export as YAML"],
     drafts: ["Черновики", "Drafts"],
     upcoming: ["Предстоящие", "Upcoming"],
@@ -24,7 +63,7 @@ window.Workspace = (() => {
     preferences: ["Настройки", "Settings"],
     about: ["О программе", "About"],
     peopleNav: ["Люди и данные", "People and data"],
-    debug: ["Отладка звонка", "Call debugger"],
+    debug: ["Журнал реплик", "Reply log"],
     freeze: ["Стоп-кадр", "Freeze view"],
     follow: ["К последней реплике", "Follow latest"],
     recorded: ["Запись звонка", "Call recording"],
@@ -74,6 +113,20 @@ window.Workspace = (() => {
     ],
     useScenario: ["Применить для телефонии", "Apply to telephony"],
     storage: ["Хранение", "Storage"],
+    account: ["Аккаунт", "Account"],
+    roleAdministrator: ["администратор", "administrator"],
+    roleUser: ["пользователь", "user"],
+    quickSettings: ["Быстрые настройки", "Quick settings"],
+    allSettings: ["Все настройки", "All settings"],
+    groupAssistant: ["Разговор", "Conversation"],
+    groupConnections: ["Подключения", "Connections"],
+    groupData: ["Данные", "Data"],
+    groupSystem: ["Система", "System"],
+    balancesTitle: ["Балансы", "Balances"],
+    balancesHelp: [
+      "Остатки на счетах, с которых оплачиваются звонки.",
+      "What is left on the accounts that calls are paid from.",
+    ],
     assistant: ["Помощник", "Assistant"],
     agents: ["Агенты (MCP)", "Agents (MCP)"],
     copied: ["Скопировано", "Copied"],
@@ -130,12 +183,19 @@ window.Workspace = (() => {
     n.append(...items);
     return n;
   };
+  // The buttons under a form: on the right, the main one last (see ui-guidelines.md).
+  const actions = (...items) => {
+    const n = node("div", null, "actions");
+    n.append(...items);
+    return n;
+  };
   const langs = { ru: "Русский", en: "English", es: "Español", uk: "Українська" };
   let savedTasks = [],
+    settingsFrom = "",
     phoneLines = [],
     prefs,
     assistant,
-    tab = "home",
+    tab = "upcoming",
     active = [],
     watchKey = "",
     frozen = false,
@@ -158,6 +218,7 @@ window.Workspace = (() => {
     delete $("live-policy").dataset.key;
     lastCalls = [];
     lastTurns = [];
+    pinned = [];
     savedTasks = [];
     phoneLines = [];
     prefs = assistant = null;
@@ -167,7 +228,6 @@ window.Workspace = (() => {
     for (const id of [
       "live-strip",
       "queue",
-      "hero",
       "storage-panel",
       "assistant-panel",
       "live-header",
@@ -175,32 +235,47 @@ window.Workspace = (() => {
       "live-text",
       "traces",
       "phone-lines",
-      "call-metrics-history",
-      "call-metrics-live",
       "session-selector",
       "telephony-supervision",
       "telephony-integrations",
       "models-components",
       "voices-list",
-      "status-components",
-      "status-pipeline",
+      "diagnostics-call",
+      "diagnostics-tiles",
+      "live-monitor",
+      "diagnostics-delays",
+      "diagnostics-troubles",
+      "diagnostics-calls",
+      "diagnostics-links",
       "readiness",
     ])
       $(id).replaceChildren();
     window.Balances.clear($("balances"));
+    window.Calls.reset();
+    window.Diagnostics.reset();
     $("live-tip").value = "";
     $("live-strip").hidden = true;
-    callMetricsHistoryKey = null;
   }
   function translate() {
     $("find-call").placeholder = tr("Поиск звонков", "Search calls");
     $("find-call").setAttribute("aria-label", $("find-call").placeholder);
+    if (!csrf) return;
+    if (viewId === "home-panel") run(home);
+    else if (viewId === "history-panel") window.Calls.drawHistory();
+    else if (viewId === "record-panel") run(() => window.Calls.open(window.Calls.current));
+    else if (viewId === "assistant-panel" && !assistant?.edited()) run(prompts);
   }
-  function view(id) {
+  // The assistant's instructions are written in the interface language.
+  async function promptLanguage() {
+    // Another browser may have changed it, so the server decides whether there is anything to do.
+    if (administrator) await api(root + "/prompts/language", { language }, "PUT");
+  }
+  function view(id, from = "") {
     $("live-tip").value = viewId === id ? $("live-tip").value : "";
     if (viewId === "setup-panel" && id !== "setup-panel") $("setup-panel").replaceChildren();
     viewId = id;
-    for (const name of ["home", "live", "storage", "assistant", "agents", "about", "monitor", "setup", "case"])
+    if (id !== "monitor-panel") pinned = [];
+    for (const name of ["home", "queue", "record", "live", "storage", "assistant", "agents", "about", "monitor", "setup", "case", "balances"])
       $(name + "-panel").hidden = id !== name + "-panel";
     const settings = [
       "setup-panel",
@@ -211,35 +286,38 @@ window.Workspace = (() => {
       "agents-panel",
       "storage-panel",
       "about-panel",
+      "balances-panel",
     ].includes(id);
-    $("settings-tabs").hidden = $("settings-heading").hidden = !settings;
-    $("calls-heading").hidden = !["home-panel", "history-panel"].includes(id);
+    if (settings && $("rail-settings").hidden) settingsFrom = from;
+    $("rail-settings").hidden = !settings;
+    $("rail-main").hidden = settings;
+    $("calls-heading").hidden = !["queue-panel", "history-panel"].includes(id);
     const section = settings
-      ? "telephony"
-      : id === "task-list"
+      ? id === "setup-panel"
+        ? "wizard"
+        : id.replace("-panel", "")
+      : ["task-list", "editor"].includes(id)
         ? "tasks"
         : id === "library-panel"
           ? "library"
           : ["status-panel", "monitor-panel"].includes(id)
             ? "status"
-            : "home";
-    for (const n of document.querySelectorAll("#rail [data-route],#settings-tabs button,#call-tabs button")) {
+            : id === "home-panel"
+              ? "home"
+              : "history";
+    for (const n of document.querySelectorAll("#rail [data-route],#call-tabs button")) {
       const current = n.closest("#rail")
         ? section
-        : n.closest("#call-tabs")
-          ? id === "history-panel"
-            ? "history"
-            : tab
-          : id === "setup-panel"
-            ? "wizard"
-            : id.replace("-panel", "");
+        : id === "history-panel"
+          ? "history"
+          : tab;
       if (n.dataset.route === current) {
         n.setAttribute("aria-current", "page");
-        // Narrow screens scroll the tab strip; keep the open tab in sight.
-        if (!n.closest("#rail") && n.offsetParent) n.scrollIntoView({ block: "nearest", inline: "nearest" });
+        // Narrow screens scroll the menu sideways; keep the open item in sight.
+        if (n.offsetParent) n.scrollIntoView({ block: "nearest", inline: "nearest" });
       } else n.removeAttribute("aria-current");
     }
-    if (id !== "history-panel") $("call-transcript").replaceChildren();
+    if (id !== "record-panel") $("record-panel").replaceChildren(); // stops the recording
     $("find-call").value = "";
     $("live-strip").hidden = true;
     if (id === "editor") {
@@ -256,12 +334,13 @@ window.Workspace = (() => {
     window.scrollTo(0, 0);
   }
   function search() {
-    const target = viewId === "history-panel" ? $("history") : $("queue");
-    for (const n of target.children)
+    if (viewId === "history-panel") return window.Calls.drawHistory();
+    for (const n of $("queue").children)
       n.hidden = !n.textContent.toLowerCase().includes($("find-call").value.trim().toLowerCase());
   }
   $("find-call").oninput = search;
-  async function home(which = "home") {
+  function home() { return window.Calls.home(); }
+  async function queue(which = "upcoming") {
     const [tasksList] = await Promise.all([api("/api/tasks"), lines()]);
     savedTasks = tasksList;
     tab = which;
@@ -311,30 +390,37 @@ window.Workspace = (() => {
       );
       list.append(empty);
     }
-    if (which === "home" && tasksList.length > upcoming.length)
+    if (which === "upcoming" && tasksList.length > upcoming.length)
       list.append(
         button(
           tr("Черновики", "Drafts") + " · " + (tasksList.length - upcoming.length),
-          () => home("drafts"),
+          () => queue("drafts"),
           "text-action",
         ),
       );
-    show("home-panel");
-    window.Balances.render($("balances"));
-    loadReadiness().catch(() => {});
-    poll();
+    show("queue-panel");
   }
   $("connection").ontoggle = () => {
     if ($("connection").open) run(renderSupervision);
   };
+  // Settings replace the menu; the way back is the screen they were opened from.
+  $("settings-back").onclick = () =>
+    run(async () => {
+      if (!(await restoreRoute(settingsFrom))) await home();
+    }, $("settings-back"));
   async function route(name) {
+    if (name === "settings") name = administrator ? "assistant" : "telephony";
     if (name === "wizard") await wizard();
-    else if (name === "home" || name === "drafts") await home(name);
+    else if (name === "home") await home();
+    else if (name === "upcoming" || name === "drafts") await queue(name);
     else if (name === "monitor") show("monitor-panel");
     else if (name === "storage") await storage();
     else if (name === "assistant") await prompts();
     else if (name === "agents") await agents();
-    else if (name === "about") {
+    else if (name === "balances") {
+      show("balances-panel");
+      await window.Balances.render($("balances"));
+    } else if (name === "about") {
       await window.About.render($("about-panel"));
       show("about-panel");
     }
@@ -430,7 +516,7 @@ window.Workspace = (() => {
     editTask();
     invalidateDraft();
   }
-  $("new-call").onclick = $("new-scenario").onclick = () => run(() => create());
+  $("new-call").onclick = $("home-new-call").onclick = $("new-scenario").onclick = () => run(() => create());
   $("copy-task").onclick = () => run(() => create(true));
   // Scenario files carry no people's data and no ids from this installation (see tasks/transfer.py).
   $("export-task").onclick = () =>
@@ -472,9 +558,7 @@ window.Workspace = (() => {
   }
   async function lines() {
     $("connection").hidden = !administrator;
-    for (const n of document.querySelectorAll(
-      '#settings-tabs [data-route="wizard"],#settings-tabs [data-route="assistant"],#settings-tabs [data-route="agents"],#settings-tabs [data-route="storage"],[data-route="monitor"]',
-    ))
+    for (const n of document.querySelectorAll('[data-admin],[data-route="monitor"]'))
       n.hidden = !administrator;
     if (!administrator) return;
     [phoneLines, prefs, assistant] = await Promise.all([
@@ -557,7 +641,7 @@ window.Workspace = (() => {
       ),
     );
     const save = node("button", t("save"), "primary");
-    form.append(save);
+    form.append(actions(save));
     form.onsubmit = (e) => {
       e.preventDefault();
       run(async () => {
@@ -565,13 +649,16 @@ window.Workspace = (() => {
         note("prefsSaved");
       }, save);
     };
-    $("storage-panel").replaceChildren(node("h2", t("storage"), "section-head"), form, window.Backup.card());
+    $("storage-panel").replaceChildren(node("h1", t("storage")), form, window.Backup.card());
     show("storage-panel");
   }
   async function prompts() {
     assistant = await api(root + "/prompts");
+    if (assistant.settings.text_language !== language)
+      assistant = await api(root + "/prompts/language", { language }, "PUT");
     const form = node("form", null, "pane card"),
       values = structuredClone(assistant.settings);
+    assistant.edited = () => JSON.stringify(values) !== JSON.stringify(assistant.settings);
     const top = node("div", null, "section-fields");
     form.append(top);
     const initial = pickerControl(
@@ -658,10 +745,11 @@ window.Workspace = (() => {
           "Changes require new preflight reviews. Ongoing calls keep their current instructions.",
         ),
       ),
-      row(
+      actions(
         save,
         button(tr("Вернуть исходный текст", "Restore original text"), () => {
           for (const [k, v] of Object.entries(assistant.defaults)) {
+            if (k === "text_language") continue;
             if (k === "initial_language") {
               initial.value = v || "";
               initial.onchange();
@@ -700,11 +788,15 @@ window.Workspace = (() => {
             tr("Восстановите обязательные поля · ", "Restore the required fields · ") + missing.join(", ");
           return;
         }
+        const switched = values.text_language !== language; // the form was kept for its unsaved edits
+        values.text_language = language;
         assistant.settings = await api(root + "/prompts", values, "PUT");
+        if (switched) await prompts();
+        else assistant.edited = () => JSON.stringify(values) !== JSON.stringify(assistant.settings);
         note("prefsSaved");
       }, save);
     };
-    $("assistant-panel").replaceChildren(node("h2", t("assistant"), "section-head"), form);
+    $("assistant-panel").replaceChildren(node("h1", t("assistant")), form);
     show("assistant-panel");
   }
   function hidden(path, d) {
@@ -1083,48 +1175,6 @@ window.Workspace = (() => {
     const doc = selectedId ? (await api("/api/preflights/" + selectedId)).task.document : null;
     await applyScenario(id, doc);
   }
-  function audio(item) {
-    const a = item?.audio;
-    if (!a) {
-      $("call-transcript").append(info(tr("Запись недоступна.", "No recording available.")));
-      return;
-    }
-    const src = root + "/audio/" + encodeURIComponent(a.id);
-    const player = node("audio");
-    player.controls = true;
-    player.preload = "metadata";
-    player.src = src;
-    player.onerror = () => {
-      if (player.isConnected) note("audioError");
-    };
-    const download = node("a", tr("Скачать WAV", "Download WAV"), "download");
-    download.href = src + "?download=true";
-    download.download = "aidovox-" + a.id + ".wav";
-    const remove = button(
-      tr("Удалить запись", "Delete recording"),
-      async () => {
-        if (
-          await askConfirm(
-            tr("Удалить аудиозапись без возможности восстановления?", "Permanently delete this recording?"),
-            { ok: tr("Удалить", "Delete"), danger: true },
-          )
-        ) {
-          player.pause();
-          await api("/api/artifacts/" + a.id, undefined, "DELETE");
-          await loadHistory();
-        }
-      },
-      "danger",
-    );
-    const meta = [
-      item.title,
-      Math.ceil(a.size / 1024) + " KB",
-      a.expires_at
-        ? tr("Хранится до ", "Expires ") + new Date(a.expires_at * 1000).toLocaleString(language)
-        : ruleText(a),
-    ].filter(Boolean);
-    $("call-transcript").append(panel(t("recorded"), info(meta.join(" · ")), player, row(download, remove)));
-  }
   async function control(c, action, text = "") {
     await api(root + "/" + encodeURIComponent(c.key) + "/control", { action, text });
     await poll();
@@ -1141,12 +1191,65 @@ window.Workspace = (() => {
     show("live-panel");
     drawLive();
   }
+  function stateText(c) {
+    const alert = openAlert(c);
+    return (
+      (alert ? "⚠ " + alertText(alert.code) + " · " : "") +
+      (c.paused
+        ? tr("На паузе", "Paused")
+        : c.greeting_pending
+          ? tr("Слушаем, кто ответил", "Listening to who answered")
+          : c.line === "ivr"
+            ? tr("Проходим голосовое меню", "In a phone menu")
+            : c.line === "hold"
+              ? (c.hold_alert ? "⚠ " : "") + tr("Ждём на линии ", "On hold ") + fmt(c.hold_seconds)
+              : c.line === "survey"
+                ? tr("Опрос о качестве", "Satisfaction survey")
+                : tr("Идёт разговор", "On a call")) +
+      (c.outcome ? " · " + outcomeText(c.outcome) : "") +
+      " · " +
+      fmt(c.elapsed) +
+      (c.recording ? tr(" · Идёт запись", " · Recording") : "")
+    );
+  }
+  function callActions(c) {
+    const actions = node("div", null, "actions");
+    const mine = LiveAudio.listening && LiveAudio.key === c.key;
+    const [hear, speak, ...others] = [
+      button(mine ? tr("Не слушать", "Stop listening") : tr("Слушать", "Listen"), () =>
+        mine ? stopListening(c) : LiveAudio.listen(c.key, drawLive),
+      ),
+      button(
+        c.takeover ? tr("Вернуть боту", "Hand back to the assistant") : tr("Говорить самому", "Speak yourself"),
+        () => (c.takeover ? handBack(c) : takeOver(c)),
+        c.takeover ? "primary" : "",
+      ),
+      button(t(c.paused ? "supervisionResume" : "supervisionPause"), () =>
+        control(c, c.paused ? "resume" : "pause"),
+      ),
+      button(t("supervisionStop"), () => control(c, "stop"), "danger"),
+    ];
+    hear.prepend(icon("headphones"));
+    if (!c.takeover) speak.prepend(icon("mic"));
+    actions.append(hear, speak, ...others);
+    return actions;
+  }
+  // What the buttons and the alert depend on.
+  const callSignature = (c) =>
+    [c.key, c.paused, c.recording, c.takeover, LiveAudio.listening, LiveAudio.talking, language, openAlert(c)?.seq].join();
   function drawLive() {
+    if (viewId === "status-panel") {
+      // While an earlier call is chosen, the strip leads to the one in progress.
+      const past = window.LiveMonitor.draw(active, lastDial);
+      if (!past || !active.length) {
+        $("live-strip").hidden = true;
+        return;
+      }
+    }
     const c = active.find((x) => x.key === watchKey) || active[0];
     const live = viewId === "live-panel";
     $("live-strip").hidden = true;
     if (!c) {
-      $("hero").replaceChildren();
       $("live-strip").replaceChildren();
       if (live && !$("live-header").querySelector("p")) {
         $("live-header").replaceChildren(
@@ -1164,58 +1267,30 @@ window.Workspace = (() => {
       return;
     }
     const alert = openAlert(c);
-    const state =
-      (alert ? "⚠ " + alertText(alert.code) + " · " : "") +
-      (c.paused
-        ? tr("На паузе", "Paused")
-        : c.greeting_pending
-          ? tr("Слушаем, кто ответил", "Listening to who answered")
-          : c.line === "ivr"
-            ? tr("Проходим голосовое меню", "In a phone menu")
-            : c.line === "hold"
-              ? (c.hold_alert ? "⚠ " : "") + tr("Ждём на линии ", "On hold ") + fmt(c.hold_seconds)
-              : c.line === "survey"
-                ? tr("Опрос о качестве", "Satisfaction survey")
-                : tr("Идёт разговор", "On a call")) +
-      (c.outcome ? " · " + outcomeText(c.outcome) : "") +
-      " · " +
-      fmt(c.elapsed) +
-      (c.recording ? tr(" · Идёт запись", " · Recording") : "");
+    const state = stateText(c);
     const heading = c.title || tr("Телефонный звонок", "Phone call");
-    if ($("calls-heading").hidden && !live) {
+    if (!live) {
       $("live-strip").hidden = false;
       const strip = $("live-strip");
       if (strip.dataset.key !== c.key || !strip.firstChild) {
         strip.dataset.key = c.key;
-        strip.replaceChildren(button("", () => liveView(c.key), "return-live"));
+        const open = button("", () => (viewId === "status-panel" ? window.Diagnostics.choose("") : liveView(c.key)), "return-live");
+        open.append(node("span", null, "dot"), node("span"), node("strong"));
+        strip.replaceChildren(open);
       }
-      strip.firstChild.textContent = state + " · " + heading;
+      const [, text, action] = strip.firstChild.children;
+      text.textContent = state + " · " + heading;
+      action.textContent = t("open");
       return;
     }
-    const current = live ? $("live-header") : $("hero");
-    const signature = [c.key, c.paused, c.recording, c.takeover, LiveAudio.listening, LiveAudio.talking, language, live, alert?.seq].join();
+    const current = $("live-header");
+    const signature = callSignature(c);
     if (current.firstChild?.dataset.signature === signature)
       current.firstChild.querySelector("strong").textContent = "●  " + state;
     else {
       const hero = node("div", null, "live-hero");
       hero.dataset.signature = signature;
-      const actions = node("div", null, "actions");
-      if (!live) actions.append(button(tr("К разговору →", "Open call →"), () => liveView(c.key)));
-      const mine = LiveAudio.listening && LiveAudio.key === c.key;
-      actions.append(
-        button(mine ? tr("🎧 Не слушать", "🎧 Stop listening") : tr("🎧 Слушать", "🎧 Listen"), () =>
-          mine ? stopListening(c) : LiveAudio.listen(c.key, drawLive),
-        ),
-        button(
-          c.takeover ? tr("🤖 Вернуть боту", "🤖 Hand back to the assistant") : tr("🎙 Говорить самому", "🎙 Speak yourself"),
-          () => (c.takeover ? handBack(c) : takeOver(c)),
-          c.takeover ? "primary" : "",
-        ),
-        button(t(c.paused ? "supervisionResume" : "supervisionPause"), () =>
-          control(c, c.paused ? "resume" : "pause"),
-        ),
-        button(t("supervisionStop"), () => control(c, "stop"), "danger"),
-      );
+      const actions = callActions(c);
       hero.append(
         graphic.cloneNode(true),
         node("strong", "●  " + state),
@@ -1226,7 +1301,6 @@ window.Workspace = (() => {
       hero.append(actions);
       current.replaceChildren(hero);
     }
-    if (!live) return;
     $("send-tip").disabled = false;
     const text = $("live-text");
     // The translations themselves are part of the marker: a new target language replaces
@@ -1324,7 +1398,7 @@ window.Workspace = (() => {
     if (alert.note) box.append(node("p", alert.note));
     const actions = node("div", null, "actions");
     actions.append(
-      button(tr("🎙 Говорить самому", "🎙 Speak yourself"), () => takeOver(c), "primary"),
+      button(tr("Говорить самому", "Speak yourself"), () => takeOver(c), "primary"),
       button(tr("Понятно", "Got it"), () => {
         dismissedAlerts.set(c.key, alert.seq);
         drawLive();
@@ -1444,20 +1518,24 @@ window.Workspace = (() => {
   }
   setInterval(poll, 1000);
   let lastCalls = [],
-    lastTurns = [];
+    lastTurns = [],
+    pinned = []; // the replies of a finished call opened from its figures
   function trace(calls, turns) {
     lastCalls = calls;
     lastTurns = turns;
+    if (pinned.length) turns = [...turns.filter((r) => r.session !== pinned[0].session), ...pinned];
     const select = $("session-selector"),
       ids = [...new Set([...calls.map((c) => c.key), ...turns.map((r) => r.session)])];
     const key = ids.includes(watchKey) ? watchKey : ids[0];
+    const newest = (id) => turns.find((r) => r.session === id);
     if ([...select.options].map((o) => o.value).join() !== ids.join()) {
       select.replaceChildren();
       options(
         select,
         ids.map((id) => [
           id,
-          (calls.find((c) => c.key === id)?.title || tr("Сеанс", "Session")) + " · " + id.slice(0, 8),
+          (calls.find((c) => c.key === id)?.title || tr("Звонок", "Call")) +
+            (newest(id) ? " · " + window.Diagnostics.moment(newest(id)) : ""),
         ]),
         key,
       );
@@ -1487,86 +1565,57 @@ window.Workspace = (() => {
       grid.append(info(t("callMetricsEmpty")));
       return;
     }
-    const ms = tr(" мс", " ms");
-    const stages = (x) => [
-      x.stt_ms,
-      x.llm_ms,
-      x.tts_buffer_ms,
-      Math.max(0, x.segment_to_first_pcm_ms - x.stt_ms - x.llm_ms - x.tts_buffer_ms),
-    ];
-    const track = (x, i, scale) => {
-      const bar = node("div", null, "track");
-      stages(x).forEach((value, j) => {
-        const seg = node("span", null, "seg s" + j);
-        seg.style.width = (100 * value) / Math.max(1, scale) + "%";
-        if (i !== null && i !== j) seg.style.opacity = 0;
-        bar.append(seg);
-      });
-      return bar;
-    };
-    const names = [
-      tr("Распознавание", "Recognition"),
-      tr("Ответ модели", "Model response"),
-      tr("Буфер синтеза", "Speech buffer"),
-      tr("Остаток времени", "Remaining time"),
-    ];
-    const times = stages(r),
-      top = times.indexOf(Math.max(...times)),
-      main = panel(tr("Реплика № ", "Turn #") + r.turn + " · " + r.segment_to_first_pcm_ms + ms);
-    let offset = 0;
-    times.forEach((value, i) => {
-      const label = node("div", names[i]);
-      label.append(
-        node("small", r.profiles?.[["stt", "llm", "tts"][i]]?.model || ["STT", "LLM", "TTS", "PCM"][i]),
-      );
-      const time = node("div", value + ms, "numeric");
-      time.append(node("small", offset + "–" + (offset += value)));
-      const stage = node("div", null, "stage");
-      stage.append(label, track(r, i, r.segment_to_first_pcm_ms), time);
-      main.append(stage);
-    });
+    const { split, seconds, track, legend, isLong, NAMES, STAGES } = window.Diagnostics;
+    const times = split(r),
+      scale = Math.max(...list.map((x) => split(x).pause)),
+      main = panel(tr("Реплика № ", "Reply #") + r.turn);
+    const total = node("strong", seconds(times.pause), isLong(times.pause) ? "long" : "");
+    main.querySelector("h2")?.append(" · ", total);
+    for (const stage of STAGES) {
+      const line = node("div", null, "stage"),
+        label = node("div", NAMES[stage]()),
+        only = { ...Object.fromEntries(STAGES.map((name) => [name, 0])), [stage]: times[stage] };
+      if (r.profiles?.[stage]?.model) label.append(node("small", r.profiles[stage].model));
+      line.append(label, track(only, times.pause), node("strong", seconds(times[stage])));
+      main.append(line);
+    }
     main.append(
-      node("p", tr("Дольше всего · ", "Longest stage · ") + names[top] + " · " + times[top] + ms, "notice"),
       info(
         tr(
-          "От готового сегмента речи до первого кадра PCM на отправку. Остаток рассчитан по разнице. Доставка по сети не входит.",
-          "From completed speech segment to first outgoing PCM frame. Residual time is calculated. Network delivery excluded.",
+          "Время от последнего слова собеседника до первого звука ответа. Передача по сети не входит.",
+          "Time from the other side's last word to the first sound of the reply, without network delivery.",
         ),
       ),
     );
-    const totals = list.map((x) => x.segment_to_first_pcm_ms).sort((a, b) => a - b),
-      mid = totals.length >> 1;
-    const history = panel(tr("Реплики", "Turns")),
+    const history = panel(tr("Реплики звонка", "Replies in this call"), legend()),
       buttons = node("div", null, "turns");
     list.forEach((x) => {
       const b = button(
         "",
         () => {
           watchKey = key;
-          selected = x.turn;
+          selected = x === list[0] ? "" : x.turn; // the latest one keeps following the call
           trace(calls, turns);
         },
         x === r ? "turn chosen" : "turn",
       );
       b.append(
         node("span", "№ " + x.turn),
-        track(x, null, totals.at(-1)),
-        node("strong", x.segment_to_first_pcm_ms + ms),
+        track(split(x), scale),
+        node("strong", seconds(split(x).pause), isLong(split(x).pause) ? "long" : ""),
       );
       buttons.append(b);
     });
-    history.append(
-      buttons,
-      info(tr("Медиана", "Median") + " · " + (totals[mid] + totals[(totals.length - 1) >> 1]) / 2 + ms),
-      info(tr("Максимум", "Maximum") + " · " + totals.at(-1) + ms),
-    );
-    grid.append(main, history);
+    history.append(buttons);
+    grid.append(history, main);
     const match = active.find((c) => c.key === key)?.messages;
-    const audio = panel(tr("Аудио и детектор речи", "Audio and VAD"));
+    const audio = panel(tr("Звук", "Audio"));
     for (const [name, value] of [
-      ["VAD", r.vad_silence_target_ms + ms + " · " + r.vad_rms_threshold + " RMS"],
-      ["Hz", r.output_rate_hz],
-      [tr("Вход / ответ", "Input / output"), r.utterance_audio_ms + ms + " / " + r.reply_audio_ms + ms],
+      [tr("Фраза собеседника", "The other side's phrase"), seconds(r.utterance_audio_ms)],
+      [tr("Ответ помощника", "The assistant's reply"), seconds(r.reply_audio_ms)],
+      [tr("Тишина, после которой фраза закончена", "Silence that ends a phrase"), seconds(r.vad_silence_target_ms)],
+      [tr("Порог громкости речи", "Speech loudness threshold"), r.vad_rms_threshold],
+      [tr("Частота звука ответа", "Reply sample rate"), r.output_rate_hz / 1000 + tr(" кГц", " kHz")],
     ])
       summaryLine(audio, name, value);
     const transcript = panel(
@@ -1591,10 +1640,17 @@ window.Workspace = (() => {
     $("freeze").textContent = frozen ? t("supervisionResume") : t("freeze");
     if (!frozen) refreshCallMetrics();
   };
-  $("follow").onclick = () => {
-    selected = "";
+  async function openTurn(session, turn) {
+    show("monitor-panel");
+    watchKey = session;
+    selected = turn;
+    if (!active.some((call) => call.key === session)) {
+      const found = await api(root + "/timings/" + encodeURIComponent(session));
+      if (watchKey !== session || viewId !== "monitor-panel") return;
+      pinned = found;
+    }
     trace(lastCalls, lastTurns);
-  };
+  }
   function icon(name) {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 24 24");
@@ -1623,7 +1679,31 @@ window.Workspace = (() => {
     plus: '<path d="M5 12h14" />\n  <path d="M12 5v14" />',
     "phone-outgoing":
       '<path d="m16 8 6-6" />\n  <path d="M22 8V2h-6" />\n  <path d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384" />',
+    house: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />',
+    calendar: '<path d="M8 2v4M16 2v4M3 10h18" /><rect width="18" height="18" x="3" y="4" rx="2" />',
+    tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z" /><circle cx="7.5" cy="7.5" r=".5" fill="currentColor" />',
+    package: '<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z" /><path d="M12 22V12M3.29 7 12 12l8.71-5M7.5 4.27l9 5.15" />',
+    wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z" />',
+    ban: '<circle cx="12" cy="12" r="10" /><path d="m4.9 4.9 14.2 14.2" />',
+    redo: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" />',
+    pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" />',
     "chevron-right": '<path d="m9 18 6-6-6-6" />',
+    "chevron-left": '<path d="m15 18-6-6 6-6" />',
+    cpu: '<rect width="16" height="16" x="4" y="4" rx="2" /><rect width="6" height="6" x="9" y="9" rx="1" /><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2" />',
+    dollar: '<circle cx="12" cy="12" r="10" /><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8" /><path d="M12 18V6" />',
+    headphones: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3" />',
+    mic: '<path d="M12 19v3" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><rect x="9" y="2" width="6" height="13" rx="3" />',
+    message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />',
+    database: '<ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M3 5v14a9 3 0 0 0 18 0V5" /><path d="M3 12a9 3 0 0 0 18 0" />',
+    "list-checks": '<path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8" />',
+    plug: '<path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />',
+    dots: '<circle cx="12" cy="5" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="12" cy="19" r="1" />',
+    copy: '<rect width="14" height="14" x="8" y="8" rx="2" /><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2" />',
+    external: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />',
+    grip: '<circle cx="9" cy="5" r="1" /><circle cx="9" cy="12" r="1" /><circle cx="9" cy="19" r="1" /><circle cx="15" cy="5" r="1" /><circle cx="15" cy="12" r="1" /><circle cx="15" cy="19" r="1" />',
+    clock: '<circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" />',
+    trash: '<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M10 11v6M14 11v6" />',
+    info: '<circle cx="12" cy="12" r="10" /><path d="M12 16v-4M12 8h.01" />',
   };
   function wave() {
     const svg = icon("activity");
@@ -1662,43 +1742,82 @@ window.Workspace = (() => {
   messages.en.audioError = "Playback failed. Refresh history.";
   // Agents (MCP): keys, connection snippets, command journal, and dial requests from agents.
   const AGENT_SCOPES = [
-    ["tasks:read", "Читать сценарии, людей (без значений), линии", "Read tasks, people (no values), lines"],
-    ["tasks:write", "Создавать и менять черновики, проверки", "Create and edit drafts and reviews"],
-    ["calls:start", "Просить человека позвонить", "Ask the human to place a call"],
-    ["calls:control", "Подсказки и экстренная остановка звонка", "Coach and emergency stop"],
-    ["reports:read", "Статус, расшифровка и итог звонка", "Call status, transcript and result"],
+    ["tasks:read", "видеть сценарии, линии и список людей без их данных", "see scenarios, lines and the list of people without their data"],
+    ["tasks:write", "готовить черновики сценариев", "prepare scenario drafts"],
+    ["calls:start", "просить вас позвонить", "ask you to place a call"],
+    ["calls:control", "подсказывать в разговоре и останавливать звонок", "coach during a call and stop it"],
+    ["reports:read", "читать расшифровку и итог звонка", "read the transcript and the result"],
   ];
+  // Names for the log; polling and claiming calls keep their technical names.
+  const AGENT_TOOLS = {
+    get_call_brief: ["Прочитал инструкцию", "Read the brief"],
+    get_readiness: ["Проверил готовность к звонкам", "Checked readiness for calls"],
+    list_phone_lines: ["Посмотрел линии", "Looked at the lines"],
+    list_people_and_data: ["Посмотрел список людей", "Looked at the list of people"],
+    list_call_tasks: ["Посмотрел сценарии", "Looked at the scenarios"],
+    get_call_task: ["Открыл сценарий", "Opened a scenario"],
+    list_call_cases: ["Посмотрел типовые звонки", "Looked at the call types"],
+    draft_call_from_case: ["Подготовил сценарий", "Prepared a scenario"],
+    draft_call_task: ["Подготовил сценарий", "Prepared a scenario"],
+    create_call_task: ["Создал сценарий", "Created a scenario"],
+    update_call_task: ["Изменил сценарий", "Changed a scenario"],
+    validate_call_task: ["Проверил сценарий", "Checked a scenario"],
+    get_preflight: ["Открыл проверку перед звонком", "Opened the review before a call"],
+    request_dial: ["Попросил позвонить", "Asked to place a call"],
+    get_dial_request: ["Узнал ответ на просьбу", "Checked the answer to the request"],
+    start_call: ["Начал звонок", "Started a call"],
+    get_call_status: ["Посмотрел ход звонка", "Checked the call"],
+    coach_call: ["Подсказал в разговоре", "Coached the call"],
+    hangup_call: ["Остановил звонок", "Stopped the call"],
+    get_call_result: ["Прочитал итог звонка", "Read the call result"],
+  };
   const MCP_PACKAGE = "git+https://github.com/itwormz/aidovox";
   function coreOrigin() {
     const loopback = /^(127\.|\[::1\]|localhost)/.test(location.hostname);
     return loopback ? location.origin.replace("localhost", "127.0.0.1") : "http://127.0.0.1:" + (location.port || "4185");
   }
-  function snippet(title, text) {
-    const pre = node("pre", text, "snippet");
-    const copy = button(tr("Копировать", "Copy"), async () => {
+  function snippet(text) {
+    const copy = keyAction("copy", tr("Копировать", "Copy"), async () => {
       await navigator.clipboard.writeText(text);
       note("copied");
-    }, "btn-compact");
+    });
     const box = node("div", null, "snippet-box");
-    box.append(node("strong", title), pre, copy);
+    box.append(node("pre", text, "snippet"), copy);
     return box;
   }
-  function connectionSnippets(token) {
+  function step(number, title, ...content) {
+    const body = node("div"), box = node("div", null, "connect-step");
+    body.append(node("strong", title), ...content);
+    box.append(node("span", number, "tile tone-accent"), body);
+    return box;
+  }
+  function connectionSteps(token) {
     const url = coreOrigin(),
-      keyFile = "~/.config/aidovox/mcp.key";
-    const save = token
-      ? `mkdir -p ~/.config/aidovox && (umask 077; printf '%s' '${token}' > ${keyFile})`
-      : `mkdir -p ~/.config/aidovox && (umask 077; printf '%s' '<token>' > ${keyFile})`;
+      keyFile = "~/.config/aidovox/mcp.key",
+      place = node("div"),
+      chips = node("div", null, "chips");
+    const clients = {
+      "Claude Code": `claude mcp add aidovox \\\n  -e AIDOVOX_MCP_CORE_URL=${url} \\\n  -e AIDOVOX_MCP_KEY_FILE=${keyFile} \\\n  -- uvx --from ${MCP_PACKAGE} aidovox-mcp`,
+      Codex: `[mcp_servers.aidovox]\ncommand = "uvx"\nargs = ["--from", "${MCP_PACKAGE}", "aidovox-mcp"]\nenv = { AIDOVOX_MCP_CORE_URL = "${url}", AIDOVOX_MCP_KEY_FILE = "${keyFile}" }`,
+    };
+    const choose = (name) => {
+      for (const chip of chips.children) chip.setAttribute("aria-pressed", String(chip.textContent === name));
+      place.replaceChildren(
+        info(name === "Codex" ? tr("Добавьте в файл ~/.codex/config.toml:", "Add to ~/.codex/config.toml:") : tr("Выполните в терминале:", "Run in a terminal:")),
+        snippet(clients[name]),
+      );
+    };
+    for (const name of Object.keys(clients)) chips.append(button(name, () => choose(name), "chip"));
+    choose("Claude Code");
     return [
-      snippet(tr("1. Сохраните токен в приватный файл", "1. Save the token to a private file"), save),
-      snippet(
-        "2. Claude Code",
-        `claude mcp add aidovox \\\n  -e AIDOVOX_MCP_CORE_URL=${url} \\\n  -e AIDOVOX_MCP_KEY_FILE=~/.config/aidovox/mcp.key \\\n  -- uvx --from ${MCP_PACKAGE} aidovox-mcp`,
+      step(
+        "1",
+        tr("Сохраните ключ на компьютере с агентом", "Save the key on the agent's computer"),
+        info(tr("Команда положит ключ в файл, который видите только вы.", "The command puts the key in a file only you can read.")),
+        snippet(`mkdir -p ~/.config/aidovox && (umask 077; printf '%s' '${token || tr("<ваш ключ>", "<your key>")}' > ${keyFile})`),
       ),
-      snippet(
-        "2. Codex · ~/.codex/config.toml",
-        `[mcp_servers.aidovox]\ncommand = "uvx"\nargs = ["--from", "${MCP_PACKAGE}", "aidovox-mcp"]\nenv = { AIDOVOX_MCP_CORE_URL = "${url}", AIDOVOX_MCP_KEY_FILE = "~/.config/aidovox/mcp.key" }`,
-      ),
+      step("2", tr("Добавьте AidoVox в агента", "Add AidoVox to the agent"), chips, place),
+      step("3", tr("Попросите агента подготовить звонок", "Ask the agent to prepare a call"), info(tr("Запрос появится здесь, и вы решите, звонить ли.", "The request appears here, and you decide whether to call."))),
     ];
   }
   const when = (value) => (value ? new Date(typeof value === "number" ? value * 1000 : value).toLocaleString(language, { dateStyle: "medium", timeStyle: "short" }) : "—");
@@ -1714,38 +1833,31 @@ window.Workspace = (() => {
     if (!key.expires_at) return null;
     return Math.max(1, Math.round((Date.parse(key.expires_at) - Date.parse(key.created_at)) / DAY));
   }
-  function keyCard(key, actions) {
-    const [, label, tone] = keyState(key);
-    const card = node("div", null, "key-card");
-    const meta = node("div");
-    const head = node("div", null, "key-head");
-    head.append(node("strong", key.name), node("span", label, "pill " + tone));
-    meta.append(
-      head,
-      node(
-        "small",
-        [
-          `av_${key.prefix}_…`,
-          tr("создан ", "created ") + when(key.created_at),
-          key.last_used_at ? tr("использован ", "used ") + when(key.last_used_at) : tr("не использовался", "never used"),
-          key.revoked_at
-            ? tr("отозван ", "revoked ") + when(key.revoked_at)
-            : key.expires_at
-              ? tr("до ", "until ") + when(key.expires_at)
-              : tr("бессрочно", "no expiry"),
-        ].join(" · "),
-      ),
-    );
-    const scopes = node("div", null, "key-scopes");
-    for (const scope of key.scopes) scopes.append(node("span", scope, "badge"));
-    meta.append(scopes);
-    card.append(meta);
-    if (actions.length) {
-      const box = node("div", null, "key-actions");
-      box.append(...actions);
-      card.append(box);
-    }
-    return card;
+  const day = (value) => new Date(value).toLocaleDateString(language, { day: "numeric", month: "long", year: "numeric" });
+  function keyRow(key, ...actions) {
+    const [state, label, tone] = keyState(key);
+    const working = ["active", "soon"].includes(state);
+    const tile = node("span", null, "tile tone-" + (state === "soon" ? "warn" : "violet"));
+    tile.append(icon("plug"));
+    const head = node("div", null, "agent-name"), text = node("div"), line = node("div", null, "agent-row");
+    head.append(node("strong", key.name), node("span", label, "badge " + (working ? tone : "")));
+    const known = AGENT_SCOPES.filter(([scope]) => key.scopes.includes(scope));
+    const rights = known.length === AGENT_SCOPES.length ? tr("Все права", "All rights") : tr("Может ", "May ") + known.map(([, ru, en]) => tr(ru, en)).join(", ");
+    const facts = [
+      key.last_used_at ? tr("Последний раз ", "Last used ") + day(key.last_used_at) : tr("Ещё не использовался", "Not used yet"),
+      key.revoked_at ? tr("отозван ", "revoked ") + day(key.revoked_at) : key.expires_at ? tr("действует до ", "valid until ") + day(key.expires_at) : tr("без срока", "no expiry"),
+    ];
+    text.append(head, node("p", facts.join(" · "), "muted"));
+    if (working) text.append(node("p", rights, "muted"));
+    line.append(tile, text, ...actions);
+    return line;
+  }
+  function keyAction(name, label, action) {
+    const item = button("", action, "icon-button");
+    item.replaceChildren(icon(name));
+    item.setAttribute("aria-label", label);
+    item.title = label;
+    return item;
   }
   async function agents(created, showForm = false) {
     const [keys, journal] = await Promise.all([api("/auth/admin/api-keys"), api("/api/agents/commands")]);
@@ -1753,15 +1865,16 @@ window.Workspace = (() => {
     const stale = keys.filter((k) => !usable.includes(k));
     const createButton = button(tr("Создать ключ", "Create key"), () => {
       form.hidden = false;
+      createButton.hidden = true;
       name.focus();
     }, "primary");
     const header = node("div", null, "spread");
-    header.append(node("h2", t("agents"), "section-head"), createButton);
+    header.append(node("h1", t("agents")), createButton);
     const intro = node(
       "p",
       tr(
-        "Ключи доступа для AI-агентов (Claude Code, Codex и других MCP-клиентов). Агент готовит сценарий и просит позвонить, а звонок подтверждаете вы: набрать номер, подтвердить запись или одобрить действие сам он не может.",
-        "Access keys for AI agents (Claude Code, Codex and other MCP clients). The agent prepares the scenario and asks to call; you confirm the call. It cannot dial, confirm recording or approve actions by itself.",
+        "Claude Code, Codex или другой агент может подготовить звонок за вас. Набрать номер без вашего согласия он не сможет.",
+        "Claude Code, Codex or another agent can prepare a call for you. It cannot dial without your consent.",
       ),
       "muted",
     );
@@ -1773,13 +1886,13 @@ window.Workspace = (() => {
           node(
             "p",
             tr(
-              "Токен показывается один раз. Скопируйте его сейчас, после обновления страницы он будет недоступен.",
-              "The token is shown once. Copy it now; it is not available after you leave this page.",
+              "Ключ показывается один раз. Скопируйте его сейчас.",
+              "The key is shown once. Copy it now.",
             ),
             "notice",
           ),
-          snippet(tr("Токен", "Token"), created.token),
-          ...connectionSnippets(created.token),
+          snippet(created.token),
+          ...connectionSteps(created.token),
         ),
       );
     }
@@ -1801,22 +1914,29 @@ window.Workspace = (() => {
       ],
       "90",
     );
-    const scopes = node("div", null, "check-row scope-list");
-    scopes.append(info(tr("Права", "Scopes")));
+    const scopes = node("div", null, "scope-list");
+    scopes.append(node("strong", tr("Что можно агенту", "What the agent may do")));
     for (const [scope, ru, en] of AGENT_SCOPES) {
       const label = node("label", null, "check"),
         input = node("input");
       input.type = "checkbox";
       input.value = scope;
       input.checked = true;
-      label.append(input, `${tr(ru, en)} · ${scope}`);
+      const words = tr(ru, en);
+      label.append(input, words[0].toUpperCase() + words.slice(1));
       scopes.append(label);
     }
-    grid.append(scopes);
     const save = node("button", tr("Создать ключ", "Create key"), "primary");
-    const actions = [save];
-    if (usable.length) actions.push(button(tr("Отмена", "Cancel"), () => (form.hidden = true)));
-    form.append(grid, row(...actions));
+    const buttons = actions(save);
+    if (usable.length)
+      buttons.prepend(
+        button(tr("Отмена", "Cancel"), () => {
+          form.hidden = true;
+          createButton.hidden = false;
+        }),
+      );
+    createButton.hidden = !form.hidden;
+    form.append(grid, scopes, buttons);
     form.onsubmit = (e) => {
       e.preventDefault();
       run(async () => {
@@ -1828,61 +1948,53 @@ window.Workspace = (() => {
       }, save);
     };
     parts.push(form);
-    const list = panel(tr("Ключи", "Keys") + (usable.length ? " · " + usable.length : ""));
-    if (!usable.length) list.append(info(tr("Активных ключей нет. Создайте ключ, чтобы подключить агента.", "No active keys. Create one to connect an agent.")));
+    const list = panel(tr("Ключи", "Keys"));
+    if (!usable.length) list.append(info(tr("Ключей пока нет. Создайте первый, чтобы подключить агента.", "No keys yet. Create one to connect an agent.")));
     for (const key of usable)
       list.append(
-        keyCard(key, [
-          button(
-            tr("Перевыпустить", "Rotate"),
-            async () => {
-              const ask = tr("Для «", "A new token for “") + key.name + tr("» будет выпущен новый токен. Старый сразу перестанет работать — обновите его у агента.", "” will be issued. The old one stops working at once; update it in the agent.");
-              if (!(await askConfirm(ask, { title: tr("Перевыпустить ключ?", "Rotate key?"), ok: tr("Перевыпустить", "Rotate") }))) return;
-              const payload = { name: key.name, scopes: key.scopes };
-              const days = keyDays(key);
-              if (days) payload.expires_in_days = days;
-              const fresh = await api("/auth/admin/api-keys", payload);
-              await api("/auth/admin/api-keys/" + key.id, null, "DELETE");
-              await agents(fresh);
-            },
-            "btn-compact",
-          ),
-          button(
-            tr("Отозвать", "Revoke"),
-            async () => {
-              const ask = tr("Агент с ключом «", "The agent using “") + key.name + tr("» сразу потеряет доступ.", "” loses access immediately.");
-              if (!(await askConfirm(ask, { title: tr("Отозвать ключ?", "Revoke key?"), ok: tr("Отозвать", "Revoke"), danger: true }))) return;
-              await api("/auth/admin/api-keys/" + key.id, null, "DELETE");
-              await agents();
-            },
-            "btn-compact danger",
-          ),
-        ]),
+        keyRow(
+          key,
+          keyAction("redo", tr("Заменить ключ: ", "Replace key: ") + key.name, async () => {
+            const ask = tr("Для «", "A new key for “") + key.name + tr("» будет выпущен новый ключ. Старый сразу перестанет работать, его нужно заменить у агента.", "” will be issued. The old one stops working at once; replace it in the agent.");
+            if (!(await askConfirm(ask, { title: tr("Заменить ключ?", "Replace key?"), ok: tr("Заменить", "Replace") }))) return;
+            const payload = { name: key.name, scopes: key.scopes };
+            const days = keyDays(key);
+            if (days) payload.expires_in_days = days;
+            const fresh = await api("/auth/admin/api-keys", payload);
+            await api("/auth/admin/api-keys/" + key.id, null, "DELETE");
+            await agents(fresh);
+          }),
+          keyAction("trash", tr("Отозвать ключ: ", "Revoke key: ") + key.name, async () => {
+            const ask = tr("Агент с ключом «", "The agent using “") + key.name + tr("» сразу потеряет доступ.", "” loses access immediately.");
+            if (!(await askConfirm(ask, { title: tr("Отозвать ключ?", "Revoke key?"), ok: tr("Отозвать", "Revoke"), danger: true }))) return;
+            await api("/auth/admin/api-keys/" + key.id, null, "DELETE");
+            await agents();
+          }),
+        ),
       );
     if (stale.length) {
-      const old = details(tr("Отозванные и истёкшие · ", "Revoked and expired · ") + stale.length);
+      const old = details(tr("Отозванные и истёкшие: ", "Revoked and expired: ") + stale.length, ...stale.map((key) => keyRow(key)));
       old.classList.add("more");
-      for (const key of stale) old.append(keyCard(key, []));
       list.append(old);
     }
     parts.push(list);
     if (!created) {
-      const how = details(tr("Как подключить агента", "How to connect an agent"), ...connectionSnippets());
-      how.classList.add("card", "pane", "how-to");
+      const how = details(tr("Как подключить агента", "How to connect an agent"), ...connectionSteps());
+      how.className = "card pane";
       how.open = !usable.length;
       parts.push(how);
     }
-    const log = panel(tr("Журнал команд агентов", "Agent command log"));
-    if (!journal.commands.length) log.append(info(tr("Команд пока не было.", "No commands yet.")));
-    for (const c of journal.commands) {
-      const line = node("div", null, "status-line");
-      line.append(
-        node("span", `${when(c.created_at)} · ${c.key_name || "—"} · ${c.tool}`),
-        node("span", c.outcome, "pill " + (c.outcome === "ok" ? "ok" : "warn")),
-      );
-      log.append(line);
+    if (journal.commands.length) {
+      const log = panel(tr("Что делали агенты", "What agents did"));
+      for (const c of journal.commands) {
+        const line = node("div", null, "log-row"), text = node("div", null, "call-name");
+        text.append(node("span", AGENT_TOOLS[c.tool] ? tr(...AGENT_TOOLS[c.tool]) : c.tool), node("small", c.key_name || "—"));
+        line.append(text, node("span", when(c.created_at), "call-time"), node("span", c.outcome === "ok" ? tr("Готово", "Done") : tr("Отказ", "Refused"), "badge " + (c.outcome === "ok" ? "ok" : "warn")));
+        line.title = c.outcome;
+        log.append(line);
+      }
+      parts.push(log);
     }
-    parts.push(log);
     $("agents-panel").replaceChildren(...parts);
     show("agents-panel");
   }
@@ -1922,14 +2034,16 @@ window.Workspace = (() => {
   translate();
   document.querySelectorAll("[data-i18n]").forEach((e) => (e.textContent = t(e.dataset.i18n)));
   function routeName(id) {
-    if (id === "home-panel") return tab === "drafts" ? "drafts" : "calls";
-    if (id === "live-panel") return "calls";
+    if (id === "home-panel" || id === "live-panel") return "home";
+    if (id === "queue-panel") return tab;
     if (id === "setup-panel") return "wizard";
-    if (["storage-panel", "assistant-panel", "agents-panel", "about-panel", "monitor-panel"].includes(id)) return id.replace("-panel", "");
+    if (["storage-panel", "assistant-panel", "agents-panel", "about-panel", "monitor-panel", "balances-panel"].includes(id)) return id.replace("-panel", "");
     return null;
   }
   return {
+    ui: { tr, node, button, icon, panel, info, row, actions, fmt, langs },
     home,
+    queue,
     wizard,
     routeName,
     view,
@@ -1941,7 +2055,17 @@ window.Workspace = (() => {
     review,
     trace,
     translate,
-    audio,
+    promptLanguage,
+    openTurn,
+    live: {
+      draw: drawLive,
+      state: stateText,
+      actions: callActions,
+      signature: callSignature,
+      alert: (c) => openAlert(c) && alertBox(c, openAlert(c)),
+      control,
+      open: liveView,
+    },
     selectSnapshot,
     get frozen() {
       return frozen;

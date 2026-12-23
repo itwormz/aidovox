@@ -47,6 +47,7 @@ from .audiosocket import (
     pcm_frames,
     resample_pcm16,
 )
+from .issues import IssueLog
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +143,7 @@ class SpeechSegmenter:
         self.padding_frames = max(0, padding_ms // FRAME_MS)
         self._pending = array("h")
         self._buffer = array("h")
+        self.ended_silence_ms = 0  # silence that ended the latest phrase
         self._silence = 0
         self._active = False
 
@@ -196,6 +198,7 @@ class SpeechSegmenter:
 
     def _close(self) -> array | None:
         utterance = self._buffer
+        self.ended_silence_ms = self.silence_ms
         self._buffer = array("h")
         self._active = False
         self._silence = 0
@@ -305,6 +308,8 @@ class ReplySpeech:
     error: Exception | None = None
     audible: bool = False  # its first sound is on the way to the other side
     dropped: bool = False  # they went on talking before that sound
+    sounded: bool = False  # its first frame was handed off for playback
+    when_heard: Callable[[], None] | None = None
     settled: threading.Event = field(default_factory=threading.Event)
 
     def begin(self, continuing: bool) -> bool:
@@ -312,6 +317,18 @@ class ReplySpeech:
         self.audible, self.dropped = not continuing, continuing
         self.settled.set()
         return self.audible
+
+    def note_sound(self) -> None:
+        self.sounded = True
+        if self.when_heard is not None:
+            self.when_heard()
+
+    def tell_when_heard(self, tell: Callable[[], None]) -> None:
+        """Call ``tell`` once any of the reply plays: now, with its first frame, or never."""
+        if self.sounded:
+            tell()
+        else:
+            self.when_heard = tell
 
     def went_ahead(self) -> bool:
         """Wait for the first sound; False if the reply was dropped instead."""
@@ -341,6 +358,7 @@ class ReplySpeech:
                     epoch=self.epoch,
                     end_call=lambda: self.end_call,
                     begin=lambda: self.begin(continuing()),
+                    on_sound=self.note_sound,
                 )
             except Exception as error:  # noqa: BLE001 - raised again in the turn's thread
                 self.error = error
@@ -536,6 +554,8 @@ class CallRuntime:
         self.result: dict[str, object] = {}
         # Operator alerts in order; ``alert`` is the latest with its note and call time.
         self.alerts: list[str] = []
+        self._pauses: list[int] = []  # ms before each reply, as the other side hears it
+        self.issues = IssueLog()
         self.alert: dict[str, object] | None = None
         # Live supervision: listeners get tagged 20 ms frames, 0 = other side, 1 = our side.
         self.listeners: set[asyncio.Queue[bytes | None]] = set()
@@ -644,6 +664,10 @@ class CallRuntime:
     def next_turn(self) -> int:
         return self._turn_index + 1
 
+    def note_issue(self, kind: str) -> None:
+        """Record a problem that concerns the reply being prepared."""
+        self.issues.add(kind, self.next_turn)
+
     def view_prompt(self) -> str:
         return self._prompt(self.language) if self._prompt else ""
 
@@ -726,6 +750,7 @@ class CallRuntime:
                 self._operator_carry = b""
                 self._epoch += 1
                 self.takeover = True
+                self.issues.add("takeover", self._turn_index)
                 self._outgoing.clear()
                 self._pending_metrics = None
                 # The assistant's plans end here: no hang-up after its goodbye, no more keys.
@@ -838,6 +863,11 @@ class CallRuntime:
             self.hold_since = self.clock()
 
     @property
+    def with_person(self) -> bool:
+        """True unless a menu, hold music or a recording is known to be on the line."""
+        return self.line in ("", "person")
+
+    @property
     def hold_seconds(self) -> int:
         return int(self.clock() - self.hold_since) if self.hold_since is not None else 0
 
@@ -912,6 +942,7 @@ class CallRuntime:
             "outcome": self.outcome,
             "result": self.result,
             "alert": self.alert,
+            "issues": list(self.issues.items),
             "listeners": len(self.listeners),
             "takeover": self.takeover,
             "live_text": self.live_text,
@@ -968,6 +999,8 @@ class CallRuntime:
             "alerts": list(self.alerts),
             "seconds": int(ended - self._started) if self._started is not None else 0,
             "turns": sum(turn.get("role") == "user" for turn in self.turns),
+            "language": self.language,
+            "pause_ms": round(sum(self._pauses) / len(self._pauses)) if self._pauses else None,
         }
 
     def _speech_ms(self, pcm_8k: bytes) -> float:
@@ -1083,8 +1116,13 @@ class CallRuntime:
             metrics = self._pending_metrics
             if frame is not None:
                 self._echo_until = self.clock() + 0.2
-                if metrics is not None:
-                    metrics.setdefault("first_pcm", self.clock())
+                if metrics is not None and "first_pcm" not in metrics:
+                    if metrics["frames_ahead"]:
+                        metrics["frames_ahead"] -= 1  # still the phrase before the reply
+                    else:
+                        metrics["first_pcm"] = self.clock()
+                        metrics.pop("frames_ahead")
+                        metrics.pop("on_sound")()
             elif self._ending:
                 self.finished = True
             if metrics is not None and {"first_pcm", "reply_audio_ms"} <= metrics.keys():
@@ -1094,6 +1132,7 @@ class CallRuntime:
         if session_id is not None and metrics is not None:
             first, started = metrics.pop("first_pcm"), metrics.pop("started")
             metrics["segment_to_first_pcm_ms"] = round((first - started) * 1000)
+            self._pauses.append(self.issues.answered(metrics))
             record = {
                 "session": session_id,
                 "timestamp": time.time(),
@@ -1154,6 +1193,7 @@ class CallRuntime:
     def _raise_alert(self, code: str, note: str) -> None:
         """Ask the operator to step in (hold the lock)."""
         self.alerts.append(code)
+        self.issues.add(code, self._turn_index + 1)
         self.alert = {
             "code": code,
             "note": note,
@@ -1253,6 +1293,8 @@ class CallRuntime:
         if self.barge_in:
             with self._lock:
                 self._outgoing.clear()  # barge-in: drop queued playback
+                if self._pending_metrics and "first_pcm" not in self._pending_metrics:
+                    self._pending_metrics = None  # none of that reply was heard
         self._stage = "stt"
         epoch = self._epoch
         started = self.clock()
@@ -1266,16 +1308,21 @@ class CallRuntime:
             user = {"role": "user", "text": text, "turn": number}
             self.turns.append(user)
         else:
+            if utterance and self.with_person:
+                self.issues.add("unheard", number)
             return
         self._queue_translation(len(self.turns) - 1)
         self.last_utterance_ms = round(len(utterance) * 1000 / self.sample_rate)
         self._stage = "llm"
+        target = self.segmenter.silence_frames * FRAME_MS
         metrics = {
             "turn": number,
             "started": started,
             "stt_ms": round((transcribed - started) * 1000),
             "utterance_audio_ms": round(len(utterance) * 1000 / self.sample_rate),
-            "vad_silence_target_ms": self.segmenter.silence_frames * FRAME_MS,
+            "vad_silence_target_ms": target,
+            # A phrase cut at its longest length ends without silence.
+            "silence_ms": self.segmenter.ended_silence_ms if utterance else target,
             "vad_rms_threshold": self.segmenter.speech_rms,
         }
         speech = self._speech = ReplySpeech(epoch, self.clock(), dict(metrics))
@@ -1301,6 +1348,8 @@ class CallRuntime:
             if spoken.held_back:
                 self._unfinished = user
                 self._held_replies += 1
+                if self._held_replies == 1:
+                    self.issues.add("hurried", number)
                 return
             self._held_replies = 0
             if self._overtaken(epoch):
@@ -1317,6 +1366,8 @@ class CallRuntime:
                 # The assistant talks to someone, so the hold is over even if the model did
                 # not say so; otherwise their speech would be skipped as hold music.
                 self.set_line("person")
+            if self.with_person:
+                self.issues.heard(user["text"], number)
             if spoken.result:
                 self.result.update(spoken.result)
             changed = outcome and outcome != self.outcome
@@ -1375,6 +1426,7 @@ class CallRuntime:
                 epoch=epoch,
                 end_call=lambda: spoken.end_call,
                 metrics={**metrics, "end_call": spoken.end_call},
+                on_sound=speech.note_sound,
             )
         except Exception:
             with self._lock:
@@ -1382,6 +1434,10 @@ class CallRuntime:
                     self._ending = True  # hang up even if the goodbye could not be spoken
                     self.end_reason = self.end_reason or "assistant"
             raise
+        finally:
+            if self.with_person:
+                with self._lock:
+                    speech.tell_when_heard(lambda: self.issues.said(answer, number))
 
     def _speak(
         self,
@@ -1391,11 +1447,13 @@ class CallRuntime:
         epoch: int | None = None,
         end_call: Callable[[], bool] = lambda: False,
         begin: Callable[[], bool] = lambda: True,
+        on_sound: Callable[[], None] = lambda: None,
     ) -> None:
         """Queue the speech while it is still being synthesized, so it starts sooner.
 
         The text may come in parts while it is written; ``end_call`` is asked at the end.
-        ``begin`` is asked before the first sound and may still cancel the speech.
+        ``begin`` is asked before the first sound and may still cancel the speech;
+        ``on_sound`` is told with the first frame played, so never for a discarded reply.
         """
         synth_started = self.clock()
         parts = (text,) if isinstance(text, str) else text
@@ -1421,7 +1479,8 @@ class CallRuntime:
                 if not silenced and frames:
                     if record is None and metrics is not None:
                         waited = round((self.clock() - synth_started) * 1000)
-                        record = {**metrics, "tts_buffer_ms": waited}
+                        record = {**metrics, "tts_buffer_ms": waited, "on_sound": on_sound}
+                        record["frames_ahead"] = len(self._outgoing)
                         record["output_rate_hz"] = self.sample_rate
                         self._pending_metrics = record
                     self._outgoing.extend(frames)
@@ -1472,6 +1531,10 @@ class RuntimeRegistry:
         self.reserved = False
         self.closed_dials: deque[str] = deque(maxlen=200)
         self._recent_metrics: deque[dict] = deque(maxlen=200)
+        self.save_metrics: Callable[[list[dict]], None] | None = None
+        self.save_issues: Callable[[str, list[dict]], None] | None = None
+        # Every turn of the calls in progress: a long call outgrows ``_recent_metrics``.
+        self._unsaved: dict[str, list[dict]] = {}
 
     @property
     def busy(self) -> bool:
@@ -1483,12 +1546,33 @@ class RuntimeRegistry:
             self.dial.connected = True
 
     def drop(self, key: str, outcome: str = "") -> None:
-        self._runtimes.pop(key, None)
+        runtime = self._runtimes.pop(key, None)
+        turns = self._unsaved.pop(key, [])
+        if turns and self.save_metrics is not None:
+            try:
+                self.save_metrics(turns)
+            except Exception:
+                logger.error("Could not save call timings")
+        if runtime is not None:
+            runtime.issues.close(lambda items: self._store_issues(key, items))
         if self.dial and self.dial.key == key:
             self.dial.end("finished", outcome)
 
+    def _store_issues(self, key: str, items: list[dict]) -> None:
+        if self.save_issues is None:
+            return
+        try:
+            self.save_issues(key, items)
+        except Exception:
+            logger.error("Could not save call issues")
+
     def record_metrics(self, record: dict) -> None:
         self._recent_metrics.append(record)
+        self._unsaved.setdefault(record["session"], []).append(record)
+
+    def restore_metrics(self, records: Iterable[dict]) -> None:
+        """Show the saved turns of earlier calls again after a restart."""
+        self._recent_metrics.extend(records)
 
     def get(self, key: str) -> CallRuntime | None:
         return self._runtimes.get(key)
@@ -1496,10 +1580,11 @@ class RuntimeRegistry:
     def active_keys(self) -> list[str]:
         return list(self._runtimes)
 
-    def metrics(self) -> dict:
+    def metrics(self, since: float = 0) -> dict:
+        """Calls in progress and the turns recorded after ``since``, newest first."""
         return {
             "calls": [{"key": key, **runtime.status()} for key, runtime in self._runtimes.items()],
-            "turns": list(reversed(self._recent_metrics)),
+            "turns": [r for r in reversed(self._recent_metrics) if r["timestamp"] > since],
         }
 
     def control(self, key: str, action: str, text: str = "") -> bool:
@@ -1516,6 +1601,7 @@ class RuntimeRegistry:
             return runtime.switch_language(text)
         elif action == "coach":
             runtime.coach(text)
+            runtime.note_issue("hint")
         elif action == "translate":
             return runtime.set_translation(text)
         elif action == "takeover":

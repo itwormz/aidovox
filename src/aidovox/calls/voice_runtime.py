@@ -36,7 +36,7 @@ from aidovox.telephony.runtime import (
 from aidovox.voice.service import VoiceService
 
 from .dialogue import DisclosureGuard, TaskDialogue, forbidden_values
-from .prompts import load_prompts
+from .prompts import Prompts, load_prompts
 
 # Calls without a scenario; a scenario sets its own limit.
 MAX_CALL_SECONDS = 1800.0
@@ -115,10 +115,6 @@ def is_greeting(text: str) -> bool:
     return 0 < len(words) <= 4 and all(word in GREETING_WORDS for word in words)
 
 
-PENDING_OPENING = (
-    'The opening line has not been spoken yet. If a person is speaking now, set "line": '
-    '"person" and leave "text" empty: the opening line is spoken for you.'
-)
 CONTACT_PATTERN = re.compile(r"[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}|(?<!\w)\+?\d(?:[ ().-]*\d){6,}(?!\w)")
 DetectorFactory.seed = 0
 logger = logging.getLogger("uvicorn.error")
@@ -252,6 +248,21 @@ def samples_from_pcm(payload: bytes) -> array:
     return samples
 
 
+def translate_line(voice, account_id: str, prompts: Prompts, text: str, code: str) -> str:
+    """One line of a call in the operator's language."""
+    language = LANGUAGE_NAMES[code]
+    if transcript_language(text) == language:
+        return text  # already readable: no billable request
+    messages = [
+        {
+            "role": "system",
+            "content": prompts.translate.replace("{language}", prompts.named(language)),
+        },
+        {"role": "user", "content": text},
+    ]
+    return voice.chat(account_id, messages)
+
+
 class VoiceCallRuntime:
     """Builds a ``CallRuntime`` per AudioSocket session backed by ``VoiceService``."""
 
@@ -269,7 +280,8 @@ class VoiceCallRuntime:
         guard=None,
     ):
         self.language_policy = dialogue.task.conversation.language if dialogue else None
-        self.voice = voice.for_calls() if hasattr(voice, "for_calls") else voice
+        self._runtime: CallRuntime | None = None
+        self.voice = voice.for_calls(self._note_repeat) if hasattr(voice, "for_calls") else voice
         self.account_id = account_id
         if dialogue is not None:
             greeting = dialogue.greeting
@@ -291,11 +303,13 @@ class VoiceCallRuntime:
         self.on_turn = on_turn
         self.guard = guard
 
+    def _note_repeat(self) -> None:
+        if self._runtime is not None:
+            self._runtime.note_issue("retry")
+
     def _instructions(self, language: str) -> str:
-        """The system prompt with today's date, needed for "tomorrow" and "on Monday"."""
-        today = datetime.now(self.timezone)
         prompt = self.prompts.compose(self.system_prompt, language)
-        return f"{prompt}\nToday is {today:%A, %Y-%m-%d}, {today:%H:%M} on our side."
+        return f"{prompt}\n{self.prompts.today(datetime.now(self.timezone))}"
 
     def factory(self, _session: MediaSession, **call) -> CallRuntime:
         """Build the call loop; ``call`` carries extra ``CallRuntime`` options."""
@@ -383,7 +397,7 @@ class VoiceCallRuntime:
                     {"role": "system", "content": self.prompts.coach.replace("{note}", note)}
                 )
             if opening:
-                messages.append({"role": "system", "content": PENDING_OPENING})
+                messages.append({"role": "system", "content": self.prompts.pending_opening})
             runtime.record_request(messages)
             if chat_stream is None or opening:  # the opening is replaced as a whole
                 answer = self.voice.chat(self.account_id, messages)
@@ -466,15 +480,7 @@ class VoiceCallRuntime:
             del history[: -self.history_limit]
 
         def translate(text: str, code: str) -> str:
-            language = LANGUAGE_NAMES[code]
-            if transcript_language(text) == language:
-                return text  # already readable: no billable request
-            instruction = self.prompts.translate.replace("{language}", language)
-            messages = [
-                {"role": "system", "content": instruction},
-                {"role": "user", "content": text},
-            ]
-            return self.voice.chat(self.account_id, messages)
+            return translate_line(self.voice, self.account_id, self.prompts, text, code)
 
         stream_method = getattr(self.voice, "synthesize_stream", None)
 
@@ -489,7 +495,7 @@ class VoiceCallRuntime:
                 if data:
                     yield samples_from_pcm(data)
 
-        runtime = CallRuntime(
+        runtime = self._runtime = CallRuntime(
             transcribe=transcribe,
             reply=reply,
             synthesize=synthesize,
@@ -626,15 +632,16 @@ class RuntimeCoordinator:
             }
         # The AudioSocket UUID equals the dial id, so agents can find the call artifacts.
         session_id = getattr(session, "uuid", None) or uuid.uuid4().hex
-        task_id = None
+        task_id = revision_id = None
         consent = False
         description = None
         if dialogue:
             row = self.tasks.database.connection.execute(
-                "SELECT task_id, recording_consent FROM preflight_snapshots WHERE id=?",
+                "SELECT task_id, revision_id, recording_consent "
+                "FROM preflight_snapshots WHERE id=?",
                 (self.current()["snapshot_id"],),
             ).fetchone()
-            task_id = row["task_id"]
+            task_id, revision_id = row["task_id"], row["revision_id"]
             consent = bool(row["recording_consent"])
             description = {
                 "title": dialogue.task.metadata.title,
@@ -690,6 +697,7 @@ class RuntimeCoordinator:
                     content or "redacted",
                     session_id=session_id,
                     task_id=task_id,
+                    revision_id=revision_id,
                 )
 
         # The outcome follows the scenario's result rule, otherwise the transcript default.
@@ -714,6 +722,7 @@ class RuntimeCoordinator:
                     outcome_rule.content or "redacted",
                     session_id=session_id,
                     task_id=task_id,
+                    revision_id=revision_id,
                 )
 
         def finish_call(turns: list[dict[str, str]], summary: dict) -> None:
@@ -758,6 +767,7 @@ class RuntimeCoordinator:
                         seconds,
                         session_id=session_id,
                         task_id=task_id,
+                        revision_id=revision_id,
                     )
             finally:
                 finish_call(turns, summary)

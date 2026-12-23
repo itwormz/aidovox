@@ -3,9 +3,11 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
+from weakref import WeakValueDictionary
 
 from fastapi import (
     APIRouter,
@@ -17,18 +19,22 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth import AuthService, Principal, get_auth_service, get_web_administrator
 from ..calls.dialogue import TaskDialogue
-from ..calls.prompts import DEFAULTS, Prompts, load_prompts
-from ..calls.voice_runtime import LANGUAGE_NAMES, transcript_language
+from ..calls.prompts import Prompts, load_prompts, own_texts, shipped
+from ..calls.voice_runtime import LANGUAGE_NAMES, transcript_language, translate_line
+from ..tasks.cases import with_case
 from ..tasks.schema import TaskDocument
 from ..tasks.store import TaskConflictError, TaskNotFoundError, TaskValidationError
 from ..telephony.runtime import DTMF_KEYS, KeypadError
+from ..voice.turn_log import call_turns, saved_issues
 
 # One second of 8 kHz PCM16 per microphone message is plenty.
 MAX_MICROPHONE_CHUNK = 16_000
+# Lines of a saved conversation translated at the same time.
+TRANSLATION_WORKERS = 4
 
 
 class ControlBody(BaseModel):
@@ -47,17 +53,116 @@ class SnapshotBody(BaseModel):
     recording_consent: bool = False
 
 
+class TitleBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(max_length=200)
+
+
+class TranslationBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    language: Literal["ru", "en", "es", "uk"]
+
+
+def read_turns(request: Request, principal: Principal, artifact_id: str) -> list[dict]:
+    return json.loads(
+        request.app.state.artifacts.read(principal.account_id, artifact_id, kind="call_transcript")
+    )
+
+
+def saved_lines(request: Request, artifact_id: str, language: str) -> list[str] | None:
+    row = request.app.state.database.connection.execute(
+        "SELECT lines FROM transcript_translations WHERE artifact_id = ? AND language = ?",
+        (artifact_id, language),
+    ).fetchone()
+    return json.loads(row["lines"]) if row else None
+
+
+def translated(turns: list[dict], lines: list[str] | None, language: str) -> list[dict]:
+    if lines is None:
+        return turns
+    return [
+        {**turn, "translation": {"language": language, "text": line}} if line else turn
+        for turn, line in zip(turns, lines, strict=True)
+    ]
+
+
+class PromptLanguage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    language: Literal["en", "ru"]
+
+
+def prompt_settings(db, account_id: str) -> dict:
+    settings = load_prompts(db, account_id)
+    return {"settings": settings, "defaults": shipped(settings.text_language)}
+
+
+def store_prompts(connection, account_id: str, prompts: Prompts) -> None:
+    connection.execute(
+        "INSERT OR REPLACE INTO assistant_preferences VALUES(?,?)",
+        (account_id, json.dumps(own_texts(prompts.model_dump()), ensure_ascii=False)),
+    )
+
+
+async def translate_all(
+    request: Request, principal: Principal, artifact_id: str, turns: list[dict], language: str
+) -> list[str]:
+    """Translate every line of a saved conversation and keep the result."""
+    state = request.app.state
+    prompts = load_prompts(state.database, principal.account_id)
+
+    def work(turn: dict) -> str:
+        text = turn.get("text") or ""
+        if not text.strip():
+            return ""
+        return translate_line(state.voice, principal.account_id, prompts, text, language)
+
+    def work_all() -> list[str]:
+        with ThreadPoolExecutor(TRANSLATION_WORKERS) as pool:
+            return list(pool.map(work, turns))
+
+    lines = await asyncio.to_thread(work_all)
+    read_turns(request, principal, artifact_id)  # deleted meanwhile: nothing to keep
+    with state.database.transaction() as connection:
+        connection.execute(
+            "INSERT OR REPLACE INTO transcript_translations VALUES (?, ?, ?)",
+            (artifact_id, language, json.dumps(lines, ensure_ascii=False)),
+        )
+    return lines
+
+
 def build_calls_router() -> APIRouter:
     router = APIRouter(prefix="/api/calls/runtime", tags=["calls"])
+    # Kept only while a request holds its lock.
+    translating: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
 
     @router.get("/prompts")
     async def prompts(
         request: Request, principal: Annotated[Principal, Depends(get_web_administrator)]
     ):
-        return {
-            "settings": load_prompts(request.app.state.database, principal.account_id),
-            "defaults": DEFAULTS,
-        }
+        return prompt_settings(request.app.state.database, principal.account_id)
+
+    @router.put("/prompts/language")
+    async def update_prompt_language(
+        body: PromptLanguage,
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+        auth: Annotated[AuthService, Depends(get_auth_service)],
+        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ):
+        """Shipped texts follow the interface language; the user's own stay as written.
+
+        The meaning is the same, so scenarios that were already checked stay checked.
+        """
+        auth.require_csrf(principal, csrf_token)
+        db = request.app.state.database
+        current = load_prompts(db, principal.account_id)
+        if current.text_language != body.language:
+            with db.transaction() as con:
+                changed = current.model_copy(update={"text_language": body.language})
+                store_prompts(con, principal.account_id, changed)
+        return prompt_settings(db, principal.account_id)
 
     @router.put("/prompts")
     async def update_prompts(
@@ -71,10 +176,7 @@ def build_calls_router() -> APIRouter:
         if body == load_prompts(request.app.state.database, principal.account_id):
             return body
         with request.app.state.database.transaction() as con:
-            con.execute(
-                "INSERT OR REPLACE INTO assistant_preferences VALUES(?,?)",
-                (principal.account_id, body.model_dump_json()),
-            )
+            store_prompts(con, principal.account_id, body)
             con.execute(
                 "UPDATE preflight_snapshots SET invalidated_at=CURRENT_TIMESTAMP WHERE "
                 "account_id=? AND invalidated_at IS NULL",
@@ -107,23 +209,55 @@ def build_calls_router() -> APIRouter:
         principal: Annotated[Principal, Depends(get_web_administrator)],
     ) -> list[dict]:
         artifacts = request.app.state.artifacts
+        connection = request.app.state.database.connection
         grouped = {}
-        titles = {
-            r["id"]: r["title"]
-            for r in request.app.state.database.connection.execute(
-                "SELECT id,title FROM call_tasks WHERE account_id=?", (principal.account_id,)
+        tasks = dict(
+            connection.execute(
+                "SELECT id, title FROM call_tasks WHERE account_id = ?", (principal.account_id,)
+            ).fetchall()
+        )
+        # Whom a call was made to: the scenario may have changed since. Calls saved without
+        # their revision use the attempt that placed them, then the current one.
+        called = {
+            r["key"]: with_case(dict(r))
+            for r in connection.execute(
+                "SELECT COALESCE(a.session_id, a.id) AS key, "
+                "json_extract(r.document, '$.target.organization') AS recipient, "
+                "json_extract(r.document, '$.target.phone_number') AS phone, "
+                "json_extract(r.document, '$.metadata.tags') AS tags "
+                "FROM artifacts a JOIN call_tasks t ON t.id = a.task_id "
+                "LEFT JOIN call_attempts c ON c.call_id = a.session_id "
+                "AND c.task_id = a.task_id AND c.account_id = a.account_id "
+                "JOIN task_revisions r ON r.task_id = t.id AND r.id = COALESCE("
+                "a.revision_id, c.revision_id, (SELECT id FROM task_revisions "
+                "WHERE task_id = t.id AND revision = t.current_revision)) "
+                "WHERE a.account_id = ? AND t.account_id = a.account_id",
+                (principal.account_id,),
             )
         }
+        names = dict(
+            connection.execute(
+                "SELECT call_key, title FROM call_titles WHERE account_id = ?",
+                (principal.account_id,),
+            ).fetchall()
+        )
         for item in artifacts.list(principal.account_id):
             if item["kind"] not in ("call_audio", "call_transcript", "call_result") or (
                 item["expires_at"] is not None and item["expires_at"] <= artifacts.clock()
             ):
                 continue
+            key = item["session_id"] or item["id"]
+            task, scenario = called.get(key, {}), tasks.get(item["task_id"])
             group = grouped.setdefault(
-                item["session_id"] or item["id"],
+                key,
                 {
                     **item,
-                    "title": titles.get(item["task_id"]),
+                    "key": key,
+                    "title": names.get(key) or scenario,
+                    "scenario": scenario,
+                    "recipient": task.get("recipient"),
+                    "phone": task.get("phone"),
+                    "case": task.get("case"),
                     "audio": None,
                     "transcript_id": None,
                     "outcome": None,
@@ -183,12 +317,64 @@ def build_calls_router() -> APIRouter:
         artifact_id: str,
         request: Request,
         principal: Annotated[Principal, Depends(get_web_administrator)],
+        language: str = "",
     ) -> list[dict]:
-        return json.loads(
-            request.app.state.artifacts.read(
-                principal.account_id, artifact_id, kind="call_transcript"
-            )
-        )
+        turns = read_turns(request, principal, artifact_id)
+        return translated(turns, saved_lines(request, artifact_id, language), language)
+
+    @router.post("/history/{artifact_id}/translation")
+    async def translate_transcript(
+        artifact_id: str,
+        body: TranslationBody,
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+        auth: Annotated[AuthService, Depends(get_auth_service)],
+        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> list[dict]:
+        """Translate a saved conversation once; later requests read the saved lines."""
+        auth.require_csrf(principal, csrf_token)
+        turns = read_turns(request, principal, artifact_id)
+        # A second request for the same text waits for the first and reads what it saved.
+        lock = translating.setdefault((artifact_id, body.language), asyncio.Lock())
+        async with lock:
+            lines = saved_lines(request, artifact_id, body.language)
+            if lines is None:
+                lines = await translate_all(request, principal, artifact_id, turns, body.language)
+        return translated(turns, lines, body.language)
+
+    @router.put("/history/{key}/title")
+    async def rename_call(
+        key: str,
+        body: TitleBody,
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+        auth: Annotated[AuthService, Depends(get_auth_service)],
+        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> dict[str, str]:
+        """Name a call in the history; an empty name brings the scenario's title back.
+
+        Returns the name as it is stored.
+        """
+        auth.require_csrf(principal, csrf_token)
+        title = " ".join(body.title.split())
+        with request.app.state.database.transaction() as connection:
+            known = connection.execute(
+                "SELECT 1 FROM artifacts WHERE account_id = ? AND COALESCE(session_id, id) = ?",
+                (principal.account_id, key),
+            ).fetchone()
+            if known is None:
+                raise HTTPException(404, {"code": "call_not_found"})
+            if title:
+                connection.execute(
+                    "INSERT OR REPLACE INTO call_titles VALUES (?, ?, ?)",
+                    (principal.account_id, key, title),
+                )
+            else:
+                connection.execute(
+                    "DELETE FROM call_titles WHERE account_id = ? AND call_key = ?",
+                    (principal.account_id, key),
+                )
+        return {"title": title}
 
     @router.get("")
     async def active_calls(
@@ -230,11 +416,35 @@ def build_calls_router() -> APIRouter:
     async def call_metrics(
         request: Request,
         principal: Annotated[Principal, Depends(get_web_administrator)],
+        since: float = 0,
     ) -> dict:
         coordinator = request.app.state.runtime_coordinator
         if coordinator and coordinator.account_id != principal.account_id:
             return {"calls": [], "turns": []}
-        return request.app.state.runtime_registry.metrics()
+        return request.app.state.runtime_registry.metrics(since)
+
+    @router.get("/timings/{key}")
+    async def call_timings(
+        key: str,
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+    ) -> list[dict]:
+        """The response times of one finished call, newest first."""
+        coordinator = request.app.state.runtime_coordinator
+        if coordinator and coordinator.account_id != principal.account_id:
+            return []
+        return call_turns(request.app.state.database, key)
+
+    @router.get("/issues")
+    async def call_issues(
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+    ) -> dict[str, list[dict]]:
+        """What went wrong in each finished call; calls that were not checked are absent."""
+        coordinator = request.app.state.runtime_coordinator
+        if coordinator and coordinator.account_id != principal.account_id:
+            return {}
+        return saved_issues(request.app.state.database)
 
     @router.get("/snapshot")
     async def get_snapshot(
