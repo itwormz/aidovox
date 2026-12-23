@@ -12,7 +12,7 @@ from aidovox.voice.adapters import (
     OpenAICompatibleAdapter,
     build_adapter,
 )
-from aidovox.voice.contracts import ComponentProfileView
+from aidovox.voice.contracts import ComponentProfileView, VoiceError
 
 
 def profile(component="llm", **values) -> ComponentProfileView:
@@ -236,3 +236,20 @@ def test_transcription_sends_the_call_language_and_chat_turns_reasoning_off():
     assert bodies[0]["language"] == "es" and "language" not in bodies[1]
     assert bodies[2]["reasoning"] == {"effort": "none"}
     assert "reasoning" not in bodies[3]
+
+
+def test_chat_stream_yields_text_and_reports_a_late_failure():
+    lines = [
+        ": keep-alive",
+        'data: {"choices":[{"delta":{"role":"assistant","content":""}}]}',
+        'data: {"choices":[{"delta":{"content":"one "}}]}',
+        'data: {"choices":[{"delta":{"content":"two"}}]}',
+    ]
+
+    def stream(last: str):
+        body = "\n\n".join([*lines, last, ""])
+        return adapter(handler=lambda _request: httpx.Response(200, text=body)).chat_stream([])
+
+    assert list(stream("data: [DONE]")) == ["one ", "two"]
+    with pytest.raises(VoiceError):
+        list(stream('data: {"error":{"code":502},"choices":[]}'))

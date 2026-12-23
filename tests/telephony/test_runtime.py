@@ -9,7 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from aidovox.calls.voice_runtime import VoiceCallRuntime
+from aidovox.calls.dialogue import DisclosureGuard
+from aidovox.calls.voice_runtime import VoiceCallRuntime, ready_speech
 from aidovox.telephony.audiosocket import (
     FRAME_SAMPLES,
     TYPE_PCM_8K,
@@ -1251,3 +1252,244 @@ def test_a_hangup_during_a_hold_is_a_dropped_call():
     runtime.start()
     runtime.push(to_bytes(speech(20) + silence(40)))
     assert runtime.summary()["outcome"] == "dropped"
+
+
+def make_paused_call(answers: list[str]):
+    """A voice call whose other side may go on talking while the model answers."""
+    voice = FakeVoice()
+    heard = iter(["I would recommend", "a custom insole"])
+    voice.transcribe = lambda *_args: next(heard)
+    meanwhile: list[bytes] = []
+
+    def chat(_account: str, messages: list[dict[str, str]]) -> str:
+        voice.messages.append([dict(message) for message in messages])
+        while meanwhile:
+            runtime.hear(meanwhile.pop())
+        return answers.pop(0)
+
+    voice.chat = chat
+    runtime = VoiceCallRuntime(voice, "account").factory(None)
+    runtime.start()
+    runtime.poll()
+    return runtime, voice, meanwhile
+
+
+def push_frames(runtime: CallRuntime, values: array) -> None:
+    for start in range(0, len(values), FRAME_SAMPLES):
+        runtime.push(to_bytes(values[start : start + FRAME_SAMPLES]))
+
+
+def lines(runtime: CallRuntime) -> list[tuple[str, str]]:
+    return [(turn["role"], turn["text"]) for turn in runtime.turns]
+
+
+def test_reply_waits_when_the_other_side_only_paused():
+    runtime, voice, meanwhile = make_paused_call(['{"text": "Sorry?"}', '{"text": "Ok"}'])
+    phrase = speech(20) + silence(30)
+    runtime.hear(to_bytes(speech(20)))
+    meanwhile.append(to_bytes(speech(20)))
+    push_frames(runtime, phrase)
+    assert runtime.poll() == []
+    assert lines(runtime) == [("user", "I would recommend")]
+    push_frames(runtime, phrase)
+    whole = "I would recommend a custom insole"
+    assert lines(runtime) == [("user", whole), ("agent", "Ok")]
+    assert [m["content"] for m in voice.messages[-1] if m["role"] == "user"] == [whole]
+    assert runtime.poll()
+
+
+def test_held_back_phrase_is_answered_when_no_other_phrase_follows():
+    runtime, _voice, meanwhile = make_paused_call(['{"text": "One"}', '{"text": "Two"}'])
+    runtime.hear(to_bytes(speech(20)))
+    clicks = (speech(1) + silence(35)) * 11 + silence(40)  # each is too short for an utterance
+    meanwhile += [to_bytes(speech(1))] * 11
+    push_frames(runtime, speech(20) + silence(30))
+    push_frames(runtime, clicks)
+    assert lines(runtime) == [("user", "I would recommend"), ("agent", "Two")]
+
+
+def test_silent_reply_is_not_held_back():
+    runtime, _voice, meanwhile = make_paused_call(['{"text": "", "line": "hold"}'])
+    runtime.hear(to_bytes(speech(20)))
+    meanwhile.append(to_bytes(speech(20)))
+    push_frames(runtime, speech(20) + silence(30))
+    assert runtime.line == "hold"
+
+
+def test_unfinished_phrase_reaches_the_final_report():
+    runtime, voice, meanwhile = make_paused_call(['{"text": "One"}', '{"outcome": "resolved"}'])
+    runtime.turns.append({"role": "agent", "text": "Hello", "turn": 0})
+    runtime.hear(to_bytes(speech(20)))
+    meanwhile.append(to_bytes(speech(20)))
+    push_frames(runtime, speech(20) + silence(30))
+    runtime.stop("hangup")
+    runtime.complete_report()
+    assert "I would recommend" in json.dumps(voice.messages[-1])
+
+
+def test_constant_noise_cannot_hold_replies_back_forever():
+    runtime = make_runtime()
+    runtime.hear(to_bytes(speech(20)))
+    assert runtime.continuing()
+    runtime._held_replies = 5
+    assert not runtime.continuing()
+
+
+def test_server_keeps_listening_while_a_reply_is_prepared():
+    noticed = threading.Event()
+
+    def reply(_text: str) -> SpokenReply:
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            if runtime.continuing():
+                noticed.set()
+                return SpokenReply("", held_back=True)
+            time.sleep(0.01)
+        return SpokenReply("too early")
+
+    runtime = make_runtime(reply=reply)
+
+    async def scenario() -> None:
+        server = AudioSocketServer("127.0.0.1", 0, lambda _session: runtime)
+        await server.start()
+        port = server.sockets[0].getsockname()[1]
+        _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(encode_frame(TYPE_UUID, bytes(16)))
+        for frame in [speech(1)] * 20 + [silence(1)] * 30:
+            writer.write(encode_frame(TYPE_PCM_8K, to_bytes(frame)))
+        await writer.drain()
+        await asyncio.sleep(0.3)
+        for _ in range(20):
+            writer.write(encode_frame(TYPE_PCM_8K, to_bytes(speech(1))))
+        await writer.drain()
+        await asyncio.to_thread(noticed.wait, 4)
+        writer.write(encode_frame(TYPE_TERMINATE))
+        await writer.drain()
+        writer.close()
+        await server.stop()
+
+    asyncio.run(scenario())
+    assert noticed.is_set()
+
+
+def make_streaming_call(pieces, guard=None):
+    """A voice call whose model writes its reply piece by piece."""
+    voice = FakeVoice()
+    voice.spoken = []
+
+    def chat_stream(_account: str, _messages: list[dict[str, str]]):
+        yield from pieces(runtime, voice) if callable(pieces) else pieces
+
+    def synthesize(_account: str, text: str, _fmt: str) -> bytes:
+        voice.spoken.append(text)
+        return samples([1000] * 9600).tobytes()
+
+    voice.chat_stream, voice.synthesize = chat_stream, synthesize
+    runtime = VoiceCallRuntime(voice, "account", guard=guard).factory(None)
+    runtime.greeting_pending = False
+    runtime.start()
+    runtime.poll()
+    return runtime, voice
+
+
+def test_first_sentence_plays_while_the_rest_is_written():
+    played = []
+
+    def pieces(runtime, _voice):
+        yield '{"text": "Good morning to everyone. '
+        yield "And"
+        wait_for(lambda: runtime._outgoing)
+        played.append(bool(runtime._outgoing))
+        yield ' one more question?", "end_call": false, "line": "person"}'
+
+    runtime, voice = make_streaming_call(pieces)
+    push_frames(runtime, speech(20) + silence(30))
+    assert played == [True]
+    assert voice.spoken == ["Good morning to everyone. ", "And one more question?"]
+    whole = "Good morning to everyone. And one more question?"
+    assert lines(runtime)[-1] == ("agent", whole)
+    assert runtime.line == "person"
+    assert not runtime.finished
+
+
+def test_streamed_goodbye_ends_the_call_after_it_is_played():
+    runtime, _voice = make_streaming_call(['{"text": "Thank you, goodbye!", "end_', 'call": true}'])
+    push_frames(runtime, speech(20) + silence(30))
+    records = []
+    while not runtime.finished:
+        runtime.take_frame(session_id="call", report=records.append)
+    assert records[0]["end_call"] is True
+    assert records[0]["llm_ms"] >= 0
+
+
+def test_streamed_reply_waits_when_the_other_side_goes_on():
+    def pieces(runtime, _voice):
+        runtime.hear(to_bytes(speech(20)))
+        yield '{"text": "Good morning to everyone.", '
+        yield '"end_call": false}'
+
+    runtime, voice = make_streaming_call(pieces)
+    runtime.hear(to_bytes(speech(20)))
+    push_frames(runtime, speech(20) + silence(30))
+    assert voice.spoken == []
+    assert lines(runtime) == [("user", "hello there")]
+
+
+def test_streamed_reply_never_speaks_a_protected_value_across_sentences():
+    guard = DisclosureGuard(["Flat 5. Ring twice"])
+    text = '{"text": "The address you need is Flat 5. Ri'
+    runtime, voice = make_streaming_call([text, 'ng twice", "end_call": false}'], guard)
+    push_frames(runtime, speech(20) + silence(30))
+    assert "Flat" not in "".join(voice.spoken)
+    assert "Flat" not in lines(runtime)[-1][1]
+
+
+def test_broken_stream_keeps_what_was_already_said():
+    def pieces(_runtime, _voice):
+        yield '{"text": "Good morning to everyone. And'
+        raise ConnectionError
+
+    runtime, voice = make_streaming_call(pieces)
+    push_frames(runtime, speech(20) + silence(30))
+    assert voice.spoken == ["Good morning to everyone. "]
+    assert lines(runtime)[-1] == ("agent", "Good morning to everyone.")
+
+
+def test_takeover_during_a_streamed_reply_keeps_its_spoken_beginning():
+    def pieces(runtime, _voice):
+        yield '{"text": "Good morning to everyone. And'
+        wait_for(lambda: runtime._outgoing)
+        runtime.set_takeover(True)
+        yield ' more", "end_call": true, "outcome": "resolved"}'
+
+    runtime, _voice = make_streaming_call(pieces)
+    push_frames(runtime, speech(20) + silence(30))
+    assert lines(runtime)[-1] == ("agent", "Good morning to everyone.")
+    assert runtime.outcome == ""
+    assert not runtime._ending
+
+
+def test_audio_heard_while_speaking_is_dropped_on_arrival():
+    runtime = make_runtime()
+    runtime.start()
+    assert runtime.hear(to_bytes(speech(1)))
+    runtime._speak("hello")
+    assert not runtime.hear(to_bytes(speech(20)))
+    assert not runtime.continuing()
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ('{"text": "One. Two', ("One. ", False)),
+        ('{"text": "At 10.30 or', ("", False)),
+        ('{"text": "Well, it is for the boots, that', ("Well, it is for the boots, ", False)),
+        ('{"text": "Yes, thank you', ("", False)),
+        ('{"text": "One \\"two\\"", "no', ('One "two"', True)),
+        ('{"text": "Cut \\u04', ("", False)),
+        ('{"dtmf": "3", "text": "One. Two', ("", False)),
+        ("One. Two", ("", False)),
+    ],
+)
+def test_ready_speech_gives_whole_sentences_only(raw: str, expected: tuple[str, bool]):
+    assert ready_speech(raw) == expected

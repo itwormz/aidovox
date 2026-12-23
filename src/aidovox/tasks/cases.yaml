@@ -242,7 +242,7 @@ cases:
           acceptable_outcomes: ["Рекомендации дадут только на месте, но известно, когда приехать", "Назван специалист или контакт, где уточнить"]
         conversation:
           strategy:
-            - "Если отвечает не специалист, попроси соединить с тем, кто занимается этим вопросом."
+            - "Первым делом назови тему одной фразой и попроси соединить со специалистом, который этим занимается. Подробности рассказывай уже ему. Если соединить нельзя, узнай, когда он будет, и спроси то, на что могут ответить сейчас."
             - "Сначала коротко опиши проблему, подробности добавляй по мере вопросов. Чего нет в фактах, того не знаешь — так и скажи."
             - "Задавай по одному вопросу и не завершай разговор, пока не спросил всё из списка."
             - "Подходящие дни для визита: {windows}."
@@ -263,7 +263,7 @@ cases:
           acceptable_outcomes: ["Advice is only given on site, but the visiting time is known", "A specialist or contact for details is named"]
         conversation:
           strategy:
-            - "If a non-specialist answers, ask to be connected to the person who handles this."
+            - "First name the topic in one sentence and ask to be connected to the specialist who handles it. Give the details to them. If that is not possible, ask when they are available and then what can be answered now."
             - "Describe the problem briefly first and add details as they ask. What is not in the facts you do not know: say so."
             - "Ask one question at a time and do not end the call until everything on the list was asked."
             - "Suitable days for a visit: {windows}."

@@ -182,8 +182,8 @@ You can configure each profile separately in **Settings → Models**.
 
 | Profile | Model ID | Voice (TTS) |
 | --- | --- | --- |
-| STT · Whisper Large V3 | `openai/whisper-large-v3` | Leave empty |
-| LLM · GPT-4o mini | `openai/gpt-4o-mini` | Leave empty |
+| STT · Inworld STT 1.5 | `inworld/inworld-stt-1.5` | Leave empty |
+| LLM · Claude Haiku 5.5 | `anthropic/claude-haiku-5.5` | Leave empty |
 | TTS · Eleven Flash v2.5 | `elevenlabs/eleven-flash-v2.5` | `george` |
 
 To configure a profile by hand, choose the **External endpoint** source, the

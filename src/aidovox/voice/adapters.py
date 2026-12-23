@@ -129,6 +129,26 @@ class FakeVoiceAdapter:
         return b"\x00\x00" * 128
 
 
+def _stream_text(response: httpx.Response):
+    """Text pieces of a streamed chat completion."""
+    for line in response.iter_lines():
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            return
+        try:
+            chunk = json.loads(data)
+        except ValueError:
+            continue
+        if chunk.get("error"):  # the provider failed after the reply had begun
+            raise VoiceError("llm_failed")
+        choices = chunk.get("choices") or [{}]
+        text = (choices[0].get("delta") or {}).get("content")
+        if text:
+            yield text
+
+
 class OpenAICompatibleAdapter:
     """Real OpenAI-compatible adapter for LLM chat, STT and TTS endpoints."""
 
@@ -254,6 +274,23 @@ class OpenAICompatibleAdapter:
         choices = response.json().get("choices") or [{}]
         return str((choices[0].get("message") or {}).get("content", ""))
 
+    def chat_stream(self, messages: list[dict[str, str]]):
+        """Yield the reply's text as the model writes it."""
+        if self.component != "llm":
+            raise VoiceError("unsupported_source")
+        payload = {
+            "model": self.profile.model_id,
+            "messages": messages,
+            "stream": True,
+            **self._no_reasoning(),
+        }
+        with (
+            self._client() as client,
+            client.stream("POST", "/chat/completions", json=payload) as response,
+        ):
+            response.raise_for_status()
+            yield from _stream_text(response)
+
     def _speech_payload(self, text: str, response_format: str) -> dict[str, object]:
         payload: dict[str, object] = {
             "model": self.profile.model_id,
@@ -378,21 +415,9 @@ class OpenAICompatibleAdapter:
             client.stream("POST", "/chat/completions", json=payload) as response,
         ):
             response.raise_for_status()
-            for line in response.iter_lines():
-                if not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                if data == "[DONE]":
-                    break
-                try:
-                    chunk = json.loads(data)
-                except ValueError:
-                    continue
-                choices = chunk.get("choices") or [{}]
-                delta = choices[0].get("delta") or {}
-                if delta.get("content") and first_token is None:
-                    first_token = round((time.monotonic() - start) * 1000, 1)
-                    break
+            for _ in _stream_text(response):
+                first_token = round((time.monotonic() - start) * 1000, 1)
+                break
         if first_token is None:
             raise VoiceError("protocol")
         elapsed = round((time.monotonic() - start) * 1000, 1)

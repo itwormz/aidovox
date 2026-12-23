@@ -10,7 +10,7 @@ Uses the active voice profiles of a data directory; every line is a paid request
 Point --data at a COPY of an instance: --llm changes the model in it.
 
 Input, one command per line:
-  <text>          the other side says it
+  <text>          the other side says it; [1.2] inside is a pause in seconds
   /voice NAME     next lines use this voice
   /menu TEXT      a recorded menu (same audio path, marked in the log)
   /music SECONDS  hold music
@@ -24,6 +24,7 @@ import argparse
 import json
 import math
 import random
+import re
 import sys
 import time
 import wave
@@ -39,11 +40,12 @@ from aidovox.tasks.brief import blank_document
 from aidovox.tasks.cases import apply_case
 from aidovox.tasks.schema import TaskDocument
 from aidovox.telephony.audiosocket import FRAME_SAMPLES, SAMPLE_RATE, resample_pcm16
-from aidovox.telephony.runtime import DEFAULT_TTS_RATE
+from aidovox.telephony.runtime import DEFAULT_TTS_RATE, CallRuntime
 from aidovox.voice.adapters import build_adapter
 from aidovox.voice.service import VoiceService
 
 FRAME_SECONDS = FRAME_SAMPLES / SAMPLE_RATE
+PAUSE = re.compile(r"\[(\d+(?:\.\d+)?)\]")
 TURN_SILENCE = 1.6  # enough for the runtime to close an utterance
 
 
@@ -56,8 +58,11 @@ class CallClock:
         self.running: float | None = None
 
     def __call__(self) -> float:
-        live = time.monotonic() - self.running if self.running is not None else 0.0
-        return self.audio + self.spent + live
+        return self.audio + self.spent + self.live
+
+    @property
+    def live(self) -> float:
+        return time.monotonic() - self.running if self.running is not None else 0.0
 
     def advance(self, seconds: float) -> None:
         self.audio += seconds
@@ -118,7 +123,17 @@ class Simulation:
         print(json.dumps(entry, ensure_ascii=False), flush=True)
 
     def speak(self, text: str) -> array:
-        """The other side's voice, as telephone audio with a little line noise."""
+        """The other side's voice; ``[1.2]`` in the text is a pause of 1.2 seconds."""
+        phrase = array("h")
+        for index, part in enumerate(PAUSE.split(text)):
+            if index % 2:
+                phrase.extend([0] * int(float(part) * SAMPLE_RATE))
+            elif part.strip():
+                phrase.extend(self.synthesize(part.strip()))
+        return phrase
+
+    def synthesize(self, text: str) -> array:
+        """Telephone audio with a little line noise."""
         row = self.service._row(self.account, "tts")
         view = self.service._view(self.account, "tts", row).model_copy(update={"voice": self.voice})
         adapter = build_adapter("tts", view, self.service._read_token(row["credential_ref"]))
@@ -129,9 +144,25 @@ class Simulation:
     def feed(self, samples: array) -> None:
         """Push audio frame by frame; whatever the assistant says plays in between."""
         samples.extend([0] * (-len(samples) % FRAME_SAMPLES))
+        arrived = 0
+
+        def arrive(end: int) -> None:
+            nonlocal arrived
+            while arrived < min(end, len(samples)):
+                self.runtime.hear(samples[arrived : arrived + FRAME_SAMPLES].tobytes())
+                arrived += FRAME_SAMPLES
+
+        def continuing() -> bool:
+            # What the other side said while the assistant was thinking.
+            thinking = self.clock.spent + self.clock.live - before
+            arrive(start + FRAME_SAMPLES + int(thinking * SAMPLE_RATE))
+            return CallRuntime.continuing(self.runtime)
+
+        self.runtime.continuing = continuing
         for start in range(0, len(samples), FRAME_SAMPLES):
             if self.runtime.finished:
                 return
+            arrive(start + FRAME_SAMPLES)
             frame = samples[start : start + FRAME_SAMPLES]
             self.left.extend(frame)
             self.right.extend([0] * FRAME_SAMPLES)
@@ -144,7 +175,9 @@ class Simulation:
             frames, metrics = self.drain()
             if metrics:  # the reply starts playing before all of it is synthesized
                 waited = sum(metrics[k] for k in ("stt_ms", "llm_ms", "tts_buffer_ms")) / 1000
-            if waited > FRAME_SECONDS:  # the pause the other side really hears
+            if not frames:  # nothing was said: the call went on meanwhile
+                self.clock.advance(-waited)
+            elif waited > FRAME_SECONDS:  # the pause the other side really hears
                 gap = [0] * int(waited * SAMPLE_RATE)
                 self.left.extend(gap)
                 self.right.extend(gap)
@@ -167,6 +200,8 @@ class Simulation:
         return frames, metrics
 
     def report(self, waited: float, metrics: dict) -> None:
+        if self.runtime.turns[self.turns_seen :] and self.runtime.turns[-1]["role"] == "user":
+            return  # the other side has not finished the phrase
         for turn in self.runtime.turns[self.turns_seen :]:
             extra = {k: v for k, v in turn.items() if k not in ("role", "text", "turn")}
             if turn["role"] == "agent":

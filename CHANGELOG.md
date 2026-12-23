@@ -17,14 +17,21 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - The scenario's maximum call duration is now the only limit, 30 minutes in a new
   scenario. Longer values used to be cut to five minutes without notice.
-- Replies start playing while the rest is still being synthesized.
+- Replies start playing while the rest is still being written and synthesized.
+- Quick setup suggests Inworld STT 1.5 and Claude Haiku 5.5: faster and more accurate
+  in test calls than Whisper Large V3 and GPT-4o mini.
 - Speech recognition gets the language of the call, and models on OpenRouter are
   asked not to reason before replying.
 - The assistant knows today's date and time in the scenario's time zone.
 - The default greeting says the assistant calls on behalf of a client.
+- The assistant repeats emails, phone numbers, names and references it was given and
+  asks for a specialist before going into details with someone who cannot help.
 
 ### Fixed
 
+- The assistant no longer cuts in when the other side only pauses: if they go on
+  talking while a reply is being prepared, the reply is dropped and the whole phrase is
+  answered. What they said meanwhile used to be lost in a live call.
 - The assistant no longer reads its service JSON aloud when a model wraps or cuts it.
 - The model check no longer rejects models that send no text within one token.
 - Models keep the reply format through long calls, so the hang-up and the outcome
