@@ -582,12 +582,13 @@ class CallRuntime:
 
     def start(self, *, drain: bool = True) -> list[bytes]:
         self._started = self.clock()
+        epoch = self._epoch
         if self.greeting and not self.greet_on_answer:
             self.greeting_pending = True
         elif self.greeting:
             self._stage = "tts"
             try:
-                self._speak(self.greeting)
+                self._speak(self.greeting, epoch=epoch)
             finally:
                 self._stage = "listening"
         return self.poll() if drain else []
@@ -681,6 +682,7 @@ class CallRuntime:
 
     def greet(self) -> None:
         """Speak the pending opening line as its own agent turn."""
+        epoch = self._epoch  # a takeover from now on ends the greeting for good
         if not self.greeting_pending or not self.greeting:
             return
         self.greeting_pending = False
@@ -690,7 +692,7 @@ class CallRuntime:
             self.on_turn(self.turns[-1])
         self._stage = "tts"
         try:
-            self._speak(self.greeting)
+            self._speak(self.greeting, epoch=epoch)
         finally:
             self._stage = "listening"
 

@@ -8,8 +8,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- After a quick pause and resume during a long reply, the assistant no longer goes on
-  from the middle of the phrase.
+- After a quick pause and resume during a long reply or the greeting, the assistant no
+  longer goes on from the middle of the phrase. The same holds for the greeting after a
+  takeover that is handed back at once.
 
 ## [0.0.5] - 2026-12-23
 
