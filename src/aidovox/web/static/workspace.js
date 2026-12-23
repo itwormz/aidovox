@@ -10,7 +10,44 @@ window.Workspace = (() => {
       "Я проверил эту версию и разрешаю использовать выбранные параметры.",
       "I reviewed this version and approve the selected settings.",
     ],
+    homeTitle: ["Главная", "Home"],
     callsHome: ["Звонки", "Calls"],
+    call_not_found: ["Этого звонка больше нет. Обновите историю.", "This call no longer exists. Refresh the history."],
+    // What the built-in cases report; other fields show their own name.
+    result_appointment_at: ["Когда", "When"],
+    result_available: ["Есть в наличии", "Available"],
+    result_available_from: ["Появится", "Available from"],
+    result_booking_required: ["Нужна запись", "Booking required"],
+    result_bring: ["Взять с собой", "Bring"],
+    result_cancellation_confirmed: ["Отключение подтверждено", "Cancellation confirmed"],
+    result_commitment_months: ["Обязательство, мес.", "Commitment, months"],
+    result_compensation: ["Компенсация", "Compensation"],
+    result_conditions: ["Условия", "Conditions"],
+    result_confirmation_number: ["Номер подтверждения", "Confirmation number"],
+    result_effective_at: ["Действует с", "Effective from"],
+    result_eta: ["Когда ждать", "Expected"],
+    result_final_charges: ["Последний платёж", "Final charges"],
+    result_location: ["Где", "Where"],
+    result_new_price: ["Новая цена", "New price"],
+    result_offered_times: ["Предложенное время", "Offered times"],
+    result_pickup_point: ["Пункт выдачи", "Pickup point"],
+    result_price: ["Цена", "Price"],
+    result_recommendations: ["Советы", "Advice"],
+    result_refund_due: ["К возврату", "Refund due"],
+    result_resolve_by: ["Решат до", "Resolved by"],
+    result_retention_offers: ["Предложили, чтобы остаться", "Offers to stay"],
+    result_starts_at: ["Начало", "Starts"],
+    result_status: ["Статус", "Status"],
+    result_stored_until: ["Хранят до", "Stored until"],
+    result_their_contact_for_questions: ["Контакт для вопросов", "Contact for questions"],
+    result_ticket_number: ["Номер заявки", "Ticket number"],
+    result_visit_at: ["Визит", "Visit"],
+    result_visit_times: ["Время визита", "Visit times"],
+    lineScenario: ["Сценарий на линии", "Scenario on the line"],
+    lineScenarioHelp: [
+      "По этому сценарию помощник поведёт следующий разговор. Кнопка «Позвонить» выбирает его сама, здесь его можно сменить для проверки линии.",
+      "The assistant follows this scenario in the next conversation. “Call now” selects it for you; change it here only to test the line.",
+    ],
     newCall: ["Новый звонок", "New call"],
     newScenario: ["Новый сценарий", "New scenario"],
     invalid_case_answers: ["Проверьте ответы в отмеченных полях", "Check the answers in the marked fields"],
@@ -150,7 +187,7 @@ window.Workspace = (() => {
     phoneLines = [],
     prefs,
     assistant,
-    tab = "home",
+    tab = "upcoming",
     active = [],
     watchKey = "",
     frozen = false,
@@ -182,7 +219,6 @@ window.Workspace = (() => {
     for (const id of [
       "live-strip",
       "queue",
-      "hero",
       "storage-panel",
       "assistant-panel",
       "live-header",
@@ -203,6 +239,7 @@ window.Workspace = (() => {
     ])
       $(id).replaceChildren();
     window.Balances.clear($("balances"));
+    window.Calls.reset();
     $("live-tip").value = "";
     $("live-strip").hidden = true;
     callMetricsHistoryKey = null;
@@ -210,12 +247,16 @@ window.Workspace = (() => {
   function translate() {
     $("find-call").placeholder = tr("Поиск звонков", "Search calls");
     $("find-call").setAttribute("aria-label", $("find-call").placeholder);
+    if (!csrf) return;
+    if (viewId === "home-panel") run(home);
+    else if (viewId === "history-panel") window.Calls.drawHistory();
+    else if (viewId === "record-panel") run(() => window.Calls.open(window.Calls.current));
   }
   function view(id, from = "") {
     $("live-tip").value = viewId === id ? $("live-tip").value : "";
     if (viewId === "setup-panel" && id !== "setup-panel") $("setup-panel").replaceChildren();
     viewId = id;
-    for (const name of ["home", "live", "storage", "assistant", "agents", "about", "monitor", "setup", "case", "balances"])
+    for (const name of ["home", "queue", "record", "live", "storage", "assistant", "agents", "about", "monitor", "setup", "case", "balances"])
       $(name + "-panel").hidden = id !== name + "-panel";
     const settings = [
       "setup-panel",
@@ -231,7 +272,7 @@ window.Workspace = (() => {
     if (settings && $("rail-settings").hidden) settingsFrom = from;
     $("rail-settings").hidden = !settings;
     $("rail-main").hidden = settings;
-    $("calls-heading").hidden = !["home-panel", "history-panel"].includes(id);
+    $("calls-heading").hidden = !["queue-panel", "history-panel"].includes(id);
     const section = settings
       ? id === "setup-panel"
         ? "wizard"
@@ -242,7 +283,9 @@ window.Workspace = (() => {
           ? "library"
           : ["status-panel", "monitor-panel"].includes(id)
             ? "status"
-            : "home";
+            : id === "home-panel"
+              ? "home"
+              : "history";
     for (const n of document.querySelectorAll("#rail [data-route],#call-tabs button")) {
       const current = n.closest("#rail")
         ? section
@@ -255,7 +298,7 @@ window.Workspace = (() => {
         if (n.offsetParent) n.scrollIntoView({ block: "nearest", inline: "nearest" });
       } else n.removeAttribute("aria-current");
     }
-    if (id !== "history-panel") $("call-transcript").replaceChildren();
+    if (id !== "record-panel") $("record-panel").replaceChildren(); // stops the recording
     $("find-call").value = "";
     $("live-strip").hidden = true;
     if (id === "editor") {
@@ -272,12 +315,13 @@ window.Workspace = (() => {
     window.scrollTo(0, 0);
   }
   function search() {
-    const target = viewId === "history-panel" ? $("history") : $("queue");
-    for (const n of target.children)
+    if (viewId === "history-panel") return window.Calls.drawHistory();
+    for (const n of $("queue").children)
       n.hidden = !n.textContent.toLowerCase().includes($("find-call").value.trim().toLowerCase());
   }
   $("find-call").oninput = search;
-  async function home(which = "home") {
+  function home() { return window.Calls.home(); }
+  async function queue(which = "upcoming") {
     const [tasksList] = await Promise.all([api("/api/tasks"), lines()]);
     savedTasks = tasksList;
     tab = which;
@@ -327,17 +371,15 @@ window.Workspace = (() => {
       );
       list.append(empty);
     }
-    if (which === "home" && tasksList.length > upcoming.length)
+    if (which === "upcoming" && tasksList.length > upcoming.length)
       list.append(
         button(
           tr("Черновики", "Drafts") + " · " + (tasksList.length - upcoming.length),
-          () => home("drafts"),
+          () => queue("drafts"),
           "text-action",
         ),
       );
-    show("home-panel");
-    loadReadiness().catch(() => {});
-    poll();
+    show("queue-panel");
   }
   $("connection").ontoggle = () => {
     if ($("connection").open) run(renderSupervision);
@@ -350,7 +392,8 @@ window.Workspace = (() => {
   async function route(name) {
     if (name === "settings") name = administrator ? "assistant" : "telephony";
     if (name === "wizard") await wizard();
-    else if (name === "home" || name === "drafts") await home(name);
+    else if (name === "home") await home();
+    else if (name === "upcoming" || name === "drafts") await queue(name);
     else if (name === "monitor") show("monitor-panel");
     else if (name === "storage") await storage();
     else if (name === "assistant") await prompts();
@@ -454,7 +497,7 @@ window.Workspace = (() => {
     editTask();
     invalidateDraft();
   }
-  $("new-call").onclick = $("new-scenario").onclick = () => run(() => create());
+  $("new-call").onclick = $("home-new-call").onclick = $("new-scenario").onclick = () => run(() => create());
   $("copy-task").onclick = () => run(() => create(true));
   // Scenario files carry no people's data and no ids from this installation (see tasks/transfer.py).
   $("export-task").onclick = () =>
@@ -1105,48 +1148,6 @@ window.Workspace = (() => {
     const doc = selectedId ? (await api("/api/preflights/" + selectedId)).task.document : null;
     await applyScenario(id, doc);
   }
-  function audio(item) {
-    const a = item?.audio;
-    if (!a) {
-      $("call-transcript").append(info(tr("Запись недоступна.", "No recording available.")));
-      return;
-    }
-    const src = root + "/audio/" + encodeURIComponent(a.id);
-    const player = node("audio");
-    player.controls = true;
-    player.preload = "metadata";
-    player.src = src;
-    player.onerror = () => {
-      if (player.isConnected) note("audioError");
-    };
-    const download = node("a", tr("Скачать WAV", "Download WAV"), "download");
-    download.href = src + "?download=true";
-    download.download = "aidovox-" + a.id + ".wav";
-    const remove = button(
-      tr("Удалить запись", "Delete recording"),
-      async () => {
-        if (
-          await askConfirm(
-            tr("Удалить аудиозапись без возможности восстановления?", "Permanently delete this recording?"),
-            { ok: tr("Удалить", "Delete"), danger: true },
-          )
-        ) {
-          player.pause();
-          await api("/api/artifacts/" + a.id, undefined, "DELETE");
-          await loadHistory();
-        }
-      },
-      "danger",
-    );
-    const meta = [
-      item.title,
-      Math.ceil(a.size / 1024) + " KB",
-      a.expires_at
-        ? tr("Хранится до ", "Expires ") + new Date(a.expires_at * 1000).toLocaleString(language)
-        : ruleText(a),
-    ].filter(Boolean);
-    $("call-transcript").append(panel(t("recorded"), info(meta.join(" · ")), player, row(download, remove)));
-  }
   async function control(c, action, text = "") {
     await api(root + "/" + encodeURIComponent(c.key) + "/control", { action, text });
     await poll();
@@ -1168,7 +1169,6 @@ window.Workspace = (() => {
     const live = viewId === "live-panel";
     $("live-strip").hidden = true;
     if (!c) {
-      $("hero").replaceChildren();
       $("live-strip").replaceChildren();
       if (live && !$("live-header").querySelector("p")) {
         $("live-header").replaceChildren(
@@ -1204,25 +1204,28 @@ window.Workspace = (() => {
       fmt(c.elapsed) +
       (c.recording ? tr(" · Идёт запись", " · Recording") : "");
     const heading = c.title || tr("Телефонный звонок", "Phone call");
-    if ($("calls-heading").hidden && !live) {
+    if (!live) {
       $("live-strip").hidden = false;
       const strip = $("live-strip");
       if (strip.dataset.key !== c.key || !strip.firstChild) {
         strip.dataset.key = c.key;
-        strip.replaceChildren(button("", () => liveView(c.key), "return-live"));
+        const open = button("", () => liveView(c.key), "return-live");
+        open.append(node("span", null, "dot"), node("span"), node("strong"));
+        strip.replaceChildren(open);
       }
-      strip.firstChild.textContent = state + " · " + heading;
+      const [, text, action] = strip.firstChild.children;
+      text.textContent = state + " · " + heading;
+      action.textContent = t("open");
       return;
     }
-    const current = live ? $("live-header") : $("hero");
-    const signature = [c.key, c.paused, c.recording, c.takeover, LiveAudio.listening, LiveAudio.talking, language, live, alert?.seq].join();
+    const current = $("live-header");
+    const signature = [c.key, c.paused, c.recording, c.takeover, LiveAudio.listening, LiveAudio.talking, language, alert?.seq].join();
     if (current.firstChild?.dataset.signature === signature)
       current.firstChild.querySelector("strong").textContent = "●  " + state;
     else {
       const hero = node("div", null, "live-hero");
       hero.dataset.signature = signature;
       const actions = node("div", null, "actions");
-      if (!live) actions.append(button(tr("К разговору →", "Open call →"), () => liveView(c.key)));
       const mine = LiveAudio.listening && LiveAudio.key === c.key;
       actions.append(
         button(mine ? tr("🎧 Не слушать", "🎧 Stop listening") : tr("🎧 Слушать", "🎧 Listen"), () =>
@@ -1248,7 +1251,6 @@ window.Workspace = (() => {
       hero.append(actions);
       current.replaceChildren(hero);
     }
-    if (!live) return;
     $("send-tip").disabled = false;
     const text = $("live-text");
     // The translations themselves are part of the marker: a new target language replaces
@@ -1645,6 +1647,14 @@ window.Workspace = (() => {
     plus: '<path d="M5 12h14" />\n  <path d="M12 5v14" />',
     "phone-outgoing":
       '<path d="m16 8 6-6" />\n  <path d="M22 8V2h-6" />\n  <path d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384" />',
+    house: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />',
+    calendar: '<path d="M8 2v4M16 2v4M3 10h18" /><rect width="18" height="18" x="3" y="4" rx="2" />',
+    tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z" /><circle cx="7.5" cy="7.5" r=".5" fill="currentColor" />',
+    package: '<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z" /><path d="M12 22V12M3.29 7 12 12l8.71-5M7.5 4.27l9 5.15" />',
+    wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z" />',
+    ban: '<circle cx="12" cy="12" r="10" /><path d="m4.9 4.9 14.2 14.2" />',
+    redo: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" />',
+    pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" />',
     "chevron-right": '<path d="m9 18 6-6-6-6" />',
     "chevron-left": '<path d="m15 18-6-6 6-6" />',
     cpu: '<rect width="16" height="16" x="4" y="4" rx="2" /><rect width="6" height="6" x="9" y="9" rx="1" /><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2" />',
@@ -1953,14 +1963,16 @@ window.Workspace = (() => {
   translate();
   document.querySelectorAll("[data-i18n]").forEach((e) => (e.textContent = t(e.dataset.i18n)));
   function routeName(id) {
-    if (id === "home-panel") return tab === "drafts" ? "drafts" : "calls";
-    if (id === "live-panel") return "calls";
+    if (id === "home-panel" || id === "live-panel") return "home";
+    if (id === "queue-panel") return tab;
     if (id === "setup-panel") return "wizard";
     if (["storage-panel", "assistant-panel", "agents-panel", "about-panel", "monitor-panel", "balances-panel"].includes(id)) return id.replace("-panel", "");
     return null;
   }
   return {
+    ui: { tr, node, button, icon, panel, info, row, fmt, langs },
     home,
+    queue,
     wizard,
     routeName,
     view,
@@ -1972,7 +1984,6 @@ window.Workspace = (() => {
     review,
     trace,
     translate,
-    audio,
     selectSnapshot,
     get frozen() {
       return frozen;

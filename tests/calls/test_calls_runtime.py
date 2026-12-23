@@ -576,3 +576,72 @@ def test_saved_custom_playbook_survives_migration_and_the_next_save(calls):
     assert client.put(root + "/prompts", json=settings).status_code == 200
     saved = client.get(root + "/prompts").json()["settings"]
     assert saved["playbook"].startswith(custom.rstrip()) and saved["coach"] == settings["coach"]
+
+
+def test_history_names_a_call_and_describes_its_scenario(calls):
+    app, client = calls
+    account = client.get("/auth/me").json()["account"]["id"]
+    path = "/api/calls/runtime/history"
+    task = client.post("/api/simulation-demo", json={}).json()
+    document = client.get(f"/api/tasks/{task['id']}").json()["document"]
+    text = app.state.artifacts.store(
+        account, "call_transcript", b"[]", "until_deleted", session_id="call", task_id=task["id"]
+    )
+    audio = app.state.artifacts.store(
+        account, "call_audio", b"test", "until_deleted", session_id="call"
+    )
+    [item] = client.get(path).json()
+    assert item["key"] == "call" and item["title"] == item["scenario"] == task["title"]
+    assert item["recipient"] == document["target"]["organization"]
+    assert item["phone"] == document["target"]["phone_number"]
+
+    assert client.put(path + "/call/title", json={"title": "  Shelf   repair "}).status_code == 204
+    [item] = client.get(path).json()
+    assert (item["title"], item["scenario"]) == ("Shelf repair", task["title"])
+    assert client.put(path + "/other/title", json={"title": "x"}).status_code == 404
+    assert client.put(path + "/call/title", json={"title": ""}).status_code == 204
+    assert client.get(path).json()[0]["title"] == task["title"]
+
+    def names():
+        return app.state.database.connection.execute("SELECT * FROM call_titles").fetchall()
+
+    client.put(path + "/call/title", json={"title": "Shelf"})
+    client.delete("/api/artifacts/" + text)
+    assert len(names()) == 1
+    client.delete("/api/artifacts/" + audio)  # the name goes with the last file
+    assert names() == []
+
+
+def test_saved_transcript_is_translated_once_and_deleted_with_the_call(calls):
+    app, client = calls
+    account = client.get("/auth/me").json()["account"]["id"]
+    turns = [
+        {"role": "user", "text": "Buenos días, ¿en qué puedo ayudarle?"},
+        {"role": "agent", "text": "", "dtmf": "1"},
+        {"role": "agent", "text": "Здравствуйте, я звоню по поводу полки."},
+    ]
+    artifact = app.state.artifacts.store(
+        account, "call_transcript", json.dumps(turns).encode(), "until_deleted", session_id="call"
+    )
+    asked = []
+
+    class Voice:
+        def chat(self, account_id, messages):
+            asked.append(messages[-1]["content"])
+            return "Добрый день"
+
+    app.state.voice = Voice()
+    path = "/api/calls/runtime/history/" + artifact
+    assert client.get(path + "?language=ru").json() == turns  # reading never pays
+    for _ in range(2):
+        reply = client.post(path + "/translation", json={"language": "ru"}).json()
+        assert reply[0]["translation"] == {"language": "ru", "text": "Добрый день"}
+        assert "translation" not in reply[1]
+    assert asked == [turns[0]["text"]]
+    assert client.get(path + "?language=ru").json() == reply
+    assert client.get(path).json() == turns
+    assert client.post(path + "/translation", json={"language": "xx"}).status_code == 422
+    client.delete("/api/artifacts/" + artifact)
+    saved = app.state.database.connection.execute("SELECT * FROM transcript_translations")
+    assert saved.fetchall() == []
+    assert client.post(path + "/translation", json={"language": "ru"}).status_code == 404

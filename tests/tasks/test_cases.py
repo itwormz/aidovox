@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 
 import pytest
+import yaml
 from pydantic import ValidationError
 from support import fictional_number
 
+from aidovox.tasks import cases
 from aidovox.tasks.brief import blank_document
 from aidovox.tasks.cases import (
     CATALOG,
@@ -388,3 +391,18 @@ def test_practice_call_builds_a_valid_task():
     assert "confirm_time_within_windows" in task["authority"]["allowed_actions"]
     # The persona is for whoever plays the shop; the assistant must not see it.
     assert "instep pressure" not in str(task)
+
+
+def test_every_reported_field_of_a_case_has_a_label():
+    root = Path(cases.__file__).parents[1]
+    static = root / "web/static"
+    labels = (static / "workbench.js").read_text() + (static / "workspace.js").read_text()
+    stored = yaml.safe_load((root / "tasks/cases.yaml").read_text())["cases"]
+    fields = {
+        name
+        for case in stored
+        for part in case["document"].values()
+        for name in part.get("output", {}).get("fields", {})
+    }
+    assert fields
+    assert [name for name in sorted(fields) if f"result_{name}:" not in labels] == []

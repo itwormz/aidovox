@@ -6,8 +6,24 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A home page: what needs attention (a promised callback, a call worth repeating, a
+  failure, a low balance), the nearest and latest calls, and the state of the line,
+  the models and the balances.
+- Each saved call has its own page with the conversation, the result, the recording and
+  the call details, and its own address.
+- A saved conversation can be translated into the interface language. The translation is
+  kept and deleted with the transcript.
+- Calls can be renamed in the history and found by name, recipient, scenario or number.
+- The call result records the language and the average pause before a reply.
+
 ### Changed
 
+- The call history is compact: grouped by day, with the kind of call, who was called, the
+  scenario, the outcome, the length and the time, and a filter by outcome.
+- The scenario used on the line and the readiness list moved from the calls page to
+  Diagnostics.
 - Settings open in their own side menu, grouped by topic, and the back link returns to
   the screen you came from. The main menu has quick links to telephony, models and
   balances instead of the theme switch.

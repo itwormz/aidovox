@@ -199,7 +199,9 @@ balance to count down from or add an optional management key.
 
 ## 📞 Calls
 
-**Calls** shows upcoming tasks, drafts and history. **New call** starts with
+**Home** gathers what needs attention, the nearest and latest calls and the state of
+the line, models and balances. **Calls** shows the history, upcoming tasks and
+drafts. **New call** starts with
 ready-made cases: an appointment, price and availability, an order, a parcel by
 tracking number, a fault, cancelling a service and lowering a bill. Pick one and
 answer its questions; the draft opens in the editor with the goal, strategy,
@@ -301,7 +303,9 @@ Text simulation never dials.
   transcripts; both are kept for seven days by default. Audio is recorded only
   if you confirmed the other party's consent when applying the scenario.
   Transcripts hide recognised phone numbers and e-mail addresses by default.
-  In **Calls → History** you can play a recording, download it as stereo WAV or delete it.
+  Open a call in **Calls → History** to play its recording, download it as stereo WAV or
+  delete it. **Translate** adds your language under each line of a saved conversation:
+  one billable model request per line, once. The pencil renames a call.
 - 🔬 **Debugging.** **Diagnostics → Call debugger** shows STT, LLM and TTS
   timings, the time to the first audio frame and the latest model request.
 

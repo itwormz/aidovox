@@ -36,7 +36,7 @@ from aidovox.telephony.runtime import (
 from aidovox.voice.service import VoiceService
 
 from .dialogue import DisclosureGuard, TaskDialogue, forbidden_values
-from .prompts import load_prompts
+from .prompts import Prompts, load_prompts
 
 # Calls without a scenario; a scenario sets its own limit.
 MAX_CALL_SECONDS = 1800.0
@@ -250,6 +250,18 @@ def samples_from_pcm(payload: bytes) -> array:
     samples = array("h")
     samples.frombytes(payload[: len(payload) - (len(payload) % 2)])
     return samples
+
+
+def translate_line(voice, account_id: str, prompts: Prompts, text: str, code: str) -> str:
+    """One line of a call in the operator's language."""
+    language = LANGUAGE_NAMES[code]
+    if transcript_language(text) == language:
+        return text  # already readable: no billable request
+    messages = [
+        {"role": "system", "content": prompts.translate.replace("{language}", language)},
+        {"role": "user", "content": text},
+    ]
+    return voice.chat(account_id, messages)
 
 
 class VoiceCallRuntime:
@@ -466,15 +478,7 @@ class VoiceCallRuntime:
             del history[: -self.history_limit]
 
         def translate(text: str, code: str) -> str:
-            language = LANGUAGE_NAMES[code]
-            if transcript_language(text) == language:
-                return text  # already readable: no billable request
-            instruction = self.prompts.translate.replace("{language}", language)
-            messages = [
-                {"role": "system", "content": instruction},
-                {"role": "user", "content": text},
-            ]
-            return self.voice.chat(self.account_id, messages)
+            return translate_line(self.voice, self.account_id, self.prompts, text, code)
 
         stream_method = getattr(self.voice, "synthesize_stream", None)
 

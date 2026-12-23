@@ -122,7 +122,8 @@ body:has(#workspace:not([hidden])) main {
   z-index: 3;
 }
 #rail button,
-#new-call {
+#new-call,
+#home-new-call {
   display: inline-flex;
   gap: 12px;
   align-items: center;
@@ -235,7 +236,8 @@ button.primary,
 .spread h2 {
   margin: 0;
 }
-#new-call {
+#new-call,
+#home-new-call {
   padding: 12px 18px;
   font-size: 15px;
   gap: 7px;
@@ -270,7 +272,6 @@ button.primary,
   margin-bottom: 8px;
   background: var(--surface);
 }
-#home-panel > details,
 #task-list > details,
 #monitor-panel > details,
 .editor-summary,
@@ -283,21 +284,11 @@ button.primary,
   margin-top: 18px;
   min-width: 0;
 }
-#home-panel > details summary,
 #task-list > details summary,
 .pane summary {
   font-weight: 580;
 }
-#home-panel > details:not([open]) {
-  background: transparent;
-  padding: 10px 0;
-  margin: 8px 0;
-  border: none;
-  color: var(--muted);
-  font-size: 14px;
-}
 #queue > .queue-row,
-#history > .card,
 #tasks > .card,
 #phone-lines > .spread {
   display: flex;
@@ -313,15 +304,14 @@ button.primary,
   background: var(--surface);
 }
 #queue > .queue-row:hover,
-#tasks > .card:hover,
-#history > .card:hover {
+#tasks > .card:hover {
   background: var(--surface-2);
 }
-:is(#queue, #history, #tasks, #phone-lines) > :first-child {
+:is(#queue, #tasks, #phone-lines) > :first-child {
   border-top-left-radius: 16px;
   border-top-right-radius: 16px;
 }
-:is(#queue, #history, #tasks, #phone-lines) > :last-child {
+:is(#queue, #tasks, #phone-lines) > :last-child {
   border-bottom-left-radius: 16px;
   border-bottom-right-radius: 16px;
 }
@@ -352,7 +342,6 @@ small,
 #phone-lines small {
   margin: 3px 0 0;
 }
-#history button,
 #tasks button,
 .pane button {
   margin: 0;
@@ -360,9 +349,6 @@ small,
 #tasks,
 #phone-lines {
   margin: 18px 0;
-}
-#call-transcript {
-  scroll-margin: 20px;
 }
 audio {
   display: block;
@@ -459,11 +445,19 @@ audio {
   color: #fff;
 }
 .return-live {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   width: 100%;
   margin-bottom: 20px;
-  color: var(--accent);
-  background: var(--accent-soft);
+  color: var(--success);
+  background: var(--success-soft);
   border: 0;
+  text-align: left;
+}
+.return-live > :nth-child(2) {
+  flex: 1;
+  min-width: 0;
 }
 #traces {
   display: grid;
@@ -616,7 +610,7 @@ audio {
   }
   #rail-main:not([hidden]) {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(6, 1fr);
     gap: 1px;
   }
   #rail-main button {
@@ -660,7 +654,8 @@ audio {
   .tabs {
     margin: 12px 0;
   }
-  #new-call {
+  #new-call,
+  #home-new-call {
     font-size: 13px;
     padding: 10px;
   }
@@ -697,8 +692,7 @@ audio {
     height: 8px;
   }
   #queue > .queue-row,
-  #history > .card,
-  #tasks > .card {
+    #tasks > .card {
     padding: 13px;
     gap: 8px;
     flex-wrap: wrap;
@@ -755,15 +749,8 @@ audio {
 #assistant-panel .pane > h2 {
   margin-top: 24px;
 }
-#call-transcript li {
-  margin: 12px auto;
-}
 #workspace :is(pre, textarea) {
   overflow-wrap: anywhere;
-}
-#history-panel:has(#call-transcript audio) #history {
-  max-height: 300px;
-  overflow: auto;
 }
 .live-hero strong {
   font-variant-numeric: tabular-nums;
@@ -1368,7 +1355,7 @@ body:has(#workspace:not([hidden])) main {
 }
 
 /* 2. Cards: one padding, children stacked with one gap. */
-#workspace :is(.card, .pane):not(:is(#queue, #history, #tasks) > *) {
+#workspace :is(.card, .pane):not(:is(#queue, #tasks) > *) {
   padding: var(--s-5);
   border-radius: var(--radius);
 }
@@ -1430,12 +1417,10 @@ body:has(#workspace:not([hidden])) main {
 #workspace :is(.spread, .page-head):has(> h1) {
   min-height: 48px;
 }
-#new-call {
+#new-call,
+#home-new-call {
   padding: 10px 16px;
   font-size: 14px;
-}
-#home-panel > details:not([open]) {
-  padding: var(--s-2) 0;
 }
 
 /* 3. Action rows: flex, wrap, one gap. Never rely on button margins. */
@@ -1462,15 +1447,15 @@ body:has(#workspace:not([hidden])) main {
 }
 
 /* 4. Row lists: one rounded container, hairline dividers, no double borders. */
-:is(#queue, #history, #tasks, #phone-lines) {
+:is(#queue, #tasks, #phone-lines) {
   display: flex;
   flex-direction: column;
   margin: 0;
 }
-:is(#queue, #history, #tasks, #phone-lines) > * + * {
+:is(#queue, #tasks, #phone-lines) > * + * {
   margin-top: -1px;
 }
-:is(#queue, #history, #tasks) > * > div {
+:is(#queue, #tasks) > * > div {
   min-width: 0;
   overflow-wrap: break-word;
 }
@@ -1577,7 +1562,7 @@ body:has(#workspace:not([hidden])) main {
   :root:root {
     --text-xl: 24px;
   }
-    #workspace :is(.card, .pane):not(:is(#queue, #history, #tasks) > *) {
+    #workspace :is(.card, .pane):not(:is(#queue, #tasks) > *) {
     padding: var(--s-4);
   }
   #workspace .tabs,
@@ -2286,3 +2271,216 @@ button.ui-select.ui-invalid {
 .balance details { margin-top: var(--space-2); }
 .balance details label { display: block; margin-top: var(--space-3); }
 .balance details label small { display: block; }
+
+/* Home, call history and the page of one call. */
+.tile {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+}
+.tile.tone-accent { background: var(--accent-soft); color: var(--accent); }
+.tile.tone-violet { background: var(--violet-soft); color: var(--violet); }
+.tile.tone-teal { background: var(--teal-soft); color: var(--teal); }
+.tile.tone-warn { background: var(--warning-soft); color: var(--warning); }
+.tile.tone-bad { background: var(--danger-soft); color: var(--danger); }
+.dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.dot.tone-ok { color: var(--success); }
+.dot.tone-warn { color: var(--warning); }
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+#workspace .chip {
+  margin: 0;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+#workspace .chip[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+#workspace .day {
+  margin: var(--s-4) 0 var(--s-2);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.call-list {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.call-row {
+  display: flex;
+  align-items: center;
+  padding-right: var(--s-2);
+}
+.call-row + .call-row,
+.home-row + .home-row { border-top: 1px solid var(--border); }
+.call-row:hover { background: var(--surface-2); }
+#workspace :is(.call-open, .home-row) {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-width: 0;
+  margin: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  font-weight: 400;
+}
+#workspace .call-open {
+  flex: 1;
+  padding: 10px var(--s-3);
+  border: 0;
+  border-radius: 0;
+}
+#workspace .home-row {
+  width: 100%;
+  margin-top: 0;
+  padding: 10px 0;
+  border-width: 0;
+  border-radius: 0;
+}
+#workspace .pane > .home-row + .home-row { margin-top: 0; border-top-width: 1px; }
+#workspace button.home-row:hover strong { color: var(--accent); }
+.call-name {
+  flex: 1;
+  min-width: 0;
+}
+.call-name > * {
+  display: block;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.call-name strong { font-weight: 600; }
+:is(.call-open, .home-row) .badge { flex: none; }
+:is(.call-length, .call-time) {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.call-row .call-length { min-width: 56px; }
+#workspace .icon-button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--muted);
+}
+#workspace .icon-button:hover { background: var(--accent-soft); color: var(--accent); }
+.icon-button svg { width: 17px; height: 17px; }
+.rename {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  padding: var(--s-2);
+}
+.rename input {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin: 0;
+}
+#workspace .rename button { margin: 0; }
+#home {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+#home > *,
+.home-columns > *,
+.call-grid-page > *,
+.call-side > * { margin: 0 !important; }
+.home-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-4);
+}
+#home-date { margin: 0; }
+#workspace .home-states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-5);
+}
+#workspace .home-states > .home-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+#workspace .home-state:hover { color: var(--accent); }
+.home-state strong { font-variant-numeric: tabular-nums; }
+#workspace .back { align-self: flex-start; }
+.call-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+.call-title { flex: 1 1 320px; min-width: 0; }
+.call-heading { display: flex; align-items: center; gap: var(--s-1); }
+#workspace .call-heading h1 { min-height: 0; }
+.call-title > p { margin: 2px 0 0; }
+.call-grid-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: var(--s-4);
+  align-items: start;
+}
+.call-grid-page .chat { max-height: none; }
+.call-side { display: grid; gap: var(--s-4); }
+.facts {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  gap: var(--s-2) var(--s-3);
+  font-size: var(--text-sm);
+}
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+#workspace .danger-link { color: var(--danger); }
+@media (max-width: 1000px) {
+  .home-columns,
+  .call-grid-page { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  #workspace .call-open { flex-wrap: wrap; row-gap: 4px; }
+  .call-open .call-name { flex-basis: calc(100% - 60px); }
+  .call-open .badge { margin-left: 48px; }
+  .call-row .call-length { display: none; }
+  .call-row .call-time { flex: 1; }
+  .home-row .call-name > * { white-space: normal; }
+}
