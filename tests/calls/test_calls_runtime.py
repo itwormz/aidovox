@@ -636,11 +636,12 @@ def test_history_names_a_call_and_describes_its_scenario(calls):
     [item] = client.get(path).json()
     assert item["recipient"] == document["target"]["organization"]
 
-    assert client.put(path + "/call/title", json={"title": "  Shelf   repair "}).status_code == 204
+    renamed = client.put(path + "/call/title", json={"title": "  Shelf \x85 repair "})
+    assert renamed.json() == {"title": "Shelf repair"}
     [item] = client.get(path).json()
     assert (item["title"], item["scenario"]) == ("Shelf repair", task["title"])
     assert client.put(path + "/other/title", json={"title": "x"}).status_code == 404
-    assert client.put(path + "/call/title", json={"title": ""}).status_code == 204
+    assert client.put(path + "/call/title", json={"title": ""}).json() == {"title": ""}
     assert client.get(path).json()[0]["title"] == task["title"]
 
     def names():

@@ -308,6 +308,7 @@ class ReplySpeech:
     error: Exception | None = None
     audible: bool = False  # its first sound is on the way to the other side
     dropped: bool = False  # they went on talking before that sound
+    sounded: bool = False  # audio was queued for the other side
     settled: threading.Event = field(default_factory=threading.Event)
 
     def begin(self, continuing: bool) -> bool:
@@ -315,6 +316,13 @@ class ReplySpeech:
         self.audible, self.dropped = not continuing, continuing
         self.settled.set()
         return self.audible
+
+    def note_sound(self) -> None:
+        self.sounded = True
+
+    def was_heard(self) -> bool:
+        """Whether any audio went out; none does while the call is paused."""
+        return self.sounded
 
     def went_ahead(self) -> bool:
         """Wait for the first sound; False if the reply was dropped instead."""
@@ -344,6 +352,7 @@ class ReplySpeech:
                     epoch=self.epoch,
                     end_call=lambda: self.end_call,
                     begin=lambda: self.begin(continuing()),
+                    on_sound=self.note_sound,
                 )
             except Exception as error:  # noqa: BLE001 - raised again in the turn's thread
                 self.error = error
@@ -1395,7 +1404,6 @@ class CallRuntime:
         if answer == self.greeting:
             self.greeting_pending = False
         self._stage = "tts"
-        sounded = threading.Event()
         try:
             if speech.thread is not None:
                 speech.finish(answer, spoken.end_call)
@@ -1405,7 +1413,7 @@ class CallRuntime:
                 epoch=epoch,
                 end_call=lambda: spoken.end_call,
                 metrics={**metrics, "end_call": spoken.end_call},
-                begin=lambda: sounded.set() or True,
+                on_sound=speech.note_sound,
             )
         except Exception:
             with self._lock:
@@ -1414,7 +1422,7 @@ class CallRuntime:
                     self.end_reason = self.end_reason or "assistant"
             raise
         finally:
-            if (speech.audible or sounded.is_set()) and self.with_person:
+            if speech.was_heard() and self.with_person:
                 self.issues.said(answer, number)
 
     def _speak(
@@ -1425,11 +1433,13 @@ class CallRuntime:
         epoch: int | None = None,
         end_call: Callable[[], bool] = lambda: False,
         begin: Callable[[], bool] = lambda: True,
+        on_sound: Callable[[], None] = lambda: None,
     ) -> None:
         """Queue the speech while it is still being synthesized, so it starts sooner.
 
         The text may come in parts while it is written; ``end_call`` is asked at the end.
-        ``begin`` is asked before the first sound and may still cancel the speech.
+        ``begin`` is asked before the first sound and may still cancel the speech;
+        ``on_sound`` is told once audio is on its way, which a pause prevents.
         """
         synth_started = self.clock()
         parts = (text,) if isinstance(text, str) else text
@@ -1459,6 +1469,8 @@ class CallRuntime:
                         record["output_rate_hz"] = self.sample_rate
                         self._pending_metrics = record
                     self._outgoing.extend(frames)
+                    if not queued:
+                        on_sound()
                     queued += len(frames)
                 if last:
                     if record is not None:

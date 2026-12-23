@@ -113,8 +113,7 @@ window.Calls = (() => {
     form.onsubmit = (event) => {
       event.preventDefault();
       run(async () => {
-        const title = input.value.trim().split(/\s+/).join(" "); // as the server stores it
-        await api(`${root}/history/${encodeURIComponent(item.key)}/title`, { title }, "PUT");
+        const { title } = await api(`${root}/history/${encodeURIComponent(item.key)}/title`, { title: input.value }, "PUT");
         item.title = title || item.scenario;
         done();
       }, save);

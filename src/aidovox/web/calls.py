@@ -342,7 +342,7 @@ def build_calls_router() -> APIRouter:
                 lines = await translate_all(request, principal, artifact_id, turns, body.language)
         return translated(turns, lines, body.language)
 
-    @router.put("/history/{key}/title", status_code=204)
+    @router.put("/history/{key}/title")
     async def rename_call(
         key: str,
         body: TitleBody,
@@ -350,8 +350,11 @@ def build_calls_router() -> APIRouter:
         principal: Annotated[Principal, Depends(get_web_administrator)],
         auth: Annotated[AuthService, Depends(get_auth_service)],
         csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
-    ) -> None:
-        """Name a call in the history; an empty name brings the scenario's title back."""
+    ) -> dict[str, str]:
+        """Name a call in the history; an empty name brings the scenario's title back.
+
+        Returns the name as it is stored.
+        """
         auth.require_csrf(principal, csrf_token)
         title = " ".join(body.title.split())
         with request.app.state.database.transaction() as connection:
@@ -371,6 +374,7 @@ def build_calls_router() -> APIRouter:
                     "DELETE FROM call_titles WHERE account_id = ? AND call_key = ?",
                     (principal.account_id, key),
                 )
+        return {"title": title}
 
     @router.get("")
     async def active_calls(

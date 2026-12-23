@@ -95,3 +95,21 @@ def test_a_reply_that_was_not_heard_is_not_a_repetition():
     assert runtime.issues.items == []
     runtime._take_turn(speech)
     assert [issue["kind"] for issue in runtime.issues.items] == ["repeated"]
+
+
+def test_a_reply_silenced_by_a_pause_is_not_a_repetition():
+    said = "Хочу записаться на завтра на десять утра."
+
+    def paused_meanwhile(_text):
+        runtime.pause()
+        return array("h", [500] * 480)
+
+    runtime = CallRuntime(
+        transcribe=lambda _: "Да.", reply=lambda _: said, synthesize=paused_meanwhile
+    )
+    speech = array("h", [900] * 1600)
+    runtime._take_turn(speech)
+    runtime.resume()
+    runtime.synthesize = lambda _: array("h", [500] * 480)
+    runtime._take_turn(speech)
+    assert runtime.issues.items == []
