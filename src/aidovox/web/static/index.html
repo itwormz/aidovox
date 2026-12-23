@@ -17,6 +17,7 @@
   <script src="/assets/workspace.js" defer></script>
   <script src="/assets/about.js" defer></script>
   <script src="/assets/backup.js" defer></script>
+  <script src="/assets/balances.js" defer></script>
 </head>
 <body>
   <header><button type="button" class="brand" data-home aria-label="AidoVox"><img src="/assets/aidovox.svg" width="24" height="24" alt="">AidoVox</button>
@@ -62,7 +63,7 @@
         <div id="hero"></div>
         <div class="spread tabs" id="call-tabs"><div><button data-route="home" data-i18n="upcoming"></button><button data-route="drafts" data-i18n="drafts"></button><button data-route="history" data-i18n="callHistory"></button></div><input id="find-call" type="search"></div>
       </div>
-      <section id="home-panel" hidden><div id="queue"></div><details id="connection"><summary data-i18n="supervisionScenario"></summary><div id="telephony-supervision"></div></details><details><summary data-i18n="diagnostics"></summary><div id="readiness"></div></details></section>
+      <section id="home-panel" hidden><div id="queue"></div><div id="balances" class="card" hidden></div><details id="connection"><summary data-i18n="supervisionScenario"></summary><div id="telephony-supervision"></div></details><details><summary data-i18n="diagnostics"></summary><div id="readiness"></div></details></section>
       <section id="live-panel" hidden><div id="live-header"></div><div class="editor-grid"><div class="card" id="live-text"></div><div class="card"><div id="live-policy"></div><div id="live-translate" hidden></div><div id="live-keypad" hidden></div><label for="live-tip" data-i18n="coaching"></label><textarea id="live-tip" rows="3"></textarea><div class="actions"><button id="send-tip" class="primary" data-i18n="sendCoach"></button><button data-route="monitor" data-i18n="debug"></button></div></div></div></section>
       <section id="monitor-panel" hidden>
         <div class="spread"><h1 data-i18n="debug"></h1><button id="freeze" data-i18n="freeze"></button></div>

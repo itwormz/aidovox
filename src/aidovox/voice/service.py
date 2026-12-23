@@ -91,6 +91,13 @@ CALL_TIMEOUT_SECONDS = 10
 CALL_MAX_TOKENS = 1500
 
 
+def _is_local(host: str) -> bool:
+    try:
+        return not ipaddress.ip_address(host).is_global
+    except ValueError:
+        return "." not in host or host.endswith((".local", ".lan", ".internal"))
+
+
 def is_transient(error: Exception) -> bool:
     if isinstance(error, httpx.HTTPStatusError):
         return error.response.status_code in TRANSIENT_STATUSES
@@ -349,6 +356,17 @@ class VoiceService:
         yield from self._attempts(
             "tts_failed", lambda: adapter.synthesize_stream(text, response_format)
         )
+
+    def cloud_accounts(self, account_id: str) -> list[tuple[str, str, str]]:
+        """Component, host and key of every saved profile that uses a cloud provider."""
+        accounts = []
+        for component in ("stt", "llm", "tts"):
+            row = self._row(account_id, component)
+            host = urlsplit(row["base_url"] or "").hostname if row else None
+            token = self._read_token(row["credential_ref"]) if row else None
+            if host and token and not _is_local(host):
+                accounts.append((component, host, token))
+        return accounts
 
     def is_active(self, account_id: str, component: Component) -> bool:
         row = self._row(account_id, component)
