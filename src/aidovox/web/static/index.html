@@ -21,13 +21,16 @@
 </head>
 <body>
   <header><button type="button" class="brand" data-home aria-label="AidoVox"><img src="/assets/aidovox.svg" width="24" height="24" alt="">AidoVox</button>
-    <div class="account"><span id="username"></span><details id="language-menu" class="menu">
+    <div class="account"><details id="language-menu" class="menu">
       <summary id="language-label"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.6 3 2.6 15 0 18"/><path d="M12 3c-2.6 3-2.6 15 0 18"/></svg><span id="language-code">RU</span><span class="sr-only" data-i18n="language"></span></summary>
       <div class="menu-pop"><button type="button" data-language="ru">Русский</button><button type="button" data-language="en">English</button></div>
     </details><details id="appearance-menu" class="menu">
       <summary id="appearance-label"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></svg><span class="sr-only" data-i18n="appearance"></span></summary>
       <div class="menu-pop"><p class="menu-group" data-i18n="theme"></p><button type="button" data-theme-value="system" data-i18n="themeSystem"></button><button type="button" data-theme-value="light" data-i18n="themeLight"></button><button type="button" data-theme-value="dark" data-i18n="themeDark"></button></div>
-    </details><button id="logout" hidden data-i18n="logout"></button></div>
+    </details><details id="account-menu" class="menu" hidden>
+      <summary id="account-label"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span class="sr-only" data-i18n="account"></span></summary>
+      <div class="menu-pop"><p class="account-name"><strong id="username"></strong><small id="user-role"></small></p><button type="button" id="logout" hidden data-i18n="logout"></button></div>
+    </details></div>
   </header>
   <main>
     
@@ -46,24 +49,44 @@
     <section id="workspace" hidden>
       <nav id="rail">
         <button type="button" class="wordmark" data-home aria-label="AidoVox"><img src="/assets/aidovox.svg" width="38" alt="">AidoVox</button>
-        <button data-route="home" data-icon="phone"><span data-i18n="callsHome"></span></button>
-        <button data-route="tasks" data-icon="files"><span data-i18n="tasks"></span></button>
-        <button data-route="library" data-icon="users"><span data-i18n="peopleNav"></span></button>
-        <hr>
-        <button data-route="status" data-icon="activity"><span data-i18n="diagnostics"></span></button>
-        <button data-route="telephony" data-icon="settings"><span data-i18n="preferences"></span></button>
-        <div class="theme-switch"><button data-theme-value="light" data-i18n="themeLight"></button><button data-theme-value="dark" data-i18n="themeDark"></button></div>
+        <div id="rail-main" class="rail-group">
+          <button type="button" data-route="home" data-icon="phone"><span data-i18n="callsHome"></span></button>
+          <button type="button" data-route="tasks" data-icon="files"><span data-i18n="tasks"></span></button>
+          <button type="button" data-route="library" data-icon="users"><span data-i18n="peopleNav"></span></button>
+          <button type="button" data-route="status" data-icon="activity"><span data-i18n="diagnostics"></span></button>
+          <div class="rail-foot">
+          <p class="rail-caption" data-i18n="quickSettings"></p>
+          <button type="button" data-route="telephony" data-icon="phone-outgoing"><span data-i18n="telephonyTitle"></span></button>
+          <button type="button" data-route="models" data-icon="cpu"><span data-i18n="models"></span></button>
+          <button type="button" data-route="balances" data-icon="dollar" data-admin><span data-i18n="balancesTitle"></span></button>
+          <button type="button" data-route="settings" data-icon="settings"><span data-i18n="allSettings"></span></button>
+          </div>
+        </div>
+        <div id="rail-settings" class="rail-group" hidden>
+          <button type="button" id="settings-back" class="rail-back" data-icon="chevron-left"><span data-i18n="preferences"></span></button>
+          <p class="rail-caption" data-admin data-i18n="groupAssistant"></p>
+          <button type="button" data-route="assistant" data-icon="message" data-admin><span data-i18n="assistant"></span></button>
+          <p class="rail-caption" data-i18n="groupConnections"></p>
+          <button type="button" data-route="telephony" data-icon="phone-outgoing"><span data-i18n="telephonyTitle"></span></button>
+          <button type="button" data-route="models" data-icon="cpu"><span data-i18n="models"></span></button>
+          <button type="button" data-route="voices" data-icon="mic"><span data-i18n="voicesTitle"></span></button>
+          <button type="button" data-route="balances" data-icon="dollar" data-admin><span data-i18n="balancesTitle"></span></button>
+          <p class="rail-caption" data-admin data-i18n="groupData"></p>
+          <button type="button" data-route="storage" data-icon="database" data-admin><span data-i18n="storage"></span></button>
+          <p class="rail-caption" data-i18n="groupSystem"></p>
+          <button type="button" data-route="wizard" data-icon="list-checks" data-admin><span data-i18n="wizard"></span></button>
+          <button type="button" data-route="agents" data-icon="plug" data-admin><span data-i18n="agents"></span></button>
+          <button type="button" data-route="about" data-icon="info"><span data-i18n="about"></span></button>
+        </div>
       </nav>
       <div id="agent-requests" role="status" hidden></div><div id="dial-strip" role="status" hidden></div><div id="live-strip" hidden></div>
-      <div id="settings-heading" class="page-head" hidden><h1 data-i18n="preferences"></h1></div>
-      <div id="settings-tabs" class="tabs" hidden><button data-route="wizard" data-i18n="wizard"></button><button data-route="assistant" data-i18n="assistant"></button><button data-route="telephony" data-i18n="telephonyTitle"></button><button data-route="models" data-i18n="models"></button><button data-route="voices" data-i18n="voicesTitle"></button><button data-route="storage" data-i18n="storage"></button><button data-route="agents" data-i18n="agents"></button><button data-route="about" data-i18n="about"></button></div>
-      <section id="setup-panel" hidden></section><section id="assistant-panel" hidden></section><section id="agents-panel" hidden></section><section id="storage-panel" hidden></section><section id="about-panel" hidden></section><section id="case-panel" hidden></section>
+      <section id="setup-panel" hidden></section><section id="assistant-panel" hidden></section><section id="agents-panel" hidden></section><section id="storage-panel" hidden></section><section id="about-panel" hidden></section><section id="balances-panel" hidden><h1 data-i18n="balancesTitle"></h1><p class="muted" data-i18n="balancesHelp"></p><div id="balances" class="card" hidden></div></section><section id="case-panel" hidden></section>
       <div id="calls-heading" hidden>
         <div class="spread"><h1 data-i18n="callsHome"></h1><div class="actions"><button id="import-task" data-i18n="importScenario"></button><button id="new-call" class="primary" data-icon="plus"><span data-i18n="newCall"></span></button></div></div>
         <div id="hero"></div>
         <div class="spread tabs" id="call-tabs"><div><button data-route="home" data-i18n="upcoming"></button><button data-route="drafts" data-i18n="drafts"></button><button data-route="history" data-i18n="callHistory"></button></div><input id="find-call" type="search"></div>
       </div>
-      <section id="home-panel" hidden><div id="queue"></div><div id="balances" class="card" hidden></div><details id="connection"><summary data-i18n="supervisionScenario"></summary><div id="telephony-supervision"></div></details><details><summary data-i18n="diagnostics"></summary><div id="readiness"></div></details></section>
+      <section id="home-panel" hidden><div id="queue"></div><details id="connection"><summary data-i18n="supervisionScenario"></summary><div id="telephony-supervision"></div></details><details><summary data-i18n="diagnostics"></summary><div id="readiness"></div></details></section>
       <section id="live-panel" hidden><div id="live-header"></div><div class="editor-grid"><div class="card" id="live-text"></div><div class="card"><div id="live-policy"></div><div id="live-translate" hidden></div><div id="live-keypad" hidden></div><label for="live-tip" data-i18n="coaching"></label><textarea id="live-tip" rows="3"></textarea><div class="actions"><button id="send-tip" class="primary" data-i18n="sendCoach"></button><button data-route="monitor" data-i18n="debug"></button></div></div></div></section>
       <section id="monitor-panel" hidden>
         <div class="spread"><h1 data-i18n="debug"></h1><button id="freeze" data-i18n="freeze"></button></div>
@@ -136,10 +159,10 @@
       </section>
       <section id="result-panel" hidden><h1 data-i18n="result"></h1><p data-i18n="resultHelp"></p><div id="result-summary"></div><h2 data-i18n="verificationTitle"></h2><ul id="result-verification"></ul><details id="result-log"><summary data-i18n="resultEvents"></summary><ol id="result-events"></ol></details><details><summary data-i18n="resultTechnical"></summary><pre id="result"></pre></details><button data-route="tasks" data-i18n="backTasks"></button></section>
       <section id="history-panel" hidden><div id="history"></div><div id="call-transcript"></div></section>
-      <section id="models-panel" hidden><h2 class="section-head" data-i18n="modelsTitle"></h2><p data-i18n="modelsHelp"></p><div id="models-components"></div></section>
+      <section id="models-panel" hidden><h1 data-i18n="modelsTitle"></h1><p data-i18n="modelsHelp"></p><div id="models-components"></div></section>
       <section id="status-panel" hidden><div class="spread"><h1 data-i18n="diagnostics"></h1><button class="primary" data-route="monitor" data-i18n="debug"></button></div><p id="status-context"></p><div class="actions"><div class="segmented" id="status-window" role="group" aria-label="context"><button type="button" data-status-window="synthetic_test" data-i18n="statusContext_synthetic_test"></button><button type="button" data-status-window="current_call" data-i18n="statusContext_current_call"></button><button type="button" data-status-window="recent_5m" data-i18n="statusContext_recent_5m"></button><button type="button" data-status-window="recent_1h" data-i18n="statusContext_recent_1h"></button></div><button id="status-pause" data-i18n="statusPause"></button></div><div id="status-pipeline" class="card"></div><div id="status-components"></div><div class="card"><h3 data-i18n="loopbackTitle"></h3><p data-i18n="loopbackHelp"></p><input type="file" id="loopback-audio" accept="audio/wav"><button id="loopback-run" data-i18n="loopbackRun"></button><button id="loopback-record" data-i18n="loopbackRecord"></button><div id="loopback-result"></div></div></section>
-      <section id="voices-panel" hidden><h2 class="section-head" data-i18n="voicesTitle"></h2><p data-i18n="voicesHelp"></p><div class="card"><h3 data-i18n="voiceCreateTitle"></h3><div class="voice-create-grid"><label><span data-i18n="voiceName"></span><input id="voice-name" maxlength="128"></label><label class="check"><input type="checkbox" id="voice-consent"><span data-i18n="voiceConsent"></span></label><button id="voice-create" class="primary" data-i18n="voiceCreate"></button></div></div><div id="voices-list"></div></section>
-      <section id="telephony-panel" hidden><h2 class="section-head" data-i18n="telephonyTitle"></h2><p data-i18n="telephonyHelp"></p><div class="actions"><button id="telephony-add" class="primary" data-i18n="integrationAdd"></button></div><div id="phone-lines"></div><div id="telephony-integrations"></div></section>
+      <section id="voices-panel" hidden><h1 data-i18n="voicesTitle"></h1><p data-i18n="voicesHelp"></p><div class="card"><h3 data-i18n="voiceCreateTitle"></h3><div class="voice-create-grid"><label><span data-i18n="voiceName"></span><input id="voice-name" maxlength="128"></label><label class="check"><input type="checkbox" id="voice-consent"><span data-i18n="voiceConsent"></span></label><button id="voice-create" class="primary" data-i18n="voiceCreate"></button></div></div><div id="voices-list"></div></section>
+      <section id="telephony-panel" hidden><h1 data-i18n="telephonyTitle"></h1><p data-i18n="telephonyHelp"></p><div class="actions"><button id="telephony-add" class="primary" data-i18n="integrationAdd"></button></div><div id="phone-lines"></div><div id="telephony-integrations"></div></section>
     </section>
   </main>
 </body>

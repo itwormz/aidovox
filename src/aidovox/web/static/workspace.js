@@ -74,6 +74,20 @@ window.Workspace = (() => {
     ],
     useScenario: ["Применить для телефонии", "Apply to telephony"],
     storage: ["Хранение", "Storage"],
+    account: ["Аккаунт", "Account"],
+    roleAdministrator: ["администратор", "administrator"],
+    roleUser: ["пользователь", "user"],
+    quickSettings: ["Быстрые настройки", "Quick settings"],
+    allSettings: ["Все настройки", "All settings"],
+    groupAssistant: ["Разговор", "Conversation"],
+    groupConnections: ["Подключения", "Connections"],
+    groupData: ["Данные", "Data"],
+    groupSystem: ["Система", "System"],
+    balancesTitle: ["Балансы", "Balances"],
+    balancesHelp: [
+      "Остатки на счетах, с которых оплачиваются звонки.",
+      "What is left on the accounts that calls are paid from.",
+    ],
     assistant: ["Помощник", "Assistant"],
     agents: ["Агенты (MCP)", "Agents (MCP)"],
     copied: ["Скопировано", "Copied"],
@@ -132,6 +146,7 @@ window.Workspace = (() => {
   };
   const langs = { ru: "Русский", en: "English", es: "Español", uk: "Українська" };
   let savedTasks = [],
+    settingsFrom = "",
     phoneLines = [],
     prefs,
     assistant,
@@ -196,11 +211,11 @@ window.Workspace = (() => {
     $("find-call").placeholder = tr("Поиск звонков", "Search calls");
     $("find-call").setAttribute("aria-label", $("find-call").placeholder);
   }
-  function view(id) {
+  function view(id, from = "") {
     $("live-tip").value = viewId === id ? $("live-tip").value : "";
     if (viewId === "setup-panel" && id !== "setup-panel") $("setup-panel").replaceChildren();
     viewId = id;
-    for (const name of ["home", "live", "storage", "assistant", "agents", "about", "monitor", "setup", "case"])
+    for (const name of ["home", "live", "storage", "assistant", "agents", "about", "monitor", "setup", "case", "balances"])
       $(name + "-panel").hidden = id !== name + "-panel";
     const settings = [
       "setup-panel",
@@ -211,11 +226,16 @@ window.Workspace = (() => {
       "agents-panel",
       "storage-panel",
       "about-panel",
+      "balances-panel",
     ].includes(id);
-    $("settings-tabs").hidden = $("settings-heading").hidden = !settings;
+    if (settings && $("rail-settings").hidden) settingsFrom = from;
+    $("rail-settings").hidden = !settings;
+    $("rail-main").hidden = settings;
     $("calls-heading").hidden = !["home-panel", "history-panel"].includes(id);
     const section = settings
-      ? "telephony"
+      ? id === "setup-panel"
+        ? "wizard"
+        : id.replace("-panel", "")
       : id === "task-list"
         ? "tasks"
         : id === "library-panel"
@@ -223,20 +243,16 @@ window.Workspace = (() => {
           : ["status-panel", "monitor-panel"].includes(id)
             ? "status"
             : "home";
-    for (const n of document.querySelectorAll("#rail [data-route],#settings-tabs button,#call-tabs button")) {
+    for (const n of document.querySelectorAll("#rail [data-route],#call-tabs button")) {
       const current = n.closest("#rail")
         ? section
-        : n.closest("#call-tabs")
-          ? id === "history-panel"
-            ? "history"
-            : tab
-          : id === "setup-panel"
-            ? "wizard"
-            : id.replace("-panel", "");
+        : id === "history-panel"
+          ? "history"
+          : tab;
       if (n.dataset.route === current) {
         n.setAttribute("aria-current", "page");
-        // Narrow screens scroll the tab strip; keep the open tab in sight.
-        if (!n.closest("#rail") && n.offsetParent) n.scrollIntoView({ block: "nearest", inline: "nearest" });
+        // Narrow screens scroll the menu sideways; keep the open item in sight.
+        if (n.offsetParent) n.scrollIntoView({ block: "nearest", inline: "nearest" });
       } else n.removeAttribute("aria-current");
     }
     if (id !== "history-panel") $("call-transcript").replaceChildren();
@@ -320,21 +336,29 @@ window.Workspace = (() => {
         ),
       );
     show("home-panel");
-    window.Balances.render($("balances"));
     loadReadiness().catch(() => {});
     poll();
   }
   $("connection").ontoggle = () => {
     if ($("connection").open) run(renderSupervision);
   };
+  // Settings replace the menu; the way back is the screen they were opened from.
+  $("settings-back").onclick = () =>
+    run(async () => {
+      if (!(await restoreRoute(settingsFrom))) await home();
+    }, $("settings-back"));
   async function route(name) {
+    if (name === "settings") name = administrator ? "assistant" : "telephony";
     if (name === "wizard") await wizard();
     else if (name === "home" || name === "drafts") await home(name);
     else if (name === "monitor") show("monitor-panel");
     else if (name === "storage") await storage();
     else if (name === "assistant") await prompts();
     else if (name === "agents") await agents();
-    else if (name === "about") {
+    else if (name === "balances") {
+      show("balances-panel");
+      await window.Balances.render($("balances"));
+    } else if (name === "about") {
       await window.About.render($("about-panel"));
       show("about-panel");
     }
@@ -472,9 +496,7 @@ window.Workspace = (() => {
   }
   async function lines() {
     $("connection").hidden = !administrator;
-    for (const n of document.querySelectorAll(
-      '#settings-tabs [data-route="wizard"],#settings-tabs [data-route="assistant"],#settings-tabs [data-route="agents"],#settings-tabs [data-route="storage"],[data-route="monitor"]',
-    ))
+    for (const n of document.querySelectorAll('[data-admin],[data-route="monitor"]'))
       n.hidden = !administrator;
     if (!administrator) return;
     [phoneLines, prefs, assistant] = await Promise.all([
@@ -565,7 +587,7 @@ window.Workspace = (() => {
         note("prefsSaved");
       }, save);
     };
-    $("storage-panel").replaceChildren(node("h2", t("storage"), "section-head"), form, window.Backup.card());
+    $("storage-panel").replaceChildren(node("h1", t("storage")), form, window.Backup.card());
     show("storage-panel");
   }
   async function prompts() {
@@ -704,7 +726,7 @@ window.Workspace = (() => {
         note("prefsSaved");
       }, save);
     };
-    $("assistant-panel").replaceChildren(node("h2", t("assistant"), "section-head"), form);
+    $("assistant-panel").replaceChildren(node("h1", t("assistant")), form);
     show("assistant-panel");
   }
   function hidden(path, d) {
@@ -1624,6 +1646,15 @@ window.Workspace = (() => {
     "phone-outgoing":
       '<path d="m16 8 6-6" />\n  <path d="M22 8V2h-6" />\n  <path d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384" />',
     "chevron-right": '<path d="m9 18 6-6-6-6" />',
+    "chevron-left": '<path d="m15 18-6-6 6-6" />',
+    cpu: '<rect width="16" height="16" x="4" y="4" rx="2" /><rect width="6" height="6" x="9" y="9" rx="1" /><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2" />',
+    dollar: '<circle cx="12" cy="12" r="10" /><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8" /><path d="M12 18V6" />',
+    mic: '<path d="M12 19v3" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><rect x="9" y="2" width="6" height="13" rx="3" />',
+    message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />',
+    database: '<ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M3 5v14a9 3 0 0 0 18 0V5" /><path d="M3 12a9 3 0 0 0 18 0" />',
+    "list-checks": '<path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8" />',
+    plug: '<path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />',
+    info: '<circle cx="12" cy="12" r="10" /><path d="M12 16v-4M12 8h.01" />',
   };
   function wave() {
     const svg = icon("activity");
@@ -1756,7 +1787,7 @@ window.Workspace = (() => {
       name.focus();
     }, "primary");
     const header = node("div", null, "spread");
-    header.append(node("h2", t("agents"), "section-head"), createButton);
+    header.append(node("h1", t("agents")), createButton);
     const intro = node(
       "p",
       tr(
@@ -1925,7 +1956,7 @@ window.Workspace = (() => {
     if (id === "home-panel") return tab === "drafts" ? "drafts" : "calls";
     if (id === "live-panel") return "calls";
     if (id === "setup-panel") return "wizard";
-    if (["storage-panel", "assistant-panel", "agents-panel", "about-panel", "monitor-panel"].includes(id)) return id.replace("-panel", "");
+    if (["storage-panel", "assistant-panel", "agents-panel", "about-panel", "monitor-panel", "balances-panel"].includes(id)) return id.replace("-panel", "");
     return null;
   }
   return {

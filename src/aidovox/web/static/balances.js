@@ -198,8 +198,11 @@ window.Balances = (() => {
   }
 
   function draw(target, balances) {
-    target.hidden = !balances.length;
-    if (!balances.length) return target.replaceChildren();
+    target.hidden = false;
+    if (!balances.length)
+      return target.replaceChildren(
+        el("p", tr("Платных подключений пока нет.", "There are no paid connections yet."), "muted"),
+      );
     const drawn = session;
     const redraw = (reply) => {
       if (drawn === session) draw(target, reply.balances);
@@ -215,7 +218,7 @@ window.Balances = (() => {
         refresh.disabled = false;
       }
     };
-    head.append(el("h2", tr("Балансы", "Balances")), refresh);
+    head.append(el("h2", tr("Остатки", "What is left")), refresh);
     target.replaceChildren(head, ...balances.map((source) => line(source, redraw)));
   }
 
@@ -225,7 +228,10 @@ window.Balances = (() => {
       const { balances } = await api("/api/balances");
       if (asked === session) draw(target, balances);
     } catch {
-      if (asked === session) clear(target); // not an administrator, or the server is busy
+      if (asked !== session) return;
+      clear(target);
+      target.hidden = false;
+      target.append(el("p", tr("Не удалось получить балансы.", "Could not get the balances."), "muted"));
     }
   }
 

@@ -100,7 +100,7 @@ window.About = (() => {
       list.append(el("li", tr(ru, en)));
     rules.append(el("h3", tr("Правила работы", "Ground rules")), list);
 
-    panel.replaceChildren(el("h2", tr("О программе", "About"), "section-head"), hero, facts, rules);
+    panel.replaceChildren(el("h1", tr("О программе", "About")), hero, facts, rules);
   }
 
   return { render };

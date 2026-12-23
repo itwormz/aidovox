@@ -498,7 +498,7 @@ function rememberRoute(view) {
 async function restoreRoute(hash) {
   const [, name, id] = hash.match(/^#([a-z]+)(?:-([\w-]+))?$/) || [];
   if (!name) return false;
-  const admin = ["wizard", "assistant", "agents", "storage", "monitor"];
+  const admin = ["wizard", "assistant", "agents", "storage", "monitor", "balances"];
   if (admin.includes(name) && !administrator) return false;
   if (name === "library" && ["fields", "groups", "people"].includes(id)) { await Library.open(id); return true; }
   if (name === "preflight" && id) { await openPreflight(id); return true; }
@@ -517,12 +517,13 @@ async function restoreRoute(hash) {
 
 function show(view) {
   if (view !== "library-panel" && Library.hasChanges()) { note("unsaved"); return; }
+  const from = window.location?.hash || "";
   if (view !== "library-panel") {
     Library.reset();
     if (window.location?.hash.startsWith("#library-")) window.history.replaceState(null, "", window.location.pathname);
   }
   setActiveRoute(view);
-  window.Workspace?.view(view);
+  window.Workspace?.view(view, from);
   for (const id of ["task-list", "editor", "preflight-panel", "call-panel", "result-panel", "history-panel", "library-panel", "models-panel", "status-panel", "telephony-panel", "voices-panel"]) $(id).hidden = id !== view;
   $("active-strip").hidden = !activeId || view === "call-panel";
   rememberRoute(view);
@@ -545,7 +546,7 @@ async function showLogin() {
   for (const id of ["document", "coaching", "callee", "amount"]) $(id).value = "";
   for (const id of ["tasks", "history", "call-transcript", "preflight-fields", "preflight-details", "approval-text", "task-title", "transcript", "result", "result-summary", "result-events", "issues", "field-ref", "action-ref"]) $(id).replaceChildren();
   $("auth-form").reset(); $("confirm-check").checked = false;
-  $("workspace").hidden = true; $("logout").hidden = true; $("username").textContent = "";
+  $("workspace").hidden = true; $("logout").hidden = $("account-menu").hidden = true; $("account-menu").open = false; $("username").textContent = "";
   const status = await api("/auth/bootstrap/status");
   setup = status.required;
   $("setup-label").hidden = !setup;
@@ -563,7 +564,9 @@ async function signedIn(me) {
   administrator=me.account.role==="administrator";
   csrf = me.csrf_token; currentAccount = me.account.id; currentUsername = me.account.username;
   $("username").textContent = me.account.username;
-  $("auth-panel").hidden = true; $("workspace").hidden = false; $("logout").hidden = false;
+  $("user-role").dataset.i18n = administrator ? "roleAdministrator" : "roleUser";
+  $("user-role").textContent = t($("user-role").dataset.i18n);
+  $("auth-panel").hidden = true; $("workspace").hidden = false; $("logout").hidden = $("account-menu").hidden = false;
   try { catalog = await api("/api/identity-catalog"); }
   catch (error) { if (error.status === 401 || error.message === "stale_session") throw error; }
   const hash = window.location?.hash || "";
