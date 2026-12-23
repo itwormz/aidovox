@@ -13,7 +13,7 @@ from tempfile import NamedTemporaryFile
 
 from ..storage.database import Database
 from ..storage.filesystem import ensure_private_directory, ensure_private_file
-from .ami import AmiClient, AmiError
+from .ami import AmiClient, AmiError, DtmfError
 from .contracts import RegistrationView, SipProfileView, SipProfileWrite
 from .pjsip import GenericSipProfile, render_pjsip, render_pjsip_secrets, write_pjsip_configs
 from .telnyx import TelnyxClient, TelnyxError, TelnyxPlan, TelnyxReport
@@ -365,9 +365,14 @@ class TelephonyService:
 
     async def send_dtmf(self, channel: str, keys: str, gap: float = 0.15) -> None:
         """Press keys one by one; ``channel`` may be the call's channel id."""
-        for digit in keys:
-            if (await self.play_dtmf(channel, digit))["status"] != "Success":
-                raise AmiError("dtmf_rejected")
+        for index, digit in enumerate(keys):
+            try:
+                status = (await self.play_dtmf(channel, digit))["status"]
+            except (AmiError, OSError, TimeoutError) as error:
+                # Sent but unanswered: the digit may have played.
+                raise DtmfError(keys[:index], uncertain=True) from error
+            if status != "Success":
+                raise DtmfError(keys[:index])
             await asyncio.sleep(gap)
 
     def endpoint(self, account_id: str) -> str:

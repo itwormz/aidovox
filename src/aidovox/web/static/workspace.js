@@ -359,16 +359,19 @@ window.Workspace = (() => {
       cases,
       blank: () => openDraft(blank()),
       back: () => run(() => (from === "task-list" ? loadTasks() : home())),
-      draft: (id, answers, { button, showErrors }) =>
+      draft: (id, answers, { button, showErrors, current }) =>
         run(async () => {
+          // A late answer must not replace a draft the user has moved on to.
+          const stale = () => !current() || viewId !== "case-panel";
           try {
             const shaped = await api(`/api/cases/${encodeURIComponent(id)}/draft`, {
               document: blank(),
               answers,
               locale: language,
             });
-            openDraft(shaped.document);
+            if (!stale()) openDraft(shaped.document);
           } catch (error) {
+            if (stale()) return;
             if (error.fields) showErrors(error.fields);
             throw error;
           }
@@ -414,7 +417,7 @@ window.Workspace = (() => {
     d.runtime.telephony_profile = phoneLines.find((l) => l.default)?.id || "default";
     for (const money of [d.safety.max_call_cost, d.safety.max_task_total_cost, d.authority.monetary_limit])
       Object.assign(money, { amount: 0, currency: "XXX" });
-    d.safety.max_call_duration_seconds = 300;
+    d.safety.max_call_duration_seconds = 1800;
     d.written_followup = { mode: "disabled", channels: [], request: [], capture_promised_timeframe: false };
     d.output = { summary_language: language, fields: { status: "string" } };
     return d;
@@ -999,10 +1002,10 @@ window.Workspace = (() => {
         doc.target.organization + " · " + number,
         tr("Откуда · ", "From · ") + lineName(line),
         tr("До ", "Up to ") +
-          Math.min(doc.safety.max_call_duration_seconds, 300) +
+          Math.round(doc.safety.max_call_duration_seconds / 6) / 10 +
           tr(
-            " с. Тарифы и денежные ограничения задаёт провайдер.",
-            " s. Provider rates and spending limits apply.",
+            " мин. Тарифы и денежные ограничения задаёт провайдер.",
+            " min. Provider rates and spending limits apply.",
           ),
       ].join("\n");
       if (snapshot?.id !== id || dirty) return;
@@ -1221,8 +1224,10 @@ window.Workspace = (() => {
     if (!live) return;
     $("send-tip").disabled = false;
     const text = $("live-text");
-    const translated = c.messages.filter((m) => m.translation).length + !!c.greeting_translation;
-    const marker = [c.key, c.messages.length, translated, c.translation, c.partial, language].join();
+    // The translations themselves are part of the marker: a new target language replaces
+    // them without changing how many there are.
+    const translated = [c.greeting_translation, ...c.messages.map((m) => m.translation)].map((text) => text || "").join("\u0001");
+    const marker = [c.key, c.messages.length, c.translation, c.partial, language, translated].join("\u0002");
     if (text.dataset.marker !== marker || !text.children.length) {
       text.dataset.marker = marker;
       const previous = text.querySelector(".chat");
@@ -1371,14 +1376,13 @@ window.Workspace = (() => {
     try {
       await LiveAudio.talk(true);
     } catch (error) {
+      if (error.name === "AbortError") return; // handed back before the microphone started
+      if (error.message === "not_listening") throw new Error("microphone_not_connected");
+      if (error.message === "microphone_busy") throw error;
       throw new Error(["NotAllowedError", "SecurityError"].includes(error.name) ? "microphone_denied" : "microphone_unavailable");
     }
-    try {
-      await control(c, "takeover", "on");
-    } catch (error) {
-      await LiveAudio.talk(false);
-      throw error;
-    }
+    // The takeover itself started on the live connection once the microphone ran.
+    drawLive();
   }
   async function handBack(c) {
     await LiveAudio.talk(false);

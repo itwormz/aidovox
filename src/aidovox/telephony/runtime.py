@@ -28,9 +28,12 @@ import time
 from array import array
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from .ami import DtmfError
 from .audiosocket import (
     FRAME_SAMPLES,
     SAMPLE_RATE,
@@ -56,6 +59,13 @@ DTMF_KEYS = re.compile(r"[0-9*#]{1,32}")
 LISTEN_BACKLOG = 500
 # At most one second of operator audio waits for playback.
 OPERATOR_BACKLOG = 50
+# How long hand-back waits for the operator's last phrase to be transcribed.
+OPERATOR_NOTE_SECONDS = 15
+# How long a keypad press may take: a base plus some time per digit.
+KEYPAD_SECONDS = 10
+KEYPAD_DIGIT_SECONDS = 1
+# The final report must not keep the line busy for long.
+REPORT_SECONDS = 15
 # Speech in progress is transcribed again after this much new audio.
 PARTIAL_STEP_MS = 1200
 
@@ -66,8 +76,10 @@ def _rms(samples: array) -> float:
     return math.sqrt(sum(sample * sample for sample in samples) / len(samples))
 
 
+# Speech buffered before playback starts, against gaps in the synthesis stream.
+SPEECH_BUFFER_FRAMES = 15
 # Hold music: speech has quiet gaps between syllables and words, music hardly any.
-MUSIC_MIN_MS = 1500
+MUSIC_MIN_MS = 5000  # shorter sounds may be "Hello, workshop, George speaking"
 MUSIC_QUIET_SHARE = 0.12
 # A music-like sound on hold is still transcribed this often, to catch announcements.
 MUSIC_CHECK_SECONDS = 60.0
@@ -175,6 +187,75 @@ class SpeechSegmenter:
         return utterance
 
 
+@dataclass
+class KeypadJob:
+    """Keypad tones on their way: ``sent`` digits are confirmed, one may be in flight.
+
+    The sender (event loop) and the waiting turn (worker thread) share it; every change
+    and the final snapshot go through ``_lock``.
+    """
+
+    keys: str
+    future: Future | None = None
+    sent: int = 0
+    in_flight: bool = False
+    cancelled: bool = False  # checked before each digit: stop the rest of the sequence
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+
+    @classmethod
+    def schedule(cls, keys: str, send, loop: asyncio.AbstractEventLoop) -> KeypadJob:
+        """Run ``send(job)`` on ``loop`` from another thread."""
+        job = cls(keys)
+        job.future = asyncio.run_coroutine_threadsafe(send(job), loop)
+        return job
+
+    def wait(self, timeout: float) -> None:
+        """Wait for the sequence; on a timeout cancel the rest and raise ``FutureTimeout``."""
+        if self.future is None:
+            return
+        try:
+            self.future.result(timeout=timeout)
+        except FutureTimeout:
+            self.future.cancel()
+            raise
+
+    def begin(self) -> bool:
+        """Start the next digit unless the sequence was stopped."""
+        with self._lock:
+            if self.cancelled:
+                return False
+            self.in_flight = True
+            return True
+
+    def played(self) -> None:
+        with self._lock:
+            self.in_flight = False
+            self.sent += 1
+
+    def failed(self, uncertain: bool) -> None:
+        """The digit was rejected (not played) or its fate is unknown."""
+        with self._lock:
+            self.in_flight = uncertain
+
+    def stop(self) -> tuple[int, bool]:
+        """Stop the rest; the confirmed count and whether a digit may still have played."""
+        with self._lock:
+            self.cancelled = True
+            return self.sent, self.in_flight
+
+
+@dataclass(frozen=True)
+class KeypadResult:
+    sent: str  # digits confirmed as played
+    uncertain: str = ""  # a digit whose fate is unknown after a timeout or a lost link
+
+    def describe(self, keys: str) -> str:
+        text = f"Only {self.sent or 'none'} of the keypad tones {keys} went through"
+        if self.uncertain:
+            text += f"; {self.uncertain} may or may not have been played"
+        return text
+
+
 @dataclass(frozen=True)
 class SpokenReply:
     text: str
@@ -262,7 +343,7 @@ class CallRuntime:
         greeting: str | None = None,
         sample_rate: int = SAMPLE_RATE,
         tts_rate: int = DEFAULT_TTS_RATE,
-        max_seconds: float = 300.0,
+        max_seconds: float = 1800.0,
         clock: Callable[[], float] = time.monotonic,
         on_turn: Callable[[dict[str, str]], None] | None = None,
         barge_in: bool = False,
@@ -279,6 +360,7 @@ class CallRuntime:
         max_hold_seconds: float = 0,
         hold_alert_seconds: float = 0,
         remember: Callable[[str, str], None] | None = None,
+        report: Callable[[], tuple[str, dict[str, object]]] | None = None,
     ):
         self.transcribe = transcribe
         self.reply = reply
@@ -308,12 +390,14 @@ class CallRuntime:
         self._started: float | None = None
         self._echo_until = 0.0
         self._lock = threading.Lock()
+        self._hand_back_lock = threading.Lock()  # one hand-back at a time
         self._pending_metrics: dict | None = None
         self.metric_context = metric_context or {}
         self._turn_index = 0
         self._stage = "listening"
         # Set by the AudioSocket server when the PBX can send keypad tones.
-        self.send_dtmf: Callable[[str], None] | None = None
+        # Sends keypad tones; may return a future that completes once they are played.
+        self.send_dtmf: Callable[[str], object] | None = None
         # Operator-only translation; turn index -> {"language", "text"}, -1 is the greeting.
         self.translate = translate
         self.translate_to = ""
@@ -343,8 +427,15 @@ class CallRuntime:
         # those lines in the dialogue so the assistant can continue afterwards.
         self.takeover = False
         self.remember = remember
+        self._report = report
         self._operator_segmenter = SpeechSegmenter(rate=sample_rate)
         self._operator_carry = b""
+        self._operator_notes: list[threading.Thread] = []
+        self._keypad_job: KeypadJob | None = None
+        # The live connection whose microphone speaks during a takeover (set by the web layer).
+        self.mic_owner: object | None = None
+        # Bumped when the operator takes over: a reply begun earlier is dropped, not spoken.
+        self._epoch = 0
         # Optional text while the other side is still speaking (extra STT requests).
         self.live_text = False
         self.partial = ""
@@ -482,20 +573,76 @@ class CallRuntime:
             listener.put_nowait(None)
         self.listeners.clear()
 
-    def set_takeover(self, active: bool) -> None:
-        """Hand the call to the operator's microphone, or back to the assistant."""
-        if active == self.takeover:
-            return
-        self.takeover = active
+    def owned_takeover(self, connection: object) -> int | None:
+        """The takeover ``connection`` holds, as a token for ``set_takeover(False, epoch=)``."""
         with self._lock:
-            self._outgoing.clear()
-            self._pending_metrics = None
+            return self._epoch if self.takeover and self.mic_owner is connection else None
+
+    def disconnect(self, connection: object) -> int | None:
+        """A live connection closed; the takeover it held and must hand back, if any."""
+        with self._lock:
+            owner = self.mic_owner
+            if owner is connection:
+                self.mic_owner = None
+            if self.takeover and (owner is connection or (owner is None and not self.listeners)):
+                return self._epoch
+            return None
+
+    def set_takeover(
+        self, active: bool, *, owner: object | None = None, epoch: int | None = None
+    ) -> bool:
+        """Hand the call to the operator's microphone, or back to the assistant.
+
+        ``owner`` is the live connection taking over: it becomes the only one heard and
+        its close hands the call back. A takeover held by another connection is never
+        taken; returns whether the call is now in the requested state. ``epoch`` (from
+        ``owned_takeover`` or ``disconnect``) limits a hand-back to that takeover, so a
+        late one never ends the next. Starting never blocks; handing back may wait for
+        speech recognition, so call it off the loop.
+        """
         if active:
-            self.greeting_pending = False
-            self._operator_segmenter = SpeechSegmenter(rate=self.sample_rate)
-            self._operator_carry = b""
-        elif any(turn["role"] == "operator" for turn in self.turns):
+            with self._lock:
+                if self.takeover:
+                    return owner is None or self.mic_owner is owner
+                self.mic_owner = owner
+                self.greeting_pending = False
+                self._operator_segmenter = SpeechSegmenter(rate=self.sample_rate)
+                self._operator_carry = b""
+                self._epoch += 1
+                self.takeover = True
+                self._outgoing.clear()
+                self._pending_metrics = None
+                # The assistant's plans end here: no hang-up after its goodbye, no more keys.
+                if self._ending and self.end_reason == "assistant":
+                    self._ending, self.end_reason = False, ""
+                if self._keypad_job is not None:
+                    self._keypad_job.stop()
+            return True
+        with self._lock:
+            if not self.takeover:
+                return True
+            if epoch is None:
+                epoch = self._epoch  # the takeover this hand-back ends
+        with self._hand_back_lock:
+            # A hand-back that waited here must not end a takeover started after it.
+            with self._lock:
+                if not self.takeover or self._epoch != epoch:
+                    return True
+            # The operator's last phrase belongs to the dialogue before the assistant resumes.
+            for thread in self._operator_notes:
+                thread.join(OPERATOR_NOTE_SECONDS)
+            self._operator_notes.clear()
+            rest = self._operator_segmenter.flush()
+            if rest is not None:
+                self._note_operator(rest)
+            with self._lock:
+                self.takeover = False
+                self.mic_owner = None
+                self._outgoing.clear()
+                self._pending_metrics = None
+        if any(turn["role"] == "operator" for turn in self.turns):
             self.coach("The operator spoke with the other side directly; continue from there.")
+        return True
 
     def speak_operator(self, pcm_8k: bytes) -> None:
         """Queue operator microphone audio (8 kHz PCM16) for the other side."""
@@ -512,7 +659,10 @@ class CallRuntime:
         samples = array("h")
         samples.frombytes(data[:cut])
         for utterance in self._operator_segmenter.feed(samples):
-            threading.Thread(target=self._note_operator, args=(utterance,), daemon=True).start()
+            thread = threading.Thread(target=self._note_operator, args=(utterance,), daemon=True)
+            self._operator_notes = [note for note in self._operator_notes if note.is_alive()]
+            self._operator_notes.append(thread)
+            thread.start()
 
     def _note_operator(self, utterance: array) -> None:
         try:
@@ -568,12 +718,44 @@ class CallRuntime:
     def hold_seconds(self) -> int:
         return int(self.clock() - self.hold_since) if self.hold_since is not None else 0
 
-    def press(self, keys: str) -> bool:
-        """Send keypad tones to the other side of the call."""
+    def _overtaken(self, epoch: int | None) -> bool:
+        """True when the operator took over after an assistant turn began (hold the lock)."""
+        return epoch is not None and (self.takeover or epoch != self._epoch)
+
+    def send_keys(self, keys: str, *, epoch: int | None = None) -> KeypadResult | None:
+        """Send keypad tones and wait for them; which digits went through.
+
+        ``None`` when the keypad is unavailable or the operator took over this turn.
+        Call it off the event loop.
+        """
         if self.send_dtmf is None or self.finished or not DTMF_KEYS.fullmatch(keys):
-            return False
-        self.send_dtmf(keys)
-        return True
+            return None
+        with self._lock:  # dispatch and takeover never interleave
+            if self._overtaken(epoch):
+                return None
+            job = self.send_dtmf(keys)
+            if isinstance(job, KeypadJob):
+                self._keypad_job = job
+        if not isinstance(job, KeypadJob):
+            return KeypadResult(keys)
+        try:
+            job.wait(KEYPAD_SECONDS + len(keys) * KEYPAD_DIGIT_SECONDS)
+        except FutureTimeout:
+            logger.warning("Keypad tones timed out for a %d-digit sequence", len(keys))
+        except Exception as error:  # noqa: BLE001 - any failure leaves the rest unsent
+            logger.warning("Could not send keypad tones: %s", type(error).__name__)
+        finally:
+            with self._lock:
+                if self._keypad_job is job:
+                    self._keypad_job = None
+        sent, in_flight = job.stop()  # one consistent snapshot; nothing more is sent
+        uncertain = keys[sent] if in_flight and sent < len(keys) else ""
+        return KeypadResult(keys[:sent], uncertain)
+
+    def press(self, keys: str) -> bool:
+        """Send keypad tones to the other side of the call; True once all went through."""
+        result = self.send_keys(keys)
+        return result is not None and result.sent == keys
 
     def record_request(self, messages: list[dict[str, str]]) -> None:
         """Keep the latest model request so the operator can inspect it."""
@@ -628,14 +810,30 @@ class CallRuntime:
             "profiles": self.metric_context.get("profiles", {}),
         }
 
+    def complete_report(self) -> None:
+        """Ask for the outcome and result a finished conversation lacks. Blocking."""
+        talked = any(turn["role"] == "agent" and turn["text"] for turn in self.turns)
+        if self._report is None or not talked or (self.outcome and self.result):
+            return
+        try:
+            outcome, result = self._report()
+        except Exception as error:  # noqa: BLE001 - the transcript is still saved
+            logger.warning("Could not get the call report: %s", type(error).__name__)
+            return
+        self.outcome = self.outcome or outcome
+        self.result = {**result, **self.result}
+
     def summary(self) -> dict[str, object]:
         """The call's outcome; a call that ends without one gets the runtime's reason."""
         reason = self.end_reason or "hangup"
         dropped = reason == "hangup" and self.line == "hold"
+        # A line lost on hold is "dropped" even after an earlier outcome: worth calling again.
         outcome = (
-            self.outcome
+            "dropped"
+            if dropped
+            else self.outcome
             or RUNTIME_OUTCOMES.get(reason)
-            or ("dropped" if dropped else "hung_up" if self.turns else "silent")
+            or ("hung_up" if self.turns else "silent")
         )
         return {
             "outcome": outcome,
@@ -693,19 +891,24 @@ class CallRuntime:
     ) -> bytes | None:
         """Return exactly one 20 ms frame (real-time pacing) or ``None``.
 
-        A finished turn's metrics go to ``report`` along with its first frame.
+        A turn's metrics go to ``report`` once it is playing and fully synthesized.
         """
         with self._lock:
-            if not self._outgoing:
-                if self._ending:
-                    self.finished = True
-                return None
-            self._echo_until = self.clock() + 0.2
-            frame = self._outgoing.popleft()
-            metrics, self._pending_metrics = self._pending_metrics, None
+            frame = self._outgoing.popleft() if self._outgoing else None
+            metrics = self._pending_metrics
+            if frame is not None:
+                self._echo_until = self.clock() + 0.2
+                if metrics is not None:
+                    metrics.setdefault("first_pcm", self.clock())
+            elif self._ending:
+                self.finished = True
+            if metrics is not None and {"first_pcm", "reply_audio_ms"} <= metrics.keys():
+                self._pending_metrics = None
+            else:
+                metrics = None  # speech is still being synthesized
         if session_id is not None and metrics is not None:
-            started = metrics.pop("started")
-            metrics["segment_to_first_pcm_ms"] = round((self.clock() - started) * 1000)
+            first, started = metrics.pop("first_pcm"), metrics.pop("started")
+            metrics["segment_to_first_pcm_ms"] = round((first - started) * 1000)
             record = {
                 "session": session_id,
                 "timestamp": time.time(),
@@ -746,6 +949,7 @@ class CallRuntime:
             with self._lock:
                 self._outgoing.clear()  # barge-in: drop queued playback
         self._stage = "stt"
+        epoch = self._epoch
         started = self.clock()
         text = (self.transcribe(utterance) or "").strip()
         transcribed = self.clock()
@@ -762,34 +966,58 @@ class CallRuntime:
         answer = ((reply.text if isinstance(reply, SpokenReply) else reply) or "").strip()
         spoken = reply if isinstance(reply, SpokenReply) else SpokenReply(answer)
         keys, note = spoken.dtmf, spoken.note.strip()
-        if spoken.line in LINE_KINDS:
-            user["line"] = spoken.line
-            self.set_line(spoken.line)
-        if spoken.result:
-            self.result.update(spoken.result)
         outcome = spoken.outcome if spoken.outcome in OUTCOMES else ""
-        changed = outcome and outcome != self.outcome
-        if outcome:
-            self.outcome = outcome
         alert = spoken.alert if spoken.alert in ALERTS else ""
-        if alert:
-            self.alerts.append(alert)
-            self.alert = {
-                "code": alert,
-                "note": note,
-                "seq": len(self.alerts),
-                "at": int(self.clock() - self._started) if self._started is not None else 0,
-            }
-        if spoken.end_call and not answer and not keys:
-            # A recorded survey or message needs no goodbye: hang up after playback.
-            with self._lock:
+        # Checked and applied under the lock a takeover takes: a reply that lost the call
+        # to the operator changes nothing (no hold timer, outcome, alert or hang-up).
+        with self._lock:
+            if self._overtaken(epoch):
+                return  # the operator took over meanwhile: their words replace this reply
+            if spoken.line in LINE_KINDS:
+                user["line"] = spoken.line
+                self.set_line(spoken.line)
+            elif answer and self.line == "hold":
+                # The assistant talks to someone, so the hold is over even if the model did
+                # not say so; otherwise their speech would be skipped as hold music.
+                self.set_line("person")
+            if spoken.result:
+                self.result.update(spoken.result)
+            changed = outcome and outcome != self.outcome
+            if outcome:
+                self.outcome = outcome
+            if alert:
+                self.alerts.append(alert)
+                self.alert = {
+                    "code": alert,
+                    "note": note,
+                    "seq": len(self.alerts),
+                    "at": int(self.clock() - self._started) if self._started is not None else 0,
+                }
+            if spoken.end_call and not answer and not keys:
+                # A recorded survey or message needs no goodbye: hang up after playback.
                 self._ending = True
-            self.end_reason = self.end_reason or "assistant"
+                self.end_reason = self.end_reason or "assistant"
         if not answer and not keys and not note and not changed and not alert:
             return
-        agent = {"role": "agent", "text": answer, "turn": number}
+        sent = ""
         if keys:
-            agent["dtmf"] = keys
+            pressed = self.send_keys(keys, epoch=epoch)
+            with self._lock:
+                overtaken = self._overtaken(epoch)
+            if pressed is None and not overtaken:
+                logger.warning("Keypad tones are unavailable for this call")
+            elif pressed is not None:
+                sent = pressed.sent
+                if sent != keys:
+                    # Never replay the whole sequence: the menu already took the first digits.
+                    self.coach(
+                        pressed.describe(keys) + "; do not press the digits already sent again."
+                    )
+            if overtaken:
+                return  # the operator took over meanwhile: no more speech from this turn
+        agent = {"role": "agent", "text": answer, "turn": number}
+        if sent:
+            agent["dtmf"] = sent
         if note:
             agent["note"] = note
         if changed:
@@ -802,8 +1030,6 @@ class CallRuntime:
             self.on_turn(self.turns[-2])
             self.on_turn(self.turns[-1])
         self._turn_index += 1
-        if keys and not self.press(keys):
-            logger.warning("Keypad tones are unavailable for this call")
         if not answer:
             return
         if answer == self.greeting:
@@ -811,6 +1037,8 @@ class CallRuntime:
         self._stage = "tts"
         self._speak(
             answer,
+            epoch=epoch,
+            end_call=isinstance(reply, SpokenReply) and reply.end_call,
             metrics={
                 "turn": self._turn_index,
                 "started": started,
@@ -822,31 +1050,68 @@ class CallRuntime:
                 "end_call": isinstance(reply, SpokenReply) and reply.end_call,
             },
         )
-        if isinstance(reply, SpokenReply) and reply.end_call:
-            with self._lock:
-                self._ending = True
-            self.end_reason = self.end_reason or "assistant"
 
-    def _speak(self, text: str, *, metrics: dict | None = None) -> None:
+    def _speak(
+        self,
+        text: str,
+        *,
+        metrics: dict | None = None,
+        epoch: int | None = None,
+        end_call: bool = False,
+    ) -> None:
+        """Queue the speech while it is still being synthesized, so it starts sooner."""
         synth_started = self.clock()
-        if self.synthesize_stream is not None:
-            samples = array("h")
-            for chunk in self.synthesize_stream(text):
-                samples.extend(chunk)
-        else:
-            samples = self.synthesize(text)
-        resampled = resample_pcm16(array("h", samples), self.tts_rate, self.sample_rate)
-        frames = pcm_frames(resampled, FRAME_SAMPLES)
-        with self._lock:
-            if not self.paused and not self.finished:
-                self._outgoing.extend(frames)
-                if frames and metrics is not None:
-                    self._pending_metrics = {
-                        **metrics,
-                        "tts_buffer_ms": round((self.clock() - synth_started) * 1000),
-                        "reply_audio_ms": len(frames) * FRAME_MS,
-                        "output_rate_hz": self.sample_rate,
-                    }
+        stream = self.synthesize_stream
+        ratio, uneven = divmod(self.tts_rate, self.sample_rate)
+        block = 0 if uneven else FRAME_SAMPLES * ratio  # source samples of one line frame
+        record: dict | None = None
+        silenced = False  # paused meanwhile: never resume in the middle of a phrase
+        queued = 0
+        pending = array("h")
+
+        def queue(samples: array, last: bool) -> bool:
+            """Append audio; False once the operator took over or the call ended."""
+            nonlocal record, silenced, queued
+            line = resample_pcm16(samples, self.tts_rate, self.sample_rate)
+            frames = pcm_frames(line, FRAME_SAMPLES)
+            with self._lock:
+                if self.takeover or self._overtaken(epoch) or self.finished:
+                    return False
+                silenced = silenced or self.paused
+                if not silenced and frames:
+                    if record is None and metrics is not None:
+                        waited = round((self.clock() - synth_started) * 1000)
+                        record = {**metrics, "tts_buffer_ms": waited}
+                        record["output_rate_hz"] = self.sample_rate
+                        self._pending_metrics = record
+                    self._outgoing.extend(frames)
+                    queued += len(frames)
+                if last:
+                    if record is not None:
+                        record["reply_audio_ms"] = queued * FRAME_MS
+                    if end_call:
+                        # Decided with the last audio: a takeover never inherits this hang-up.
+                        self._ending = True
+                        self.end_reason = self.end_reason or "assistant"
+            return True
+
+        for chunk in stream(text) if stream is not None else (self.synthesize(text),):
+            pending.extend(chunk)
+            if block and len(pending) >= block * (1 if queued else SPEECH_BUFFER_FRAMES):
+                ready = len(pending) - len(pending) % block
+                if not queue(pending[:ready], last=False):
+                    return
+                del pending[:ready]
+        queue(pending, last=True)
+
+
+class KeypadError(RuntimeError):
+    """The operator's keypad tones stopped part-way; ``sent`` went through."""
+
+    def __init__(self, result: KeypadResult):
+        super().__init__("dtmf_failed")
+        self.sent = result.sent
+        self.uncertain = result.uncertain
 
 
 class RuntimeRegistry:
@@ -911,9 +1176,15 @@ class RuntimeRegistry:
             runtime.live_text = text == "on"
             runtime.partial = "" if text != "on" else runtime.partial
         elif action == "dtmf":
-            if not runtime.press(text):
+            result = runtime.send_keys(text)
+            if result is None:
                 return False
-            runtime.coach(f"The operator pressed {text} on the keypad.")
+            if result.sent == text:
+                runtime.coach(f"The operator pressed {text} on the keypad.")
+            else:
+                if result.sent or result.uncertain:
+                    runtime.coach("The operator: " + result.describe(text) + ".")
+                raise KeypadError(result)
         else:
             return False
         return True
@@ -955,21 +1226,29 @@ class AudioSocketServer:
     def sockets(self) -> list:
         return list(self._server.sockets) if self._server else []
 
-    def _keypad(self, key: str, loop: asyncio.AbstractEventLoop) -> Callable[[str], None]:
-        """Queue key presses on the server loop; one sequence at a time per call."""
+    def _keypad(self, key: str, loop: asyncio.AbstractEventLoop) -> Callable[[str], KeypadJob]:
+        """Queue key presses on the server loop; one sequence at a time per call.
+
+        Digits go one by one so the job always knows how many were played.
+        """
         lock = asyncio.Lock()
         sender = self.dtmf_sender
 
-        async def send(keys: str) -> None:
+        async def send(job: KeypadJob) -> None:
             async with lock:
-                await sender(key, keys)
+                for digit in job.keys:
+                    if not job.begin():
+                        return
+                    try:
+                        await sender(key, digit)
+                    except DtmfError as error:
+                        job.failed(error.uncertain)  # rejected, or no answer about it
+                        raise
+                    # Any other failure leaves the digit in flight: its fate is unknown.
+                    job.played()
 
-        def report(future) -> None:
-            if not future.cancelled() and future.exception() is not None:
-                logger.warning("Could not send keypad tones: %s", future.exception())
-
-        def queue(keys: str) -> None:
-            asyncio.run_coroutine_threadsafe(send(keys), loop).add_done_callback(report)
+        def queue(keys: str) -> KeypadJob:
+            return KeypadJob.schedule(keys, send, loop)
 
         return queue
 
@@ -1074,6 +1353,9 @@ class AudioSocketServer:
             sender_task.cancel()
             with suppress(asyncio.CancelledError):
                 await sender_task
+            writer.close()  # hang up first: the report may take a few seconds
+            with suppress(TimeoutError, asyncio.CancelledError):
+                await asyncio.wait_for(asyncio.to_thread(runtime.complete_report), REPORT_SECONDS)
             summary = runtime.summary()
             if self.registry is not None:
                 self.registry.drop(key, str(summary["outcome"]))
@@ -1084,8 +1366,5 @@ class AudioSocketServer:
                     runtime.on_finish(runtime.turns, summary)
                 except Exception:
                     logger.error("Could not save call artifacts")
-            try:
-                writer.close()
+            with suppress(ConnectionError, RuntimeError):
                 await writer.wait_closed()
-            except (ConnectionError, RuntimeError):
-                pass

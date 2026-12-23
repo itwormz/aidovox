@@ -119,7 +119,7 @@ class FakeVoiceAdapter:
             capability=self.capability(), health=self.health(), latency=self.metrics()
         )
 
-    def transcribe(self, audio: bytes, audio_format: str = "wav") -> str:
+    def transcribe(self, audio: bytes, audio_format: str = "wav", language: str = "") -> str:
         return "synthetic transcript"
 
     def chat(self, messages: list[dict[str, str]]) -> str:
@@ -202,8 +202,10 @@ class OpenAICompatibleAdapter:
             return ProbeResult(health=Health(ok=False, code=_error_code(error)))
         return ProbeResult(capability=self.capability(), health=health, latency=latency)
 
-    def transcribe(self, audio: bytes, audio_format: str = "wav") -> str:
-        return str(self._transcribe(audio, audio_format).get("text") or "")
+    def transcribe(self, audio: bytes, audio_format: str = "wav", language: str = "") -> str:
+        """``language`` (ISO 639-1) stops Whisper from guessing it on short phrases, where
+        it otherwise invents words or answers with a translation."""
+        return str(self._transcribe(audio, audio_format, language=language).get("text") or "")
 
     def transcribe_with_language(self, audio: bytes) -> tuple[str, str | None]:
         verbose = (
@@ -214,7 +216,9 @@ class OpenAICompatibleAdapter:
         language = result.get("language")
         return str(result.get("text") or ""), language if isinstance(language, str) else None
 
-    def _transcribe(self, audio: bytes, audio_format: str, *, verbose: bool = False) -> dict:
+    def _transcribe(
+        self, audio: bytes, audio_format: str, *, verbose: bool = False, language: str = ""
+    ) -> dict:
         if self.component != "stt":
             raise VoiceError("unsupported_source")
         payload = {
@@ -226,15 +230,24 @@ class OpenAICompatibleAdapter:
         }
         if verbose:
             payload["response_format"] = "verbose_json"
+        if language:
+            payload["language"] = language
         with self._client() as client:
             response = client.post("/audio/transcriptions", json=payload)
             response.raise_for_status()
         return response.json()
 
+    def _no_reasoning(self) -> dict[str, object]:
+        """Newer models think by default, which is dead air on a call. Only OpenRouter
+        accepts this option for every model; other servers may reject it."""
+        if httpx.URL(self.profile.base_url or "").host != "openrouter.ai":
+            return {}
+        return {"reasoning": {"effort": "none"}}
+
     def chat(self, messages: list[dict[str, str]]) -> str:
         if self.component != "llm":
             raise VoiceError("unsupported_source")
-        payload = {"model": self.profile.model_id, "messages": messages}
+        payload = {"model": self.profile.model_id, "messages": messages, **self._no_reasoning()}
         with self._client() as client:
             response = client.post("/chat/completions", json=payload)
             response.raise_for_status()
@@ -354,8 +367,9 @@ class OpenAICompatibleAdapter:
         payload = {
             "model": self.profile.model_id,
             "messages": [{"role": "user", "content": "Reply with the single word ok."}],
-            "max_tokens": 1,
+            "max_tokens": 16,  # with one token some models send no visible text
             "stream": True,
+            **self._no_reasoning(),
         }
         start = time.monotonic()
         first_token: float | None = None
@@ -455,14 +469,15 @@ class LocalWhisperAdapter:
             capability=self.capability(), health=self.health(), latency=self.metrics()
         )
 
-    def transcribe(self, audio: bytes, audio_format: str = "wav") -> str:
+    def transcribe(self, audio: bytes, audio_format: str = "wav", language: str = "") -> str:
         path = _wav_tempfile(audio)
         try:
             kind, model = self._load()
+            hint = {"language": language} if language else {}
             if kind == "mlx":
-                result = model.transcribe(path, path_or_hf_repo=self.profile.model_id)
+                result = model.transcribe(path, path_or_hf_repo=self.profile.model_id, **hint)
                 return str(result.get("text", "")).strip()
-            segments, _info = model.transcribe(path, beam_size=1, vad_filter=True)
+            segments, _info = model.transcribe(path, beam_size=1, vad_filter=True, **hint)
             return " ".join(segment.text for segment in segments).strip()
         except VoiceError:
             raise

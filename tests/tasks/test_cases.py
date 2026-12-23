@@ -59,7 +59,7 @@ def test_every_case_and_option_builds_a_clean_draft(case, locale, option):
 def test_minimal_answers_drop_lines_about_unanswered_questions(case):
     answers = {"organization": "Example Service", "phone_number": PHONE}
     for question in case.questions:
-        if question.required:
+        if question.required or question.needed_by(answers):
             answers[question.key] = (
                 question.options[0].value if question.kind == "choice" else "Synthetic"
             )
@@ -119,6 +119,34 @@ def test_conditional_authority_follows_the_answer():
     assert "schedule_visit_within_windows" not in without["authority"]["allowed_actions"]
     visit = apply_case(blank(), "tech_support", {**base, "visit_windows": "Mornings"}, "en")
     assert "schedule_visit_within_windows" in visit["authority"]["allowed_actions"]
+
+
+def test_cancelling_an_appointment_needs_no_times_and_grants_the_cancellation():
+    base = {"organization": "Example Clinic", "phone_number": PHONE, "service": "Dentist"}
+    document = apply_case(blank(), "appointment", {**base, "action": "cancel"}, "en")
+    assert "cancel_appointment" in document["authority"]["allowed_actions"]
+    assert TaskDocument.model_validate(document).semantic_issues(for_execution=False) == ()
+    with pytest.raises(CaseError) as error:
+        apply_case(blank(), "appointment", {**base, "action": "book"}, "en")
+    assert error.value.fields == {"windows": "required", "confirm": "required"}
+    booked = apply_case(
+        blank(),
+        "appointment",
+        {**base, "action": "book", "windows": "Mornings", "confirm": "ask_me"},
+        "en",
+    )
+    assert "cancel_appointment" not in booked["authority"]["allowed_actions"]
+
+
+def test_case_phone_numbers_follow_the_task_rules():
+    base = {"organization": "Example Shop", "order_number": "SYN-1", "want": "status"}
+    # One digit short of the task's minimum, and digits from another script.
+    arabic = "+" + PHONE[1:].translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩"))
+    for number in (PHONE[:8], arabic):
+        with pytest.raises(CaseError) as error:
+            apply_case(blank(), "order_status", {**base, "phone_number": number}, "en")
+        assert error.value.fields == {"phone_number": "invalid_phone"}
+    assert apply_case(blank(), "order_status", {**base, "phone_number": PHONE[:9]}, "en")
 
 
 def test_parcel_tracking_follows_who_we_call_and_what_went_wrong():
@@ -205,6 +233,20 @@ def test_catalog_rejects_unknown_placeholders_and_duplicate_keys():
         Catalog.model_validate(duplicate)
 
 
+def price_check_answers() -> dict:
+    """Required price_check answers plus the private budget."""
+    case = next(case for case in CATALOG.cases if case.id == "price_check")
+    answers = {}
+    for question in case.questions:
+        if question.private:
+            answers[question.key] = "Up to 100"
+        elif question.required or question.needed_by(answers):
+            answers[question.key] = (
+                question.options[0].value if question.kind == "choice" else "Synthetic"
+            )
+    return answers
+
+
 def test_cases_api_lists_and_shapes_drafts(instance):
     _app, client, _account, _task, _snapshot = instance
     cases = client.get("/api/cases?locale=ru").json()
@@ -241,9 +283,36 @@ def test_cases_api_lists_and_shapes_drafts(instance):
     assert invalid.json()["detail"]["fields"]["phone_number"] == "required"
     long_name = client.post(
         "/api/cases/appointment/draft",
-        json={"document": draft, "answers": {**answers, "organization": "N" * 400}},
+        json={"document": draft, "answers": {**answers, "organization": "N" * 200}},
     )
     assert long_name.status_code == 422
+    # The title grows past its limit; the wizard marks the answer that made it so.
+    assert long_name.json()["detail"]["fields"] == {"organization": "too_long"}
+    broken = client.post(
+        "/api/cases/appointment/draft",
+        json={"document": {**draft, "target": None}, "answers": answers},
+    )
+    assert broken.status_code == 422
+    assert broken.json()["detail"] == {"code": "invalid_document", "path": "target"}
+    for value in (["unexpected"], []):  # an empty list is not text either
+        notes = copy.deepcopy(draft)
+        notes["context"]["private_notes"] = value
+        budget = client.post(
+            "/api/cases/price_check/draft",
+            json={
+                "document": notes,
+                "answers": {
+                    "organization": "Example Shop",
+                    "phone_number": PHONE,
+                    **price_check_answers(),
+                },
+            },
+        )
+        assert budget.status_code == 422, budget.text
+        assert budget.json()["detail"] == {
+            "code": "invalid_document",
+            "path": "context.private_notes",
+        }
     missing = client.post("/api/cases/nothing/draft", json={"document": draft, "answers": {}})
     assert missing.status_code == 404
 
@@ -306,3 +375,16 @@ def test_every_case_builds_from_the_web_editor_blank(instance):
                 document = response.json()["document"]
                 assert document["metadata"]["tags"] == [f"case:{case.id}"]
                 assert "status" in document["output"]["fields"]
+
+
+def test_practice_call_builds_a_valid_task():
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).parents[2]
+    scenario = yaml.safe_load((root / "templates/simulations/boot-fitting.yaml").read_text())
+    task = apply_case(blank("en"), scenario["case"], scenario["answers"], scenario["locale"])
+    assert "confirm_time_within_windows" in task["authority"]["allowed_actions"]
+    # The persona is for whoever plays the shop; the assistant must not see it.
+    assert "instep pressure" not in str(task)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from contextlib import suppress
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -24,7 +25,7 @@ from ..calls.prompts import DEFAULTS, Prompts, load_prompts
 from ..calls.voice_runtime import LANGUAGE_NAMES, transcript_language
 from ..tasks.schema import TaskDocument
 from ..tasks.store import TaskConflictError, TaskNotFoundError, TaskValidationError
-from ..telephony.runtime import DTMF_KEYS
+from ..telephony.runtime import DTMF_KEYS, KeypadError
 
 # One second of 8 kHz PCM16 per microphone message is plenty.
 MAX_MICROPHONE_CHUNK = 16_000
@@ -353,7 +354,23 @@ def build_calls_router() -> APIRouter:
             runtime = request.app.state.runtime_registry.get(key)
             if runtime is not None and runtime.send_dtmf is None:
                 raise HTTPException(status_code=409, detail={"code": "keypad_unavailable"})
-        if not request.app.state.runtime_registry.control(key, body.action, body.text):
+        registry = request.app.state.runtime_registry
+        if body.action == "takeover" and body.text == "on":
+            # A takeover starts on the live connection that carries the microphone
+            # ("takeover:on"), so its close can always hand the call back.
+            runtime = registry.get(key)
+            if runtime is None:
+                raise HTTPException(status_code=404, detail={"code": "call_not_found"})
+            if not runtime.takeover:
+                raise HTTPException(status_code=409, detail={"code": "microphone_not_connected"})
+            return {"key": key, "action": body.action}
+        # Handing back waits for the operator's last phrase to be transcribed.
+        try:
+            done = await asyncio.to_thread(registry.control, key, body.action, body.text)
+        except KeypadError as error:
+            detail = {"code": "dtmf_failed", "sent": error.sent, "uncertain": error.uncertain}
+            raise HTTPException(502, detail) from None
+        if not done:
             raise HTTPException(status_code=404, detail={"code": "call_not_found"})
         return {"key": key, "action": body.action}
 
@@ -382,13 +399,31 @@ def build_calls_router() -> APIRouter:
             while (frame := await listener.get()) is not None:
                 await websocket.send_bytes(frame)
 
+        connection = object()  # this page's token as the takeover owner
+
+        def hand_back(epoch: int | None) -> None:
+            # Not awaited: a closing socket may cancel this handler, the release must
+            # still happen. Hand-back may wait for transcription, so off the loop. The
+            # takeover to end is fixed now, so a late thread never ends the next one.
+            if epoch is not None:
+                threading.Thread(
+                    target=runtime.set_takeover, args=(False,), kwargs={"epoch": epoch}, daemon=True
+                ).start()
+
         async def receive() -> None:
             while True:
                 message = await websocket.receive()
                 if message["type"] == "websocket.disconnect":
                     return
+                # The page takes over once its microphone runs; the takeover belongs to
+                # this connection, and another operator's is never taken.
+                if message.get("text") == "takeover:on":
+                    started = runtime.set_takeover(True, owner=connection)
+                    await websocket.send_text("takeover:on" if started else "takeover:busy")
+                elif message.get("text") == "takeover:off":
+                    hand_back(runtime.owned_takeover(connection))
                 data = message.get("bytes")
-                if data and len(data) <= MAX_MICROPHONE_CHUNK:
+                if data and len(data) <= MAX_MICROPHONE_CHUNK and runtime.mic_owner is connection:
                     runtime.speak_operator(data)
 
         tasks = [asyncio.create_task(send()), asyncio.create_task(receive())]
@@ -398,6 +433,9 @@ def build_calls_router() -> APIRouter:
             for task in tasks:
                 task.cancel()
             runtime.unlisten(listener)
+            # A closed tab cannot hand back: release the takeover it held, or the call
+            # would stay silent with nobody left to speak. Another operator's stays.
+            hand_back(runtime.disconnect(connection))
             with suppress(RuntimeError, WebSocketDisconnect):
                 await websocket.close()
 

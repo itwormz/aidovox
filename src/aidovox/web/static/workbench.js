@@ -87,7 +87,7 @@ const messages = {
     field: "Поле", amount: "Сумма для проверки лимита", currency: "Валюта", sendTurn: "Отправить реплику и проверить решение",
     result: "Результат прогона", resultHelp: "Это отчёт о проверенных ветках. Он не доказывает достижение цели настоящего звонка. У каждого важного значения есть собственный статус и ссылки на доказательства, если они собраны.",
     backTasks: "К сценариям", open: "Открыть", noTasks: "Сценариев пока нет.", taskRevision: "версия", taskConfirmed: "Готов к звонку", taskDraft: "Черновик", taskNoTarget: "Получатель не указан", noRuns: "История пока пуста.",
-    realCallTranscript: "Расшифровка звонка", transcriptCallee: "Собеседник", transcriptAgent: "AidoVox", keypadPressed: "Нажаты кнопки", keypad: "Кнопки телефона", agentNote: "Заметка помощника", transcriptOperator: "Вы (оператор)", microphone_denied: "Браузер не дал доступ к микрофону.", microphone_unavailable: "Микрофон недоступен в этом браузере.", lineIvr: "автоответчик", lineHold: "ожидание на линии", lineSurvey: "опрос о качестве",
+    realCallTranscript: "Расшифровка звонка", transcriptCallee: "Собеседник", transcriptAgent: "AidoVox", keypadPressed: "Нажаты кнопки", keypad: "Кнопки телефона", agentNote: "Заметка помощника", transcriptOperator: "Вы (оператор)", microphone_denied: "Браузер не дал доступ к микрофону.", microphone_unavailable: "Микрофон недоступен в этом браузере.", microphone_not_connected: "Связь с прослушиванием звонка прервалась. Попробуйте ещё раз.", microphone_busy: "Звонок уже ведёт другой оператор.", dtmf_failed: "Не все кнопки дошли до линии.", lineIvr: "автоответчик", lineHold: "ожидание на линии", lineSurvey: "опрос о качестве",
     callResult: "Итог звонка", callOutcome: "Исход", endReason: "Как завершился", callLength: "Длительность",
     outcome_resolved: "Решено", outcome_partially_resolved: "Решено частично", outcome_not_resolved: "Не решено",
     outcome_callback_promised: "Обещали перезвонить", outcome_channel_required: "Нужен другой канал",
@@ -274,7 +274,7 @@ const messages = {
     field: "Field", amount: "Amount to check against limit", currency: "Currency", sendTurn: "Submit message and check decision",
     result: "Simulation result", resultHelp: "This reports tested branches, not success in a real call. Each important value has its own status and links to evidence when collected.",
     backTasks: "Back to scenarios", open: "Open", noTasks: "No scenarios yet.", taskRevision: "revision", taskConfirmed: "Ready to call", taskDraft: "Draft", taskNoTarget: "No recipient yet", noRuns: "No calls or simulations yet.",
-    realCallTranscript: "Call transcript", transcriptCallee: "Callee", transcriptAgent: "AidoVox", keypadPressed: "Pressed keys", keypad: "Phone keypad", agentNote: "Assistant note", transcriptOperator: "You (operator)", microphone_denied: "The browser denied microphone access.", microphone_unavailable: "No microphone is available in this browser.", lineIvr: "automated menu", lineHold: "on hold", lineSurvey: "satisfaction survey",
+    realCallTranscript: "Call transcript", transcriptCallee: "Callee", transcriptAgent: "AidoVox", keypadPressed: "Pressed keys", keypad: "Phone keypad", agentNote: "Assistant note", transcriptOperator: "You (operator)", microphone_denied: "The browser denied microphone access.", microphone_unavailable: "No microphone is available in this browser.", microphone_not_connected: "The live call connection dropped. Try again.", microphone_busy: "Another operator is already speaking in this call.", dtmf_failed: "Not all keys reached the line.", lineIvr: "automated menu", lineHold: "on hold", lineSurvey: "satisfaction survey",
     callResult: "Call result", callOutcome: "Outcome", endReason: "Ended by", callLength: "Duration",
     outcome_resolved: "Resolved", outcome_partially_resolved: "Partly resolved", outcome_not_resolved: "Not resolved",
     outcome_callback_promised: "Callback promised", outcome_channel_required: "Another channel required",
@@ -1111,7 +1111,7 @@ function resultView(summary) {
 // A repeat is a new review of the task; the user still places the call.
 function retryText(advice, now = Date.now()) {
   const when = new Date(advice.after);
-  const at = when - now < 120_000 ? t("retrySoon") : `${t("retryAfter")} ${when.toLocaleString(language === "ru" ? "ru-RU" : "en-GB", {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})}`;
+  const at = when <= now ? t("retrySoon") : `${t("retryAfter")} ${when.toLocaleString(language === "ru" ? "ru-RU" : "en-GB", {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})}`;
   return `${outcomeText(advice.reason)} · ${at} · ${t("retryLeft")} ${advice.left}`;
 }
 

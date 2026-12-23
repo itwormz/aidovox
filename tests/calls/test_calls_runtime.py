@@ -90,6 +90,24 @@ def test_runtime_supervision_api(calls):
     assert client.post(keypad, json={"action": "dtmf", "text": "1x"}).status_code == 422
     assert client.post(keypad, json={"action": "dtmf", "text": "0#"}).status_code == 200
     assert sent == ["0#"] and client.get("/api/calls/runtime").json()["calls"][0]["keypad"]
+    from concurrent.futures import Future
+
+    from aidovox.telephony.ami import DtmfError
+    from aidovox.telephony.runtime import KeypadJob
+
+    def rejected(keys: str) -> KeypadJob:
+        future: Future = Future()
+        future.set_exception(DtmfError(""))
+        return KeypadJob(keys, future)
+
+    runtime.send_dtmf = rejected
+    failed = client.post(keypad, json={"action": "dtmf", "text": "5"})
+    assert failed.status_code == 502 and failed.json()["detail"] == {
+        "code": "dtmf_failed",
+        "sent": "",
+        "uncertain": "",
+    }
+    runtime.send_dtmf = sent.append
 
     assert client.post(keypad, json={"action": "translate", "text": "fr"}).status_code == 422
     assert client.post(keypad, json={"action": "translate", "text": "ru"}).status_code == 404
@@ -97,11 +115,27 @@ def test_runtime_supervision_api(calls):
     assert client.post(keypad, json={"action": "translate", "text": "ru"}).status_code == 200
     assert client.get("/api/calls/runtime").json()["calls"][0]["translation"] == "ru"
     assert client.post(keypad, json={"action": "takeover", "text": "yes"}).status_code == 422
-    assert client.post(keypad, json={"action": "takeover", "text": "on"}).status_code == 200
-    assert runtime.takeover is True
+    # A takeover starts only on a live connection, which can always hand it back.
+    refused = client.post(keypad, json={"action": "takeover", "text": "on"})
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "microphone_not_connected"
+    assert runtime.takeover is False
+
+    def until(check) -> None:
+        for _ in range(500):  # up to five seconds on a slow runner
+            if check():
+                return
+            time.sleep(0.01)
+        pytest.fail("the live connection did not settle")
 
     origin = {"origin": "http://testserver"}
-    with client.websocket_connect("/api/calls/runtime/call-1/live", headers=origin) as socket:
+    live = "/api/calls/runtime/call-1/live"
+    with client.websocket_connect(live, headers=origin) as socket:
+        socket.send_text("takeover:on")
+        assert socket.receive_text() == "takeover:on"  # the page waits for this
+        assert runtime.takeover is True
+        # Already taken over: the HTTP switch only confirms it.
+        assert client.post(keypad, json={"action": "takeover", "text": "on"}).status_code == 200
         app.state.runtime_registry.get("call-1").broadcast(0, bytes(320))
         assert socket.receive_bytes() == bytes(321)
         socket.send_bytes(b"\x01\x00" * 160)
@@ -111,6 +145,41 @@ def test_runtime_supervision_api(calls):
             time.sleep(0.01)
         else:
             pytest.fail("microphone audio did not reach the call")
+    # The operator's tab closed without handing back: the assistant gets the call again.
+    until(lambda: not runtime.takeover)
+
+    # The owner closes while another listener stays: the call is handed back.
+    with client.websocket_connect(live, headers=origin) as listener:
+        with client.websocket_connect(live, headers=origin) as operator:
+            operator.send_text("takeover:on")
+            assert operator.receive_text() == "takeover:on"
+        until(lambda: not runtime.takeover)
+        assert listener is not None
+    # Another tab can neither take an active takeover nor be heard; the owner's close
+    # still hands the call back while that tab stays open.
+    with client.websocket_connect(live, headers=origin) as first:
+        first.send_text("takeover:on")
+        assert first.receive_text() == "takeover:on"
+        with client.websocket_connect(live, headers=origin) as second:
+            second.send_text("takeover:on")
+            assert second.receive_text() == "takeover:busy"
+            second.send_bytes(b"\x01\x00" * 160)
+            time.sleep(0.1)
+            assert runtime.poll() == []
+            first.close()
+            until(lambda: not runtime.takeover)
+    # Hand-back over the same connection; another tab's takeover:off changes nothing.
+    with (
+        client.websocket_connect(live, headers=origin) as other,
+        client.websocket_connect(live, headers=origin) as operator,
+    ):
+        operator.send_text("takeover:on")
+        assert operator.receive_text() == "takeover:on"
+        other.send_text("takeover:off")
+        time.sleep(0.1)
+        assert runtime.takeover is True
+        operator.send_text("takeover:off")
+        until(lambda: not runtime.takeover)
     for url, headers in [
         ("/api/calls/runtime/call-1/live", {"origin": "http://elsewhere.example"}),
         ("/api/calls/runtime/call-1/live", {}),
@@ -224,9 +293,18 @@ def test_real_audio_session_saves_redacted_transcript_to_history(calls, agent_ha
         voice, NoTasks(), None, account_id, artifacts=app.state.artifacts
     )
 
+    pressed: list[str] = []
+
+    async def keypad(_channel: str, keys: str) -> None:
+        pressed.append(keys)
+
     async def call():
         server = AudioSocketServer(
-            "127.0.0.1", 0, coordinator.factory, registry=app.state.runtime_registry
+            "127.0.0.1",
+            0,
+            coordinator.factory,
+            registry=app.state.runtime_registry,
+            dtmf_sender=keypad,
         )
         await server.start()
         try:
@@ -270,6 +348,7 @@ def test_real_audio_session_saves_redacted_transcript_to_history(calls, agent_ha
     path = f"/api/calls/runtime/history/{artifact_id}"
     # Long key sequences are redacted like spoken numbers.
     keys = {} if agent_hangs_up else {"dtmf": "[…]#"}
+    assert "".join(pressed) == ("" if agent_hangs_up else "2025550123#")
     assert client.get(path).json() == [
         {"role": "user", "text": "Call […]", "turn": 1},
         {"role": "agent", "text": "I heard you.", "turn": 1, **keys},
@@ -328,7 +407,8 @@ def test_recording_and_prompt_from_confirmed_scenario(calls):
     runtime = coordinator.factory(MediaSession())
     assert runtime.recording is not None
     assert runtime.reply("Hablemos en español.").text == "[скрыто]"
-    assert requests[0][0]["content"] == preview["prompt"]
+    # The real request adds only today's date to the previewed prompt.
+    assert requests[0][0]["content"].startswith(preview["prompt"] + "\nToday is ")
     app.state.runtime_registry.register("language", runtime)
     assert (
         client.post(
@@ -345,6 +425,7 @@ def test_recording_and_prompt_from_confirmed_scenario(calls):
     runtime.reply("Okay")
     assert "in Spanish" in requests[-1][0]["content"]
     app.state.runtime_registry.drop("language")
+    voice.transcribe = lambda *_: "Hello?"
 
     async def record():
         server = AudioSocketServer("127.0.0.1", 0, coordinator.factory)
@@ -374,7 +455,7 @@ def test_recording_and_prompt_from_confirmed_scenario(calls):
     assert [
         turn["text"] for turn in client.get(root + "/history/" + item["transcript_id"]).json()
     ] == [
-        "Hablemos en español.",
+        "Hello?",
         "Good morning.",
     ]
     # The other side hung up before the assistant reported an outcome.

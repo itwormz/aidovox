@@ -139,8 +139,50 @@ def test_retry_advice_suggests_a_time_inside_the_schedule(attempts):
     assert advice["reason"] == "closed" and advice["call_id"] == "call-1"
     assert advice["left"] == 1 and advice["task_id"] == task["id"]
     assert datetime.fromisoformat(advice["after"]) >= datetime(2026, 1, 5, 10, 5, tzinfo=UTC)
+    # Reading the same advice later does not move the suggested time.
+    scheduler.clock = lambda: datetime(2026, 1, 5, 10, 30, tzinfo=UTC)
+    assert scheduler.retry_advice(account, task["id"])["after"] == advice["after"]
     failed = scheduler.begin_attempt(account, task["id"])
     scheduler.finish_attempt(
         account, failed.id, state="failed", call_id="call-2", reason="outbound_failed"
     )
     assert scheduler.retry_advice(account, task["id"]) is None  # budget spent
+
+
+def test_retry_advice_rechecks_expiry_after_moving_into_the_window(attempts):
+    app, client, account = attempts
+    scheduler = app.state.scheduler
+    task = client.post("/api/simulation-demo").json()
+    record = app.state.tasks.get(account, task["id"])
+    document = record.revision.document
+    window = document.schedule.allowed_window.model_copy(
+        update={
+            "days": ["mon", "tue", "wed", "thu", "fri"],
+            "start_local": "09:00",
+            "end_local": "17:00",
+        }
+    )
+    schedule = document.schedule.model_copy(
+        update={
+            "timezone": "UTC",
+            "allowed_window": window,
+            "not_before": None,
+            "expires_at": "2026-01-05T18:00:00+00:00",
+        }
+    )
+    retry = document.conversation.retry.model_copy(
+        update={"interval_seconds": 300, "respect_schedule_window": True}
+    )
+    conversation = document.conversation.model_copy(update={"retry": retry})
+    document = document.model_copy(update={"schedule": schedule, "conversation": conversation})
+    app.state.tasks.save_revision(
+        account, task["id"], document, expected_revision=record.current_revision
+    )
+    # Monday 16:59 + five minutes lands after the window; the next window (Tuesday 09:00)
+    # comes after the task expires, so no repeat is offered.
+    scheduler.clock = lambda: datetime(2026, 1, 5, 16, 59, tzinfo=UTC)
+    attempt = scheduler.begin_attempt(account, task["id"])
+    scheduler.finish_attempt(
+        account, attempt.id, state="finished", call_id="call-1", reason="closed"
+    )
+    assert scheduler.retry_advice(account, task["id"]) is None

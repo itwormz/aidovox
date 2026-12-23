@@ -8,10 +8,42 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A call case for asking a specialist for advice: the problem, what was tried,
+  the questions to ask and whether a visit may be booked.
+- `scripts/voice/simulate_call.py`: practise a voiced call without a phone line by
+  typing what the other side says, with a made-up example scenario.
+
+### Changed
+
+- The scenario's maximum call duration is now the only limit, 30 minutes in a new
+  scenario. Longer values used to be cut to five minutes without notice.
+- Replies start playing while the rest is still being synthesized.
+- Speech recognition gets the language of the call, and models on OpenRouter are
+  asked not to reason before replying.
+- The assistant knows today's date and time in the scenario's time zone.
+- The default greeting says the assistant calls on behalf of a client.
+
+### Fixed
+
+- The assistant no longer reads its service JSON aloud when a model wraps or cuts it.
+- The model check no longer rejects models that send no text within one token.
+- Models keep the reply format through long calls, so the hang-up and the outcome
+  are not lost.
+- People who answer after a hold or a transfer are no longer skipped as hold music.
+- A call that ends without an outcome or a result gets them from the transcript
+  right after hanging up.
+- The assistant no longer says goodbye in the turn where a time is agreed.
+
+## [0.0.3] - 2026-12-21
+
+### Added
+
 - Phone menus (IVR): the assistant presses keys (DTMF) within the scenario's
   navigation limit and preferred options, and stays silent while a menu lists
   its options.
-- A phone keypad in the live call view for pressing keys by hand.
+- A phone keypad in the live call view for pressing keys by hand. A press counts
+  once the tones were played; when a sequence stops part-way, the operator and
+  the assistant see which digits went through.
 - Editable menu and keypad instructions in Settings → Assistant.
 - The model marks who answered (a person, an automated menu or a hold). Without
   preferred menu options it picks one itself and explains the choice in an
@@ -38,9 +70,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Call again: after an outcome listed in the scenario's retry conditions (now
   outcome codes such as no_connection, dropped, closed, callback_promised), the
   finished call, the dial strip and the history offer a repeat with the
-  suggested time inside the calling window while attempts are left; it opens a
-  new review and never dials by itself. A hangup during a hold is reported as
-  "dropped".
+  suggested time (the retry interval counted from the end of the call, inside
+  the calling window when the retry respects the schedule) while attempts are
+  left; it opens a new review and never dials by itself. A hangup during a hold
+  is reported as "dropped".
 - Hold music is recognised before speech recognition: on hold, a long sound
   with almost no quiet gaps is skipped instead of being transcribed and
   answered, with one check a minute to catch announcements.
@@ -109,6 +142,7 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.2...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.3...dev
+[0.0.3]: https://github.com/itwormz/aidovox/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/itwormz/aidovox/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/itwormz/aidovox/releases/tag/v0.0.1

@@ -1007,8 +1007,11 @@ test("a call that may be repeated offers a new review with the suggested time", 
   const ui = workbench();
   ui.execute("language = 'en'");
   const now = Date.parse("2026-01-05T10:00:00Z");
-  const soon = {task_id: "t1", reason: "dropped", after: "2026-01-05T10:01:00Z", left: 2};
+  const soon = {task_id: "t1", reason: "dropped", after: "2026-01-05T09:55:00Z", left: 2};
   assert.equal(ui.context.retryText(soon, now), "The line dropped on hold · you can call again now · attempts left: 2");
+  // A minute ahead is still a time to wait for, not "now".
+  const minute = ui.context.retryText({...soon, after: "2026-01-05T10:01:00Z"}, now);
+  assert.match(minute, /^The line dropped on hold · call again from .+ · attempts left: 2$/);
   const later = ui.context.retryText({...soon, reason: "closed", after: "2026-01-06T09:00:00Z"}, now);
   assert.match(later, /^Closed now · call again from .+ · attempts left: 2$/);
   const view = ui.context.retryView(soon);

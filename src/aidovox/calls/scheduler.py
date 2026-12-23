@@ -192,7 +192,8 @@ class SchedulerService:
         A repeat still needs a new review and the user's confirmation; this only advises.
         """
         rows = self.db.connection.execute(
-            "SELECT reason, call_id FROM call_attempts WHERE account_id = ? AND task_id = ? "
+            "SELECT reason, call_id, updated_at FROM call_attempts "
+            "WHERE account_id = ? AND task_id = ? "
             "AND state IN ('finished', 'failed') AND call_id IS NOT NULL ORDER BY created_at",
             (account_id, task_id),
         ).fetchall()
@@ -207,16 +208,22 @@ class SchedulerService:
         left = retry.max_additional_attempts - (len(rows) - 1)
         if not retry.enabled or outcome not in RETRY_OUTCOMES & wanted or left <= 0:
             return None
-        after = self.clock() + timedelta(seconds=retry.interval_seconds)
-        decision = evaluate_schedule(document.schedule, after)
-        if decision.state == "expired":
-            return None
-        if decision.state == "not_before" or (
-            decision.state == "outside_window" and retry.respect_schedule_window
-        ):
+        # Count the interval from when the last attempt ended, so the advice stays put.
+        after = _aware(last["updated_at"]) + timedelta(seconds=retry.interval_seconds)
+        for _ in range(4):
+            decision = evaluate_schedule(document.schedule, after)
+            if decision.state == "expired":
+                return None
+            moved = decision.state == "not_before" or (
+                decision.state == "outside_window" and retry.respect_schedule_window
+            )
+            if not moved:
+                break
             if decision.next_allowed is None:
                 return None
             after = _aware(decision.next_allowed)
+        else:
+            return None
         return {
             "task_id": task_id,
             "call_id": last["call_id"],
@@ -252,7 +259,7 @@ class SchedulerService:
         call_id: str | None = None,
         reason: str | None = None,
     ) -> AttemptView:
-        now = _timestamp()
+        now = self.clock().astimezone(UTC).isoformat(timespec="seconds")
         with self.db.transaction() as connection:
             connection.execute(
                 "UPDATE call_attempts SET state = ?, call_id = ?, reason = ?, updated_at = ? "

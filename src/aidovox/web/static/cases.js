@@ -2,7 +2,8 @@
 // New call → pick a ready-made case → answer its questions → the draft opens in the editor.
 // The server shapes the draft (tasks/cases.py); nothing is saved until the user saves it.
 window.Cases = (() => {
-  const tr = (ru, en) => (globalThis.language === "ru" ? ru : en);
+  // `language` is workbench.js's top-level binding, shared by scripts but not on window.
+  const tr = (ru, en) => (typeof language !== "undefined" && language === "ru" ? ru : en);
   const ICONS = {
     calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
     tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r="1"/>',
@@ -28,7 +29,7 @@ window.Cases = (() => {
   function isRequired(question, answers) {
     if (question.required) return true;
     const when = question.required_when;
-    return Boolean(when) && Object.entries(when).every(([key, value]) => answers[key] === value);
+    return Boolean(when) && Object.entries(when).every(([key, value]) => (Array.isArray(value) ? value : [value]).includes(answers[key]));
   }
   // Raw form values → API answers: trimmed, unanswered questions left out.
   function collect(questions, values) {
@@ -185,7 +186,8 @@ window.Cases = (() => {
       const errors = missing(item.questions, answers);
       showErrors(errors);
       if (Object.keys(errors).length) return;
-      await options.draft(item.id, answers, { button: submit, showErrors });
+      // current(): false once the user moved to another case or left this form.
+      await options.draft(item.id, answers, { button: submit, showErrors, current: () => form.isConnected });
     };
     panel.replaceChildren(head, form);
     mark();
