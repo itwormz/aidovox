@@ -1,7 +1,8 @@
 "use strict";
 // Diagnostics: what went wrong in a call, in words, and what goes wrong most often.
 window.Diagnostics = (() => {
-  const KEPT = 300, WEEK = 7 * 86400000, SLOW = 2000; // the same limit as in telephony/issues.py
+  const AVERAGED = 20, COLUMNS = 40, KEPT = 300, DAY = 86400000;
+  const TARGETS = { pause: 2000, stt: 500, llm: 900, tts: 500 }; // the pause as in telephony/issues.py
   const STAGES = ["wait", "stt", "llm", "tts"];
   const tr = (ru, en) => (language === "ru" ? ru : en);
   const el = (tag, text, cls) => {
@@ -31,7 +32,12 @@ window.Diagnostics = (() => {
     const stt = Math.min(turn.stt_ms, work), llm = Math.min(turn.llm_ms, work - stt);
     return { pause: wait + work, wait, stt, llm, tts: work - stt - llm };
   }
-  const isLong = (ms) => ms > SLOW;
+  const mean = (items, key) => items.reduce((sum, item) => sum + item[key], 0) / items.length;
+  const isLong = (ms) => ms > TARGETS.pause;
+  function state(key, ms) {
+    if (ms <= TARGETS[key]) return ["ok", tr("в норме", "normal")];
+    return ms <= TARGETS[key] * 2 ? ["warn", tr("медленно", "slow")] : ["bad", tr("слишком долго", "too long")];
+  }
   function track(times, scale) {
     const bar = el("span", null, "track");
     for (const key of STAGES) {
@@ -55,6 +61,95 @@ window.Diagnostics = (() => {
     return day(at).toLowerCase() + ", " + time(at);
   }
 
+  // The charts cover the chosen call, or the latest replies of all calls.
+  const shownTurns = () => (chosen ? chosenTurns : turns);
+  function sparkline(values, key) {
+    const make = (tag, attributes) => {
+      const item = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [name, value] of Object.entries(attributes)) item.setAttribute(name, value);
+      return item;
+    };
+    const top = Math.max(TARGETS[key] * 1.1, ...values), y = (value) => 38 - (value / top) * 36;
+    const svg = make("svg", { viewBox: "0 0 100 40", preserveAspectRatio: "none", class: "spark", "aria-hidden": "true" });
+    svg.append(make("line", { x1: 0, x2: 100, y1: y(TARGETS[key]), y2: y(TARGETS[key]), class: "spark-target" }));
+    if (values.length > 1) {
+      const points = values.map((value, index) => `${(100 * index) / (values.length - 1)},${y(value)}`).join(" ");
+      svg.append(make("polyline", { points, class: "spark-line line-" + key }));
+    }
+    return svg;
+  }
+  function drawTiles() {
+    const times = (chosen ? shownTurns() : turns.slice(0, AVERAGED)).map(split);
+    $("diagnostics-tiles").replaceChildren(...["pause", "stt", "llm", "tts"].map((key) => {
+      const box = el("div", null, "card stat"), line = el("div", null, "stat-line");
+      box.append(el("span", NAMES[key](), "muted"), line);
+      line.append(el("strong", times.length ? seconds(mean(times, key)) : "—"));
+      if (times.length) {
+        const [tone, label] = state(key, mean(times, key));
+        line.append(el("span", label, "badge " + tone));
+      }
+      box.append(sparkline(times.map((item) => item[key]).reverse(), key));
+      box.append(el("small", times.length ? tr("последняя ", "last ") + seconds(times[0][key]) + tr(" · цель до ", " · target up to ") + seconds(TARGETS[key]) : tr("цель до ", "target up to ") + seconds(TARGETS[key]), "muted"));
+      return box;
+    }));
+  }
+
+  function tooltip(turn, times) {
+    const box = el("span", null, "tip");
+    box.append(el("b", seconds(times.pause)), el("span", tr("Реплика № ", "Reply #") + turn.turn + " · " + moment(turn), "muted"));
+    for (const key of STAGES) {
+      const line = el("span", null, "tip-line"), name = el("span", NAMES[key]());
+      name.prepend(el("i", null, "seg-" + key));
+      line.append(name, el("b", seconds(times[key])));
+      box.append(line);
+    }
+    return box;
+  }
+  function drawDelays() {
+    const shown = shownTurns().slice(0, chosen ? 120 : COLUMNS).reverse(), times = shown.map(split);
+    const card = $("diagnostics-delays"), head = el("div", null, "dash-head"), plot = el("div", null, "plot"), columns = el("div", null, "columns");
+    const top = Math.max(2000, Math.ceil(Math.max(0, ...times.map((item) => item.pause)) / 1000) * 1000);
+    head.append(el("h2", tr("Задержка каждой реплики", "Delay of each reply")), legend());
+    const every = top > 6000 ? 2000 : 1000;
+    for (let at = 0; at <= top; at += every) {
+      const line = el("span", seconds(at), "grid-line");
+      line.style.bottom = (100 * at) / top + "%";
+      plot.append(line);
+    }
+    const target = el("span", tr("цель ", "target ") + seconds(TARGETS.pause), "target-line");
+    target.style.bottom = (100 * TARGETS.pause) / top + "%";
+    plot.append(target, columns);
+    shown.forEach((turn, index) => {
+      const column = el("button", null, "column"), stack = el("span", null, "stack");
+      column.type = "button";
+      if (index && shown[index - 1].session !== turn.session) column.classList.add("first");
+      if (index > shown.length / 2) column.classList.add("late");
+      column.setAttribute("aria-label", `${tr("Реплика № ", "Reply #")}${turn.turn}, ${moment(turn)}: ${seconds(times[index].pause)}`);
+      stack.style.height = (100 * times[index].pause) / top + "%";
+      for (const key of [...STAGES].reverse()) {
+        const part = el("i", null, "seg-" + key);
+        part.style.flexGrow = times[index][key];
+        stack.append(part);
+      }
+      column.append(stack, tooltip(turn, times[index]));
+      column.onclick = () => window.Workspace.openTurn(turn.session, turn.turn);
+      columns.append(column);
+    });
+    if (!shown.length) plot.append(el("p", chosen ? tr("Задержки этого звонка не сохранились", "The delays of this call were not saved") : tr("Задержки появятся с первой репликой помощника", "Delays appear with the assistant's first reply"), "plot-empty"));
+    const axis = el("div", null, "plot-axis");
+    if (shown.length) axis.append(el("span", moment(shown[0])), el("span", tr("новые справа · нажмите столбец, чтобы открыть реплику", "newest on the right · press a column to open the reply")), el("span", moment(shown.at(-1))));
+    card.replaceChildren(head, plot, axis);
+  }
+
+  // How many events fell on each of the last seven days, today last.
+  function byDay(times, now = Date.now()) {
+    const today = new Date(now).setHours(0, 0, 0, 0), days = Array(7).fill(0);
+    for (const at of times) {
+      const back = Math.round((today - new Date(at * 1000).setHours(0, 0, 0, 0)) / DAY);
+      if (back >= 0 && back < 7) days[6 - back] += 1;
+    }
+    return days;
+  }
   // Kinds from the server, the most serious first, in plain words.
   const KINDS = {
     service: () => tr("Сбой голоса или модели", "The voice or the model failed"),
@@ -108,67 +203,85 @@ window.Diagnostics = (() => {
   }
 
   const newestFirst = () => history.slice().sort((a, b) => b.created_at - a.created_at);
-  // Calls of the last seven days: how many reached the goal and in how many each problem occurred.
+  const isBroken = (call) => ["dropped", "service_failure"].includes(call.outcome?.outcome);
+  // Problems of the last seven days: when each kind occurred. The usual three are always listed.
   function week(calls, found, now = Date.now()) {
-    const recent = calls.filter((call) => call.created_at * 1000 > now - WEEK), checked = recent.filter((call) => found[call.key]);
-    const kinds = Object.keys(KINDS).map((kind) => ({ kind, calls: checked.filter((call) => found[call.key].some((issue) => issue.kind === kind)).length }));
-    return {
-      recent, checked,
-      reached: recent.filter((call) => call.outcome?.outcome === "resolved").length,
-      frequent: kinds.filter((item) => item.calls).sort((a, b) => b.calls - a.calls),
-    };
+    const recent = calls.filter((call) => call.created_at * 1000 > now - 7 * DAY);
+    const rows = Object.keys(KINDS).map((kind) => ({ kind, times: recent.flatMap((call) => (found[call.key] || []).filter((issue) => issue.kind === kind).map(() => call.created_at)) }));
+    rows.push({ kind: "broken", times: recent.filter(isBroken).map((call) => call.created_at) });
+    return rows.filter((row) => row.times.length || ["slow", "retry", "broken"].includes(row.kind)).sort((a, b) => b.times.length - a.times.length);
   }
-  function drawWeek() {
-    const card = $("diagnostics-week"), { recent, checked, reached, frequent } = week(history, issues);
-    if (only && !frequent.some((item) => item.kind === only)) only = "";
-    const head = el("div", null, "dash-head"), body = el("div", null, "week-body"), left = el("div"), right = el("div");
-    head.append(el("h2", tr("Звонки за неделю", "Calls this week")));
-    if (recent.length) head.append(el("span", tr("Решено: ", "Resolved: ") + reached + tr(" из ", " of ") + recent.length, "week-goal"));
-    card.replaceChildren(head);
-    if (!recent.length) { card.append(el("p", tr("За последние семь дней звонков не было.", "There were no calls in the last seven days."), "muted")); return; }
-    left.append(el("h3", tr("Что мешало", "What got in the way")));
-    for (const { kind, calls } of frequent) {
-      const row = el("button", null, "issue"), bar = el("span", null, "track"), fill = el("i", null, "seg");
+  const has = (call, kind) => (kind === "broken" ? isBroken(call) : issues[call.key]?.some((issue) => issue.kind === kind));
+  const kindName = (kind) => (kind === "broken" ? tr("Звонок оборвался", "The call broke off") : KINDS[kind]());
+  function drawTroubles() {
+    const card = $("diagnostics-troubles"), names = el("div", null, "trouble trouble-days"), days = el("span", null, "days");
+    card.replaceChildren(el("h2", tr("Проблемы за неделю", "Problems this week")));
+    for (const { kind, times: at } of week(history, issues)) {
+      const row = el("button", null, "trouble"), bars = el("span", null, "days"), counts = byDay(at), top = Math.max(1, ...counts);
       row.type = "button";
-      fill.style.width = (100 * calls) / checked.length + "%";
-      bar.append(fill);
-      row.append(el("span", KINDS[kind]()), el("strong", tr("в ", "in ") + calls + tr(" из ", " of ") + checked.length), bar);
+      row.disabled = !at.length;
       row.title = tr("Показать только такие звонки", "Show only these calls");
       row.setAttribute("aria-pressed", String(only === kind));
-      row.onclick = () => { only = only === kind ? "" : kind; drawWeek(); };
-      left.append(row);
+      row.onclick = () => { only = only === kind ? "" : kind; drawTroubles(); drawCalls(); };
+      for (const count of counts) {
+        const bar = el("i", null, count ? "" : "none");
+        bar.style.height = count ? Math.max(14, (100 * count) / top) + "%" : "2px";
+        bars.append(bar);
+      }
+      row.append(el("span", kindName(kind)), bars, el("strong", at.length, at.length ? "long" : ""));
+      card.append(row);
     }
-    if (!frequent.length) left.append(el("p", checked.length ? tr("Проблем не замечено", "No problems noticed") : tr("Появится после первого нового звонка", "Appears after the next call"), checked.length ? "issues-none" : "muted"));
-    right.append(el("h3", only ? KINDS[only]() : tr("Звонки", "Calls")));
-    const rows = newestFirst().filter((call) => recent.includes(call) && (!only || issues[call.key]?.some((issue) => issue.kind === only)));
+    for (let back = 6; back >= 0; back--) days.append(el("span", new Date(Date.now() - back * DAY).toLocaleDateString(language === "ru" ? "ru-RU" : "en-GB", { weekday: "short" })));
+    names.append(el("span"), days, el("span"));
+    card.append(names);
+  }
+  function drawCalls() {
+    const card = $("diagnostics-calls"), fresh = (call) => call.created_at * 1000 > Date.now() - 7 * DAY;
+    const rows = only ? newestFirst().filter((call) => fresh(call) && has(call, only)) : newestFirst().slice(0, 6);
+    const head = el("div", null, "dash-head");
+    head.append(el("h2", only ? kindName(only) : tr("Последние звонки", "Latest calls")));
+    if (only) {
+      const all = el("button", tr("Все звонки", "All calls"));
+      all.type = "button";
+      all.onclick = () => { only = ""; drawTroubles(); drawCalls(); };
+      head.append(all);
+    }
+    card.replaceChildren(head);
+    if (!rows.length) card.append(el("p", t("noRuns"), "muted"));
+    const top = Math.max(TARGETS.pause, ...rows.map((call) => call.outcome?.pause_ms || 0));
     for (const call of rows) {
-      const row = el("button", null, "call-line"), text = el("span"), found = issues[call.key], count = found && grouped(found).length, code = call.outcome?.outcome;
+      const row = el("button", null, "call-line"), text = el("span"), bar = el("span", null, "track"), pause = call.outcome?.pause_ms || 0, fill = el("i", null, isLong(pause) ? "seg fill-long" : "seg fill-ok");
+      const found = issues[call.key], count = found && grouped(found).length, code = call.outcome?.outcome;
       row.type = "button";
       text.append(el("b", call.title || tr("Звонок без сценария", "Call without a scenario")), el("small", moment({ timestamp: call.created_at }), "muted"));
+      fill.style.width = (100 * pause) / top + "%";
+      bar.append(fill);
       const amount = !found ? tr("не проверялся", "not checked") : count ? count + " " + (language === "ru" ? plural(count, "проблема", "проблемы", "проблем") : count === 1 ? "problem" : "problems") : tr("без проблем", "no problems");
-      row.append(text, el("span", code ? outcomeText(code) : "", ("badge " + (OUTCOME_TONES[code] || "")).trim()), el("span", amount, count ? "long" : "muted"));
+      row.append(text, el("span", code ? outcomeText(code) : "", ("badge " + (OUTCOME_TONES[code] || "")).trim()), el("span", amount, count ? "call-issues long" : "call-issues muted"), bar, el("strong", pause ? seconds(pause) : "—", isLong(pause) ? "long" : ""));
+      row.title = tr("Показать этот звонок", "Show this call");
       if (call.key === chosen) row.setAttribute("aria-current", "true");
       row.onclick = () => run(() => choose(call.key), row);
-      right.append(row);
+      card.append(row);
     }
-    body.append(left, right);
-    card.append(body);
   }
   function drawLinks() {
     if (!report) return;
     const card = $("diagnostics-links"), good = (value) => ["ready", "active"].includes(value);
-    card.replaceChildren();
+    card.replaceChildren(el("h2", tr("Подключения", "Connections")));
     for (const [component, name, route] of [["telephony", tr("Телефонная линия", "Phone line"), "telephony"], ["stt", NAMES.stt(), "models"], ["llm", NAMES.llm(), "models"], ["tts", NAMES.tts(), "models"]]) {
       const value = report.components.find((item) => item.component === component)?.state || "unknown";
       const row = el("button", null, "link-line"), text = el("span");
       row.type = "button";
-      text.append(el("b", name), el("small", t("readinessState_" + value), "muted"));
-      row.append(el("span", null, "dot tone-" + (good(value) ? "ok" : "warn")), text);
+      text.append(el("b", name));
+      row.append(el("span", null, "dot tone-" + (good(value) ? "ok" : "warn")), text, el("span", t("readinessState_" + value), "muted"));
       row.onclick = () => run(() => openRoute(route), row);
       card.append(row);
     }
   }
 
+  function draw() {
+    drawTiles(); drawDelays(); drawTroubles(); drawCalls(); drawLinks();
+  }
   let calling = false, busy = false, drawn = "", rest = 0, saving = false;
   async function refresh() {
     if (busy) return;
@@ -178,7 +291,8 @@ window.Diagnostics = (() => {
       if (calling && !data.calls.length) { rest = Date.now() - 12000; saving = true; } // the finished call is saved in a moment
       calling = data.calls.length > 0;
       turns = [...data.turns, ...turns].slice(0, KEPT);
-      if (drawn !== language) { drawn = language; drawChoice(); drawWeek(); drawLinks(); }
+      const key = JSON.stringify([language, turns.length, turns[0]?.timestamp]);
+      if (key !== drawn) { drawn = key; drawChoice(); draw(); }
       const live = data.calls.find((call) => call.key === window.LiveMonitor.key);
       if (live) {
         window.LiveMonitor.stage(live.stage);
@@ -190,7 +304,7 @@ window.Diagnostics = (() => {
     rest = Date.now();
     [issues, history, report] = await Promise.all([api("/api/calls/runtime/issues"), api("/api/calls/runtime/history"), loadReadiness()]);
     saving = false;
-    drawChoice(); drawWeek(); drawLinks();
+    drawChoice(); drawTroubles(); drawCalls(); drawLinks();
     window.Workspace.live.draw();
   }
   // The chosen or the newest saved call with its issues and reply timings, oldest first.
@@ -202,15 +316,15 @@ window.Diagnostics = (() => {
   async function choose(key) {
     const found = key ? await api("/api/calls/runtime/timings/" + encodeURIComponent(key)) : [];
     chosen = key; chosenTurns = found;
-    drawChoice(); drawWeek();
+    drawChoice(); draw();
     window.Workspace.live.draw();
     if (key) $("live-monitor").scrollIntoView?.({ block: "nearest" });
   }
   function drawChoice() {
-    const select = $("diagnostics-call"), rows = newestFirst().slice(0, 50);
+    const select = $("diagnostics-call"), rows = newestFirst(), name = (call) => [call.title || tr("Без сценария", "No scenario"), call.recipient, moment({ timestamp: call.created_at })].filter(Boolean).join(" · ");
     if (chosen && !history.some((call) => call.key === chosen)) { chosen = ""; chosenTurns = []; } // deleted
-    const options = [["", tr("Текущий или последний звонок", "Current or latest call")], ...rows.map((call) => [call.key, (call.title || tr("Без сценария", "No scenario")) + " · " + moment({ timestamp: call.created_at })])];
-    if (chosen && !rows.some((call) => call.key === chosen)) { const call = history.find((item) => item.key === chosen); options.push([chosen, (call.title || "") + " · " + moment({ timestamp: call.created_at })]); }
+    const options = [["", tr("Текущий или последний звонок", "Current or latest call")], ...rows.map((call) => [call.key, name(call)])];
+    select.dataset.search = tr("Найти звонок: название, кому, дата", "Find a call: name, recipient, date");
     const signature = JSON.stringify(options);
     if (select.dataset.signature !== signature) {
       select.dataset.signature = signature;
@@ -233,5 +347,5 @@ window.Diagnostics = (() => {
     if (calling || ++ticks % 4 === 0) refresh().catch(() => {});
     if (Date.now() - rest > 15000) loadRest().catch(() => {});
   }, 500);
-  return { load, reset, latest, choose, get chosen() { return chosen; }, split, seconds, track, legend, moment, isLong, issueList, grouped, week, NAMES, STAGES };
+  return { load, reset, latest, choose, get chosen() { return chosen; }, split, seconds, state, byDay, track, legend, moment, isLong, issueList, grouped, week, NAMES, STAGES };
 })();

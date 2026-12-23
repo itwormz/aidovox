@@ -2,12 +2,13 @@
 // The call in progress on the diagnostics dashboard: who speaks now, what the assistant is
 // doing, the conversation, and the controls to listen, speak or stop.
 window.LiveMonitor = (() => {
-  const STEP = 100, KEPT = 10; // the loudest sample of each 100 ms, for one second
+  const STEP = 100, WINDOW = 60000, KEPT = WINDOW / STEP; // the loudest sample of each 100 ms, for a minute
+  const STEPS = [["listening"], ["stt"], ["llm"], ["tts", "playback"]];
   const tr = (ru, en) => (language === "ru" ? ru : en);
   const ui = () => window.Workspace.ui;
   let chosen = "", socket = null, socketKey = "", retryAt = 0;
   let sound = [new Map(), new Map()]; // the other side, our side: time slot -> loudness 0..1
-  let parts = null, busySince = 0;
+  let parts = null;
 
   function loudness(bytes) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -40,39 +41,57 @@ window.LiveMonitor = (() => {
     own?.close();
   }
 
-  // How loud a side is right now: the peak of the last 0.4 s.
-  function level(side, now = Date.now()) {
-    let peak = 0;
-    for (const [slot, value] of sound[side]) if (slot > now / STEP - 5) peak = Math.max(peak, value);
-    return peak;
-  }
-  // What is happening this moment, in one sentence.
-  function doing(call, them, us) {
-    if (us > 0.01) return ["us", call.takeover ? tr("Говорите вы", "You are speaking") : tr("Говорит помощник", "The assistant is speaking")];
-    if (them > 0.01) return ["them", tr("Говорит собеседник", "The other side is speaking")];
-    if (call.stage === "stt") return ["busy", tr("Помощник разбирает услышанное", "The assistant is working out what was said")];
-    if (call.stage === "llm") return ["busy", tr("Помощник думает над ответом", "The assistant is thinking of a reply")];
-    if (call.stage === "tts") return ["busy", tr("Помощник готовит голос", "The assistant is preparing the voice")];
-    return ["quiet", tr("Тишина, помощник слушает", "Silence, the assistant is listening")];
-  }
+  // The last minute of sound: the other side above, the assistant below.
   function paint() {
-    if (!parts || document.hidden) return;
-    const levels = [level(0), level(1)], [kind, text] = doing(parts.call, ...levels);
-    busySince = kind === "busy" ? busySince || Date.now() : 0;
-    const waiting = busySince ? Date.now() - busySince : 0;
-    parts.now.className = "live-now now-" + kind;
-    parts.now.textContent = text + (waiting > 300 ? " · " + window.Diagnostics.seconds(waiting) : "");
-    parts.meters.forEach((bar, side) => (bar.style.width = Math.min(100, levels[side] * 160) + "%"));
+    const canvas = parts?.canvas;
+    if (!canvas?.isConnected || document.hidden || !canvas.clientWidth) return;
+    const ratio = window.devicePixelRatio || 1, width = canvas.clientWidth, height = canvas.clientHeight;
+    if (canvas.width !== Math.round(width * ratio)) { canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio); }
+    const pen = canvas.getContext("2d"), css = getComputedStyle(canvas), color = (name) => css.getPropertyValue(name).trim();
+    pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+    pen.clearRect(0, 0, width, height);
+    const now = Date.now(), x = (at) => width - ((now - at) / WINDOW) * width;
+    const lane = (height - 34) / 2, middle = [lane / 2, lane + 16 + lane / 2];
+    pen.fillStyle = color("--border");
+    for (const y of middle) pen.fillRect(0, y, width, 1);
+    for (let back = 10; back < 60; back += 10) pen.fillRect(x(now - back * 1000), 0, 1, height - 16);
+    const bar = Math.max(1.5, (width * STEP) / WINDOW - 1);
+    sound.forEach((side, index) => {
+      pen.fillStyle = color(index ? "--accent" : "--success");
+      for (const [slot, value] of side) {
+        const left = x(slot * STEP), tall = Math.max(1, Math.min(1, value * 1.6) * lane);
+        if (left > -bar && value > 0.004) pen.fillRect(left, middle[index] - tall / 2, bar, tall);
+      }
+    });
+    pen.fillStyle = color("--muted");
+    pen.font = "11px " + css.fontFamily;
+    pen.textBaseline = "bottom";
+    for (let back = 10; back < 60; back += 10) { pen.textAlign = "center"; pen.fillText("−" + back + tr(" с", " s"), x(now - back * 1000), height); }
+    pen.textAlign = "right"; pen.fillText(tr("сейчас", "now"), width, height);
+  }
+
+  function stepper() {
+    const { node } = ui(), box = node("ol", null, "live-steps");
+    for (const label of [tr("Слушает", "Listens"), tr("Распознаёт", "Recognises"), tr("Думает", "Thinks"), tr("Говорит", "Speaks")]) box.append(node("li", label));
+    return box;
   }
   function stage(name) {
-    if (parts) parts.call = { ...parts.call, stage: name };
+    if (!parts) return;
+    [...parts.steps.children].forEach((item, index) => {
+      if (STEPS[index].includes(name)) item.setAttribute("aria-current", "step");
+      else item.removeAttribute("aria-current");
+    });
   }
-  // How fast the assistant replies, as the other side hears it.
-  function verdict(turns) {
-    const { split, seconds } = window.Diagnostics, pauses = turns.map((turn) => split(turn).pause);
-    if (!pauses.length) return "";
-    return tr("Отвечает в среднем через ", "Replies on average after ") + seconds(pauses.reduce((sum, value) => sum + value, 0) / pauses.length);
+  function numbers(items) {
+    const { node } = ui(), box = node("div", null, "live-figures"), { seconds, isLong } = window.Diagnostics;
+    for (const [name, value] of items) {
+      const item = node("div");
+      item.append(node("span", name, "muted"), typeof value === "string" ? node("strong", value) : node("strong", value ? seconds(value) : "—", isLong(value) ? "long" : ""));
+      box.append(item);
+    }
+    return box;
   }
+  const mean = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
   // Scrolls the conversation to the place of an issue and marks it for a moment.
   function reveal(chat, kind, turn) {
     const own = ["slow", "repeated", "question", "code", "holder", "ai_refused", "service"].includes(kind);
@@ -89,7 +108,8 @@ window.LiveMonitor = (() => {
   function figures(turns) {
     if (!parts) return;
     parts.turns = turns.filter((turn) => turn.session === parts.key);
-    parts.verdict.textContent = verdict(parts.turns);
+    const own = parts.turns.map((turn) => window.Diagnostics.split(turn).pause);
+    parts.figures.replaceChildren(numbers([[tr("Последняя пауза", "Last pause"), own[0]], [tr("Средняя", "Average"), own.length && mean(own)], [tr("Самая долгая", "Longest"), own.length && Math.max(...own)]]));
     talk(parts.call);
   }
 
@@ -100,13 +120,12 @@ window.LiveMonitor = (() => {
     title.append(state, name, who);
     const actions = node("div"), alert = node("div"), left = node("div", null, "live-left"), right = node("div", null, "live-right");
     head.append(title, actions);
-    const now = node("strong"), verdictLine = node("p", null, "muted"), problems = node("div"), meters = [];
-    left.append(now);
-    for (const [name, cls] of [[tr("Собеседник", "Other side"), "them"], [tr("Помощник", "Assistant"), "us"]]) {
-      const row = node("div", null, "volume"), track = node("span", null, "track"), bar = node("i", null, "volume-" + cls);
-      track.append(bar); row.append(node("span", name), track); meters.push(bar); left.append(row);
-    }
-    left.append(problems, verdictLine);
+    const steps = stepper(), lanes = node("div", null, "live-lanes"), canvas = node("canvas"), figures = node("div"), problems = node("div");
+    lanes.append(node("span", tr("Собеседник", "Other side")), canvas, node("span", tr("Помощник", "Assistant")));
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", tr("Кто говорил в последнюю минуту", "Who was speaking in the last minute"));
+    figures.append(numbers([[tr("Последняя пауза", "Last pause")], [tr("Средняя", "Average")], [tr("Самая долгая", "Longest")]]));
+    left.append(steps, lanes, figures, node("h3", tr("Проблемы", "Problems")), problems);
     const chat = node("div", null, "live-chat"), tip = node("form", null, "live-tip"), input = node("input");
     input.placeholder = tr("Подсказать помощнику…", "Give the assistant a hint…");
     input.setAttribute("aria-label", tr("Подсказка помощнику", "Hint for the assistant"));
@@ -124,11 +143,11 @@ window.LiveMonitor = (() => {
     const others = node("div", null, "chips");
     card.append(others, head, alert, body);
     box.replaceChildren(card);
-    parts = { key: call.key, language, call, state, name, who, actions, alert, now, meters, verdict: verdictLine, problems, chat, others, card, turns: [] };
+    parts = { key: call.key, language, call, state, name, who, actions, alert, steps, canvas, figures, problems, chat, others, card, turns: [] };
   }
   const transcripts = new Map();
   function last(call, turns, issues) {
-    const { node, button, fmt } = ui(), { seconds, split, moment, issueList } = window.Diagnostics;
+    const { node, button, fmt } = ui(), { split, moment, issueList } = window.Diagnostics;
     const card = node("div", null, "card"), head = node("div", null, "live-head"), title = node("div"), actions = node("div", null, "actions");
     const code = call.outcome?.outcome, line = node("div", null, "last-title");
     line.append(node("h2", call.title || tr("Звонок без сценария", "Call without a scenario")));
@@ -140,16 +159,16 @@ window.LiveMonitor = (() => {
       button(tr("Новый звонок", "New call"), () => window.Workspace.route("wizard"), "primary"),
     );
     head.append(title, actions);
-    const pauses = turns.map((turn) => split(turn).pause), average = pauses.length ? pauses.reduce((sum, value) => sum + value, 0) / pauses.length : call.outcome?.pause_ms;
+    const pauses = turns.map((turn) => split(turn).pause), average = pauses.length ? mean(pauses) : call.outcome?.pause_ms;
     const body = node("div", null, "live-body"), left = node("div", null, "live-left"), chat = node("div", null, "live-chat");
+    left.append(
+      numbers([[tr("Длительность", "Length"), call.outcome?.seconds ? fmt(call.outcome.seconds) : "—"], [tr("Средняя пауза", "Average pause"), average], [tr("Самая долгая", "Longest"), pauses.length && Math.max(...pauses)]]),
+      node("h3", tr("Проблемы", "Problems")),
+    );
     left.append(issues ? issueList(issues, (kind, turn) => reveal(chat, kind, turn)) : node("p", tr("Проблемы этого звонка неизвестны: он был раньше, чем появилась проверка.", "The problems of this call are unknown: it was made before the check existed."), "muted"));
     const list = node("dl", null, "last-facts");
-    for (const [name, value] of [
-      ...(call.outcome ? resultFacts({ ...call.outcome, alerts: [] }) : []),
-      [tr("Длительность", "Length"), call.outcome?.seconds && fmt(call.outcome.seconds)],
-      [tr("Отвечал в среднем через", "Replied on average after"), average && seconds(average)],
-    ]) if (value) list.append(node("dt", name), node("dd", value));
-    left.append(list);
+    for (const [name, value] of call.outcome ? resultFacts({ ...call.outcome, alerts: [] }) : []) list.append(node("dt", name), node("dd", value));
+    if (list.children.length) left.append(list);
     body.append(left, chat);
     card.append(head, body);
     const say = (text) => chat.replaceChildren(node("p", text, "muted"));
@@ -234,5 +253,5 @@ window.LiveMonitor = (() => {
     if ($("status-panel").hidden) { if (socket) disconnect(); return; }
     paint();
   }, STEP);
-  return { draw, stage, figures, verdict, doing, hear, disconnect, get key() { return parts?.key; }, get heard() { return sound; } };
+  return { draw, stage, figures, hear, disconnect, get key() { return parts?.key; }, get heard() { return sound; } };
 })();

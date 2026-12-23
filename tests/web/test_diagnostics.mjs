@@ -40,13 +40,29 @@ test("problems are told in words, the serious first, with every place", () => {
   ]);
 });
 
-test("the week counts calls with a problem, not the problems", () => {
-  const now = 1e12, call = (key, outcome, days = 1) => ({ key, created_at: now / 1000 - days * 86400, outcome: { outcome } });
-  const calls = [call("a", "resolved"), call("b", "hung_up"), call("c", "resolved"), call("old", "resolved", 8)];
+test("a tile says whether the time is normal", () => {
+  const { state } = diagnostics();
+  assert.deepEqual(plain(state("pause", 2000)), ["ok", "normal"]);
+  assert.equal(state("llm", 1000)[0], "warn");
+  assert.equal(state("llm", 4000)[0], "bad");
+});
+
+test("events are counted by day, today last", () => {
+  const now = new Date(2026, 0, 14, 12).getTime(), hour = 3600;
+  const at = [now / 1000 - hour, now / 1000 - 24 * hour, now / 1000 - 25 * hour, now / 1000 - 9 * 24 * hour];
+  assert.deepEqual(plain(diagnostics().byDay(at, now)), [0, 0, 0, 0, 0, 2, 1]);
+});
+
+test("the week lists the problems that occurred and always the usual three", () => {
+  const now = 1e12, at = (days) => now / 1000 - days * 86400;
+  const calls = [["a", "resolved", 1], ["b", "dropped", 2], ["old", "dropped", 8]].map(([key, outcome, days]) => ({ key, created_at: at(days), outcome: { outcome } }));
   const found = { a: [{ kind: "slow" }, { kind: "slow" }], b: [{ kind: "slow" }, { kind: "unheard" }], old: [{ kind: "reask" }] };
-  const { recent, checked, reached, frequent } = diagnostics().week(calls, found, now);
-  assert.deepEqual([recent.length, checked.length, reached], [3, 2, 2]);
-  assert.deepEqual(plain(frequent), [{ kind: "slow", calls: 2 }, { kind: "unheard", calls: 1 }]);
+  assert.deepEqual(plain(diagnostics().week(calls, found, now)), [
+    { kind: "slow", times: [at(1), at(1), at(2)] },
+    { kind: "unheard", times: [at(2)] },
+    { kind: "broken", times: [at(2)] },
+    { kind: "retry", times: [] },
+  ]);
 });
 
 function monitor() {
@@ -57,7 +73,7 @@ function monitor() {
   return context.LiveMonitor;
 }
 
-test("the volume keeps the loudest sample of each side for a second", () => {
+test("the volume keeps the loudest sample of each side for a minute", () => {
   const { hear, heard } = monitor();
   const frame = (level) => {
     const data = new Uint8Array(321);
@@ -69,20 +85,6 @@ test("the volume keeps the loudest sample of each side for a second", () => {
   hear(frame(100), 1050);
   assert.equal(heard[0].size, 0);
   assert.deepEqual(plain([...heard[1]]), [[10, 0.5]]);
-  for (let slot = 0; slot < 100; slot++) hear(frame(5), 2000 + slot * 100);
-  assert.equal(heard[1].size, 10);
-});
-
-test("the speed of the replies is told in words", () => {
-  const { verdict } = monitor();
-  assert.equal(verdict([]), "");
-  assert.equal(verdict([turn(), turn({ segment_to_first_pcm_ms: 2500 })]), "Replies on average after 1.9 s");
-});
-
-test("one sentence says what is happening now", () => {
-  const { doing } = monitor();
-  assert.equal(doing({ stage: "llm" }, 0, 0)[0], "busy");
-  assert.equal(doing({ stage: "listening" }, 0.3, 0)[0], "them");
-  assert.equal(doing({ stage: "playback" }, 0, 0.3)[1], "The assistant is speaking");
-  assert.equal(doing({ stage: "playback", takeover: true }, 0, 0.3)[1], "You are speaking");
+  for (let slot = 0; slot < 700; slot++) hear(frame(5), 2000 + slot * 100);
+  assert.equal(heard[1].size, 600);
 });

@@ -24,10 +24,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
   the operator, or a service failed. Pressing a problem shows its place in the
   conversation. Only the kind and the place are stored, never the words. Calls made
   before this version have no such list.
-- Diagnostics shows the week's calls: how many were resolved, which problems occur most
-  often and in which calls.
-- During a call diagnostics shows who is speaking, what the assistant is doing and the
-  conversation; you can listen, give a hint, speak yourself, pause or end the call there.
+- Diagnostics charts the delay of each reply by recognition, model and voice, and the
+  problems of the week by day; pressing a problem lists the calls that had it.
+- The call shown in diagnostics is found by its name, recipient or date.
+- During a call diagnostics shows who is speaking, what the assistant is doing, the
+  sound of the last minute and the conversation; you can listen, give a hint, speak yourself, pause or end the call there.
   Between calls it shows the latest one or any call you choose.
 - Response times are kept across restarts, without any speech or text.
 

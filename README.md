@@ -309,8 +309,8 @@ Text simulation never dials.
   one billable model request per line, once. The pencil renames a call.
 - 🔬 **Diagnostics.** What went wrong in a call, in plain words: the assistant did not hear
   the other side, repeated itself, was slow, did not know an answer. Press a problem to see
-  its place in the conversation. Below are the week's calls and their most frequent
-  problems. During a call you see who is speaking and can listen, give a hint or speak
+  its place in the conversation. Charts show the delay of each reply and the week's
+  problems. Any call can be found by name, recipient or date. During a call you see who is speaking and can listen, give a hint or speak
   yourself. **Reply log** shows the time of recognition, the model and the voice for each
   reply, and the latest model request.
 

@@ -166,8 +166,9 @@
       <section id="status-panel" hidden>
         <div class="spread"><h1 data-i18n="diagnostics"></h1><div class="actions"><select id="diagnostics-call"></select><button data-route="monitor" data-i18n="debug"></button></div></div>
         <div id="live-monitor"></div>
-        <div id="diagnostics-week" class="card"></div>
-        <div id="diagnostics-links" class="card"></div>
+        <div id="diagnostics-tiles"></div>
+        <div class="dash-row"><div id="diagnostics-delays" class="card"></div><div id="diagnostics-troubles" class="card"></div></div>
+        <div class="dash-row"><div id="diagnostics-calls" class="card"></div><div id="diagnostics-links" class="card"></div></div>
         <details class="card"><summary data-i18n="readinessTitle"></summary><div id="readiness"></div></details>
         <details class="card" id="connection"><summary data-i18n="lineScenario"></summary><p class="muted" data-i18n="lineScenarioHelp"></p><div id="telephony-supervision"></div></details>
         <details class="card"><summary data-i18n="loopbackTitle"></summary><p class="muted" data-i18n="loopbackHelp"></p><input type="file" id="loopback-audio" accept="audio/wav"><div id="loopback-result"></div><div class="actions"><button id="loopback-record" data-i18n="loopbackRecord"></button><button id="loopback-run" class="primary" data-i18n="loopbackRun"></button></div></details>
