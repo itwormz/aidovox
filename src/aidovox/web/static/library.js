@@ -36,7 +36,7 @@ const Library = (() => {
   const CATEGORIES = ["basic", "contacts", "ids", "other"];
   const TONES = ["accent", "violet", "teal", "warn"];
   let view = null, personId = null; // view: "person", "types" or null when closed
-  let draft = null, original = "", wrong = {}, busy = false, epoch = 0, counter = 0;
+  let draft = null, original = "", wrong = {}, busy = false, stale = false, epoch = 0, counter = 0;
   let bar, statusLine;
 
   const el = (tag, content, cls) => { const node = document.createElement(tag); if (content !== undefined && content !== null) node.textContent = content; if (cls) node.className = cls; return node; };
@@ -59,7 +59,9 @@ const Library = (() => {
   const plain = data => JSON.stringify(data, (key, value) => key === "open" ? undefined : value);
   const essence = () => plain(draft);
   const changed = () => Boolean(draft) && essence() !== original;
-  const hasChanges = () => busy || changed();
+  // After a save the page may fail to load the new versions: it stays locked until a retry, but may be left.
+  const locked = () => busy && !stale;
+  const hasChanges = () => locked() || changed();
 
   async function request(path, body, method) {
     try { return await api(path, body, method); }
@@ -70,13 +72,13 @@ const Library = (() => {
     }
   }
   function reset() {
-    epoch++; view = null; personId = null; draft = null; original = ""; wrong = {}; busy = false;
+    epoch++; view = null; personId = null; draft = null; original = ""; wrong = {}; busy = stale = false;
     $("library-panel").replaceChildren();
   }
   function startPerson(id) {
-    view = "person"; personId = id; wrong = {};
+    epoch++; view = "person"; personId = id; wrong = {};
     const person = people().find(p => p.id === id);
-    const groups = (catalog?.groups || []).filter(g => g.person_id === id).map(g => ({ key: g.id, id: g.id, name: g.name, also: g.field_ids.filter(x => !(g.missing_fields || {})[x]), missing: Object.values(g.missing_fields || {}) }));
+    const groups = (catalog?.groups || []).filter(g => g.person_id === id).map(g => ({ key: g.id, id: g.id, name: g.name, also: g.field_ids.filter(x => !(g.missing_fields || {})[x]), missing: Object.entries(g.missing_fields || {}).map(([id, label]) => ({ id, label })) }));
     const section = field => {
       const home = groups.find(g => g.also.includes(field.id));
       if (home) { home.also = home.also.filter(x => x !== field.id); return home.key; }
@@ -100,7 +102,7 @@ const Library = (() => {
     original = essence();
   }
   function startTypes() {
-    view = "types"; personId = null; wrong = {};
+    epoch++; view = "types"; personId = null; wrong = {};
     draft = { types: typesOf().map(item => ({ ...item, saved: true })) };
     original = essence();
   }
@@ -117,11 +119,13 @@ const Library = (() => {
     const version = epoch;
     try {
       const next = await request("/api/identity-catalog?include_values=1");
-      if (version !== epoch || hasChanges()) return;
-      catalog = next; restart(); draw();
+      if (version !== epoch) { if (view && !hasChanges()) await refresh(); return; } // another card was opened meanwhile
+      if (hasChanges()) return;
+      busy = stale = false; catalog = next; restart(); draw(); updateButtons();
     } catch (error) { if (version === epoch) { say(error.status === 401 ? "session" : "error"); showRetry(); } }
   }
-  function showRetry() { statusLine?.append(" ", button(text("retry"), "library-refresh", refresh, "text-action")); }
+  function showRetry() { const retry = button(text("retry"), "library-refresh", refresh, "text-action"); retry.disabled = false; statusLine?.append(" ", retry); }
+  function translate() { draw(); if (stale) { say("savedRefresh"); showRetry(); } }
   async function leave(next) {
     if (busy) return;
     if (changed() && !(await askConfirm(text("discard"), { title: text("discardTitle"), ok: text("leave"), danger: true }))) return;
@@ -245,7 +249,7 @@ const Library = (() => {
     if (group.also.length || group.missing.length) {
       const also = el("div", null, "section-also"); also.append(el("small", text("alsoIn")));
       for (const key of group.also) also.append(button(`${draft.fields.find(f => f.key === key)?.label} ×`, `library-also-${group.key}-${key}`, () => { group.also = group.also.filter(x => x !== key); draw(); }, "chip"));
-      for (const label of group.missing) also.append(button(`${label} · ${text("missing")} ×`, null, () => { group.missing = group.missing.filter(x => x !== label); draw(); }, "chip danger-link"));
+      for (const gone of group.missing) also.append(button(`${gone.label} · ${text("missing")} ×`, null, () => { group.missing = group.missing.filter(x => x !== gone); draw(); }, "chip danger-link"));
       box.append(also);
     }
     box.append(add);
@@ -333,7 +337,7 @@ const Library = (() => {
       setBusy(true);
       await request(`/api/library/people/${person.id}`, { expected_version: usage.version, confirmation_token: usage.confirmation_token }, "DELETE");
       if (version !== epoch) return;
-      invalidate(); busy = false; draft = null; personId = null;
+      invalidate(); draft = null; personId = null;
       await reload(version, "saved");
     } catch (error) { failed(version, error); }
   }
@@ -359,7 +363,7 @@ const Library = (() => {
       expected_version: person.version,
       display_name: person.kind === "owner" ? person.display_name : draft.name.trim(),
       fields: draft.fields.filter(item => !item.id || !same(item)).map(item => ({ key: item.key, label: item.label.trim(), value: tidy(item), expires_at: item.expires, ...(item.id ? { id: item.id, version: version(catalog.fields, item.id) } : { field_type: item.type }) })),
-      groups: draft.groups.filter(item => !kept(item)).map(item => ({ name: item.name.trim(), fields: members(draft, item), ...(item.id ? { id: item.id, version: version(catalog.groups, item.id) } : {}) })),
+      groups: draft.groups.filter(item => !kept(item)).map(item => ({ name: item.name.trim(), fields: members(draft, item), missing: item.missing.map(gone => gone.id), ...(item.id ? { id: item.id, version: version(catalog.groups, item.id) } : {}) })),
       removed_fields: removed(before.fields, draft.fields, catalog.fields),
       removed_groups: removed(before.groups, draft.groups, catalog.groups),
     };
@@ -388,28 +392,36 @@ const Library = (() => {
         await request(`/api/library/people/${personId}/card`, cardPayload(), "PUT");
       }
       if (version !== epoch) return;
-      invalidate(); busy = false; original = essence();
+      invalidate(); original = essence();
       await reload(version, "saved");
     } catch (error) { failed(version, error); }
   }
   async function saveTypes() {
-    const before = JSON.parse(original).types;
+    const version = epoch;
+    let before = JSON.parse(original).types;
+    // What the server took is saved, even if a later request fails.
+    const stored = next => { before = next; original = plain({ types: before }); };
     for (const item of before.filter(x => !draft.types.some(y => y.key === x.key))) {
       try { await request(`/api/library/field-types/${item.key}`, {}, "DELETE"); }
       catch (error) { if (error.status !== 409) throw error; draft.types.splice(before.indexOf(item), 0, item); wrong[item.key] = "typeUsed"; throw error; }
+      if (version !== epoch) return;
+      stored(before.filter(x => x !== item));
     }
     for (const item of draft.types) {
       const { key, label_ru, label_en, category, validator } = item, old = before.find(x => x.key === key);
       if (!old) { await request("/api/library/field-types", { key, label_ru, label_en, category, validator }); item.saved = true; }
       else if (old.label_ru !== label_ru || old.label_en !== label_en) await request(`/api/library/field-types/${key}`, { label_ru, label_en }, "PUT");
+      else continue;
+      if (version !== epoch) return;
+      stored(old ? before.map(x => x === old ? { ...item } : x) : [...before, { ...item }]);
     }
   }
   async function reload(version, message) {
     try {
       const next = await request("/api/identity-catalog?include_values=1");
       if (version !== epoch) return;
-      catalog = next; restart(); draw(); say(message);
-    } catch { if (version === epoch) { draw(); say("savedRefresh"); showRetry(); } }
+      busy = false; catalog = next; restart(); draw(); say(message);
+    } catch { if (version === epoch) { stale = true; draw(); say("savedRefresh"); showRetry(); } }
     updateButtons();
   }
   function failed(version, error) {
@@ -423,5 +435,5 @@ const Library = (() => {
   function invalidate() { editVersion++; snapshot = null; startKey = null; validated = false; $("confirm-check").checked = false; }
   // The default section of a value that was not put into one.
   const sectionFor = field => { const { category } = typeOf(field.field_type); return text(`category_${CATEGORIES.includes(category) ? category : "other"}`); };
-  return { open, hasChanges, sectionFor, reset, translate: draw, isBusy: () => busy, expire: () => say("session") };
+  return { open, hasChanges, sectionFor, reset, translate, isBusy: locked, expire: () => say("session") };
 })();

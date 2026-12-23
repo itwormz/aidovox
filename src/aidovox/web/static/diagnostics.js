@@ -25,10 +25,10 @@ window.Diagnostics = (() => {
     const value = Math.round(ms / 100) / 10;
     return value.toLocaleString(language === "ru" ? "ru-RU" : "en-GB", { minimumFractionDigits: 1 }) + tr(" с", " s");
   }
-  // The stages add up to the pause the other side hears: the silence that ends their phrase,
+  // The stages add up to the pause the other side hears: the silence that ended their phrase,
   // recognition, the model, and the voice, which takes what is left until the first sound.
   function split(turn) {
-    const wait = turn.vad_silence_target_ms || 0, work = turn.segment_to_first_pcm_ms;
+    const wait = turn.silence_ms ?? turn.vad_silence_target_ms ?? 0, work = turn.segment_to_first_pcm_ms;
     const stt = Math.min(turn.stt_ms, work), llm = Math.min(turn.llm_ms, work - stt);
     return { pause: wait + work, wait, stt, llm, tts: work - stt - llm };
   }
@@ -132,7 +132,7 @@ window.Diagnostics = (() => {
         stack.append(part);
       }
       column.append(stack, tooltip(turn, times[index]));
-      column.onclick = () => window.Workspace.openTurn(turn.session, turn.turn);
+      column.onclick = () => run(() => window.Workspace.openTurn(turn.session, turn.turn));
       columns.append(column);
     });
     if (!shown.length) plot.append(el("p", chosen ? tr("Задержки этого звонка не сохранились", "The delays of this call were not saved") : tr("Задержки появятся с первой репликой помощника", "Delays appear with the assistant's first reply"), "plot-empty"));
@@ -149,6 +149,12 @@ window.Diagnostics = (() => {
       if (back >= 0 && back < 7) days[6 - back] += 1;
     }
     return days;
+  }
+  // The first of the seven days byDay counts, from its midnight.
+  function weekStart(now = Date.now()) {
+    const day = new Date(now);
+    day.setHours(0, 0, 0, 0);
+    return day.setDate(day.getDate() - 6);
   }
   // Kinds from the server, the most serious first, in plain words.
   const KINDS = {
@@ -206,7 +212,7 @@ window.Diagnostics = (() => {
   const isBroken = (call) => ["dropped", "service_failure"].includes(call.outcome?.outcome);
   // Problems of the last seven days: when each kind occurred. The usual three are always listed.
   function week(calls, found, now = Date.now()) {
-    const recent = calls.filter((call) => call.created_at * 1000 > now - 7 * DAY);
+    const recent = calls.filter((call) => call.created_at * 1000 >= weekStart(now));
     const rows = Object.keys(KINDS).map((kind) => ({ kind, times: recent.flatMap((call) => (found[call.key] || []).filter((issue) => issue.kind === kind).map(() => call.created_at)) }));
     rows.push({ kind: "broken", times: recent.filter(isBroken).map((call) => call.created_at) });
     return rows.filter((row) => row.times.length || ["slow", "retry", "broken"].includes(row.kind)).sort((a, b) => b.times.length - a.times.length);
@@ -241,7 +247,7 @@ window.Diagnostics = (() => {
     card.append(names);
   }
   function drawCalls() {
-    const card = $("diagnostics-calls"), fresh = (call) => call.created_at * 1000 > Date.now() - 7 * DAY;
+    const card = $("diagnostics-calls"), fresh = (call) => call.created_at * 1000 >= weekStart();
     const rows = only ? newestFirst().filter((call) => fresh(call) && has(call, only)) : newestFirst().slice(0, 6);
     const head = el("div", null, "dash-head");
     head.append(el("h2", only ? kindName(only) : tr("Последние звонки", "Latest calls")));
@@ -327,7 +333,7 @@ window.Diagnostics = (() => {
   }
   function drawChoice() {
     const select = $("diagnostics-call"), rows = newestFirst(), name = (call) => [call.title || tr("Без сценария", "No scenario"), call.recipient, moment({ timestamp: call.created_at })].filter(Boolean).join(" · ");
-    if (chosen && !history.some((call) => call.key === chosen)) { chosen = ""; chosenTurns = []; } // deleted
+    if (chosen && !history.some((call) => call.key === chosen)) { chosen = ""; chosenTurns = []; drawTiles(); drawDelays(); } // deleted
     const options = [["", tr("Текущий или последний звонок", "Current or latest call")], ...rows.map((call) => [call.key, name(call)])];
     select.dataset.search = tr("Найти звонок: название, кому, дата", "Find a call: name, recipient, date");
     const signature = JSON.stringify(options);

@@ -528,6 +528,23 @@ def test_person_card_saves_everything_together_or_nothing(instance):
     assert vault.get_group(account, group.id).field_ids == (first.id,)
     assert second.id not in {item.id for item in vault.list_fields(account)}
 
+    # A value deleted elsewhere stays marked in its section until the operator removes the mark.
+    vault.delete_field(account, first.id)
+    marked = vault.get_group(account, group.id)
+    assert marked.missing_fields == {first.id: "Renamed"}
+    section = {"id": group.id, "name": "For booking", "fields": []}
+    keep = {
+        "expected_version": owner.version,
+        "display_name": owner.display_name,
+        "groups": [{**section, "version": marked.version, "missing": [first.id]}],
+    }
+    assert client.put(path, json=keep).status_code == 200
+    kept = vault.get_group(account, group.id)
+    assert (kept.name, kept.missing_fields) == ("For booking", {first.id: "Renamed"})
+    keep["groups"] = [{**section, "version": kept.version}]
+    assert client.put(path, json=keep).status_code == 200
+    assert vault.get_group(account, group.id).missing_fields == {}
+
     csrf = client.headers.pop("X-CSRF-Token")
     assert client.put(path, json=change).status_code == 403
     client.headers["X-CSRF-Token"] = csrf

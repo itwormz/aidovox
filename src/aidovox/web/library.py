@@ -81,6 +81,7 @@ class CardGroup(Body):
     version: int = Field(default=1, ge=1)
     name: str = Field(min_length=1, max_length=200)
     fields: tuple[str, ...] = ()  # keys of this card's fields or ids of saved ones
+    missing: tuple[str, ...] = ()  # deleted fields the section still remembers
 
 
 class Removed(Body):
@@ -418,6 +419,7 @@ def save_person_card(vault: IdentityVault, p: Principal, person_id: str, body: P
                 description=saved.description,
                 search_tags=saved.search_tags,
                 field_ids=members,
+                keep_missing=item.missing,
                 expected_version=item.version,
             )
         else:

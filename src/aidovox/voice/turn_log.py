@@ -40,24 +40,12 @@ def call_turns(db: Database, session: str) -> list[dict]:
     return [json.loads(row["record"]) for row in rows]
 
 
-def save_repeat(db: Database, at: float) -> None:
+def save_issues(db: Database, session: str, issues: list[dict]) -> None:
+    """Keep what went wrong in a finished call; an empty list means nothing did."""
     with db.transaction() as connection:
-        connection.execute("INSERT INTO voice_repeats(at) VALUES(?)", (at,))
-        connection.execute("DELETE FROM voice_repeats WHERE at < ?", (at - 30 * 86400,))
-
-
-def save_issues(db: Database, session: str, issues: list[dict], started: float) -> None:
-    """Keep what went wrong in a finished call; an empty list means nothing did.
-
-    Requests to the voice services that were repeated since ``started`` belong to it too.
-    """
-    with db.transaction() as connection:
-        [repeats] = connection.execute(
-            "SELECT COUNT(*) FROM voice_repeats WHERE at >= ?", (started,)
-        ).fetchone()
         connection.execute(
             "INSERT OR REPLACE INTO call_issues(session, recorded_at, issues) VALUES(?, ?, ?)",
-            (session, time.time(), json.dumps([*issues, *[{"kind": "retry"}] * repeats])),
+            (session, time.time(), json.dumps(issues)),
         )
         connection.execute(
             "DELETE FROM call_issues WHERE session NOT IN"

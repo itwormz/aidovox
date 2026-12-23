@@ -5,7 +5,7 @@ from array import array
 import pytest
 
 from aidovox.telephony.issues import IssueLog, asks_again
-from aidovox.telephony.runtime import CallRuntime, RuntimeRegistry
+from aidovox.telephony.runtime import CallRuntime, RuntimeRegistry, SpeechSegmenter
 
 
 @pytest.mark.parametrize(
@@ -41,7 +41,7 @@ def test_the_log_keeps_kinds_and_turns_only():
     log.said("Спасибо.", 3)
     log.said("Спасибо.", 4)
     log.said("Хочу записаться на завтра, на десять утра!", 5)
-    slow = {"turn": 6, "segment_to_first_pcm_ms": 1500, "vad_silence_target_ms": 600}
+    slow = {"turn": 6, "segment_to_first_pcm_ms": 1500, "silence_ms": 600}
     assert log.answered({**slow, "stt_ms": 200, "llm_ms": 1000}) == 2100
     assert log.answered({**slow, "segment_to_first_pcm_ms": 1400}) == 2000
     assert log.items == [
@@ -60,7 +60,7 @@ def test_a_call_reports_its_issues():
     )
     saved = []
     registry = RuntimeRegistry()
-    registry.save_issues = lambda key, issues, _started: saved.append((key, issues))
+    registry.save_issues = lambda key, issues: saved.append((key, issues))
     registry.register("call", runtime)
     runtime._take_turn(array("h", [900] * 1600))
     registry.control("call", "coach", "Уточни адрес")
@@ -70,3 +70,28 @@ def test_a_call_reports_its_issues():
     assert kinds == ["unheard", "hint", "takeover"]
     registry.drop("call")
     assert [(key, len(issues)) for key, issues in saved] == [("call", 3)]
+
+
+def test_a_phrase_cut_at_its_longest_length_has_no_silence():
+    segmenter = SpeechSegmenter(rate=8000, max_speech_ms=1000)
+    loud, quiet = array("h", [900] * 160), array("h", [0] * 160)
+    assert [len(phrase) for _ in range(50) for phrase in segmenter.feed(loud)] == [8000]
+    assert segmenter.ended_silence_ms == 0
+    phrases = [phrase for part in [loud] * 20 + [quiet] * 40 for phrase in segmenter.feed(part)]
+    assert len(phrases) == 1 and segmenter.ended_silence_ms == 600
+
+
+def test_a_reply_that_was_not_heard_is_not_a_repetition():
+    def broken(_text):
+        raise OSError("no voice")
+
+    said = "Хочу записаться на завтра на десять утра."
+    runtime = CallRuntime(transcribe=lambda _: "Да.", reply=lambda _: said, synthesize=broken)
+    speech = array("h", [900] * 1600)
+    with pytest.raises(OSError):
+        runtime._take_turn(speech)
+    runtime.synthesize = lambda _: array("h", [500] * 480)
+    runtime._take_turn(speech)
+    assert runtime.issues.items == []
+    runtime._take_turn(speech)
+    assert [issue["kind"] for issue in runtime.issues.items] == ["repeated"]

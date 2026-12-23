@@ -75,7 +75,7 @@ class IssueLog:
 
     def answered(self, metrics: dict) -> int:
         """Note a slow reply; returns the pause the other side heard, in ms."""
-        pause = metrics["segment_to_first_pcm_ms"] + metrics.get("vad_silence_target_ms", 0)
+        pause = metrics["segment_to_first_pcm_ms"] + metrics.get("silence_ms", 0)
         if pause > SLOW_MS:
             self.add("slow", metrics.get("turn", 0), stage=slowest_stage(metrics))
         return pause

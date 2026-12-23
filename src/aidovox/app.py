@@ -122,8 +122,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.scheduler = SchedulerService(database, app.state.tasks, simulations)
         app.state.setting_up = False
         app.state.runtime_registry = RuntimeRegistry()
-        for record in recent_turns(database):
-            app.state.runtime_registry.record_metrics(record)
+        app.state.runtime_registry.restore_metrics(recent_turns(database))
         app.state.runtime_registry.save_metrics = partial(save_turns, database)
         app.state.runtime_registry.save_issues = partial(save_issues, database)
         app.state.runtime_server = None

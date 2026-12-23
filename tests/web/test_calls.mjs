@@ -72,3 +72,20 @@ test("upcoming leaves out scenarios that were already called", () => {
   const found = upcoming(tasks, [{ task_id: "done" }, { task_id: "again" }, { task_id: "ready", simulation: "completed" }], now);
   assert.deepEqual(plain(found.map((task) => task.id)), ["dated", "again", "ready"]);
 });
+
+test("a call that loads after the operator went elsewhere does not take the screen", async () => {
+  const shown = [];
+  let finish;
+  const saved = [{ key: "k", created_at: now / 1000, transcript_id: "s", outcome: {} }];
+  const page = calls({
+    currentAccount: "a",
+    show: (view) => shown.push(view),
+    api: (path) => (path === "/api/simulations" ? Promise.resolve([]) : path.endsWith("/history") ? Promise.resolve(saved) : new Promise((resolve) => { finish = resolve; })),
+  });
+  const opening = page.open("k");
+  for (let i = 0; i < 20 && !finish; i++) await new Promise((resolve) => setImmediate(resolve));
+  page.leave();
+  finish([]);
+  assert.equal(await opening, true);
+  assert.deepEqual(shown, []);
+});

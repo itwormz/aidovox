@@ -53,12 +53,17 @@ def test_old_timings_are_removed(database, monkeypatch):
     assert [record["turn"] for record in turn_log.recent_turns(database)] == [2, 3]
 
 
-def test_issues_of_a_call_include_repeated_requests(database):
-    for at in (10, 100, 120):
-        turn_log.save_repeat(database, at)
-    turn_log.save_issues(database, "a", [{"kind": "slow", "turn": 2, "stage": "llm"}], 50)
-    turn_log.save_issues(database, "b", [], 200)
-    assert turn_log.saved_issues(database) == {
-        "a": [{"kind": "slow", "turn": 2, "stage": "llm"}, {"kind": "retry"}, {"kind": "retry"}],
-        "b": [],
-    }
+def test_all_turns_of_a_long_call_are_saved(database):
+    registry = RuntimeRegistry()
+    registry.save_metrics = lambda records: turn_log.save_turns(database, records)
+    for number in range(1, 251):
+        registry.record_metrics(turn("a", number, number))
+    registry.drop("a")
+    assert len(turn_log.call_turns(database, "a")) == 250
+
+
+def test_issues_are_kept_by_call(database):
+    slow = [{"kind": "slow", "turn": 2, "stage": "llm"}]
+    turn_log.save_issues(database, "a", slow)
+    turn_log.save_issues(database, "b", [])
+    assert turn_log.saved_issues(database) == {"a": slow, "b": []}

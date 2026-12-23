@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 from array import array
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -606,8 +607,17 @@ def test_history_names_a_call_and_describes_its_scenario(calls):
     path = "/api/calls/runtime/history"
     task = client.post("/api/simulation-demo", json={}).json()
     document = client.get(f"/api/tasks/{task['id']}").json()["document"]
+    [revision] = app.state.database.connection.execute(
+        "SELECT id FROM task_revisions WHERE task_id = ?", (task["id"],)
+    ).fetchone()
     text = app.state.artifacts.store(
-        account, "call_transcript", b"[]", "until_deleted", session_id="call", task_id=task["id"]
+        account,
+        "call_transcript",
+        b"[]",
+        "until_deleted",
+        session_id="call",
+        task_id=task["id"],
+        revision_id=revision,
     )
     audio = app.state.artifacts.store(
         account, "call_audio", b"test", "until_deleted", session_id="call"
@@ -616,6 +626,15 @@ def test_history_names_a_call_and_describes_its_scenario(calls):
     assert item["key"] == "call" and item["title"] == item["scenario"] == task["title"]
     assert item["recipient"] == document["target"]["organization"]
     assert item["phone"] == document["target"]["phone_number"]
+
+    # The scenario is changed after the call: the call keeps whom it was made to.
+    changed = json.loads(json.dumps(document))
+    changed["target"]["organization"] = "Another Company"
+    body = {"document": changed, "expected_revision": 1}
+    reply = client.put(f"/api/tasks/{task['id']}", json=body)
+    assert reply.status_code == 200, reply.text
+    [item] = client.get(path).json()
+    assert item["recipient"] == document["target"]["organization"]
 
     assert client.put(path + "/call/title", json={"title": "  Shelf   repair "}).status_code == 204
     [item] = client.get(path).json()
@@ -667,3 +686,23 @@ def test_saved_transcript_is_translated_once_and_deleted_with_the_call(calls):
     saved = app.state.database.connection.execute("SELECT * FROM transcript_translations")
     assert saved.fetchall() == []
     assert client.post(path + "/translation", json={"language": "ru"}).status_code == 404
+
+
+def test_simultaneous_translations_of_a_transcript_are_paid_once(calls):
+    app, client = calls
+    account = client.get("/auth/me").json()["account"]["id"]
+    turns = json.dumps([{"role": "user", "text": "Buenos días"}]).encode()
+    artifact = app.state.artifacts.store(account, "call_transcript", turns, "until_deleted")
+    asked = []
+
+    class Voice:
+        def chat(self, account_id, messages):
+            asked.append(1)
+            time.sleep(0.2)
+            return "Добрый день"
+
+    app.state.voice = Voice()
+    path = f"/api/calls/runtime/history/{artifact}/translation"
+    with ThreadPoolExecutor(2) as pool:
+        replies = list(pool.map(lambda _: client.post(path, json={"language": "ru"}), range(2)))
+    assert [reply.status_code for reply in replies] == [200, 200] and len(asked) == 1

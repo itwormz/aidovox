@@ -280,7 +280,8 @@ class VoiceCallRuntime:
         guard=None,
     ):
         self.language_policy = dialogue.task.conversation.language if dialogue else None
-        self.voice = voice.for_calls() if hasattr(voice, "for_calls") else voice
+        self._runtime: CallRuntime | None = None
+        self.voice = voice.for_calls(self._note_repeat) if hasattr(voice, "for_calls") else voice
         self.account_id = account_id
         if dialogue is not None:
             greeting = dialogue.greeting
@@ -301,6 +302,10 @@ class VoiceCallRuntime:
         self.history_limit = history_limit
         self.on_turn = on_turn
         self.guard = guard
+
+    def _note_repeat(self) -> None:
+        if self._runtime is not None:
+            self._runtime.note_issue("retry")
 
     def _instructions(self, language: str) -> str:
         prompt = self.prompts.compose(self.system_prompt, language)
@@ -490,7 +495,7 @@ class VoiceCallRuntime:
                 if data:
                     yield samples_from_pcm(data)
 
-        runtime = CallRuntime(
+        runtime = self._runtime = CallRuntime(
             transcribe=transcribe,
             reply=reply,
             synthesize=synthesize,
@@ -627,15 +632,16 @@ class RuntimeCoordinator:
             }
         # The AudioSocket UUID equals the dial id, so agents can find the call artifacts.
         session_id = getattr(session, "uuid", None) or uuid.uuid4().hex
-        task_id = None
+        task_id = revision_id = None
         consent = False
         description = None
         if dialogue:
             row = self.tasks.database.connection.execute(
-                "SELECT task_id, recording_consent FROM preflight_snapshots WHERE id=?",
+                "SELECT task_id, revision_id, recording_consent "
+                "FROM preflight_snapshots WHERE id=?",
                 (self.current()["snapshot_id"],),
             ).fetchone()
-            task_id = row["task_id"]
+            task_id, revision_id = row["task_id"], row["revision_id"]
             consent = bool(row["recording_consent"])
             description = {
                 "title": dialogue.task.metadata.title,
@@ -691,6 +697,7 @@ class RuntimeCoordinator:
                     content or "redacted",
                     session_id=session_id,
                     task_id=task_id,
+                    revision_id=revision_id,
                 )
 
         # The outcome follows the scenario's result rule, otherwise the transcript default.
@@ -715,6 +722,7 @@ class RuntimeCoordinator:
                     outcome_rule.content or "redacted",
                     session_id=session_id,
                     task_id=task_id,
+                    revision_id=revision_id,
                 )
 
         def finish_call(turns: list[dict[str, str]], summary: dict) -> None:
@@ -759,6 +767,7 @@ class RuntimeCoordinator:
                         seconds,
                         session_id=session_id,
                         task_id=task_id,
+                        revision_id=revision_id,
                     )
             finally:
                 finish_call(turns, summary)

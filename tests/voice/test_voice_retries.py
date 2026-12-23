@@ -7,7 +7,6 @@ from aidovox.storage.database import Database
 from aidovox.voice import service as voice_service
 from aidovox.voice.contracts import VoiceError, describe_failure
 from aidovox.voice.service import VoiceService
-from aidovox.voice.turn_log import save_issues, saved_issues
 
 
 @pytest.fixture
@@ -40,10 +39,11 @@ def scripted(*steps):
 @pytest.mark.parametrize("error", [failure(402), failure(429), httpx.ReadTimeout("slow")])
 def test_call_repeats_a_request_after_a_passing_failure(voice, error):
     request, remaining = scripted(error, error, "text")
-    assert next(voice.for_calls()._attempts("llm_failed", request)) == "text"
+    repeated = []
+    calls = voice.for_calls(lambda: repeated.append(1))
+    assert next(calls._attempts("llm_failed", request)) == "text"
     assert not remaining
-    save_issues(voice.db, "call", [], 0)
-    assert saved_issues(voice.db) == {"call": [{"kind": "retry"}] * 2}
+    assert len(repeated) == 2
 
 
 def test_only_calls_repeat_requests(voice):

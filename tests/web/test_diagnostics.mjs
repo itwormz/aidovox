@@ -24,6 +24,8 @@ test("the pause is what the other side hears, and the stages add up to it", () =
   const heard = split(turn({ vad_silence_target_ms: 600 }));
   assert.deepEqual(plain(heard), { pause: 1900, wait: 600, stt: 300, llm: 700, tts: 300 });
   assert.equal(isLong(heard.pause), false);
+  // A phrase cut at its longest length did not end with silence.
+  assert.equal(split(turn({ vad_silence_target_ms: 600, silence_ms: 0 })).pause, 1300);
   // Recognition that finished during the silence can outlast the rest of the pause.
   assert.deepEqual(plain(split(turn({ segment_to_first_pcm_ms: 200 }))), { pause: 200, wait: 0, stt: 200, llm: 0, tts: 0 });
 });
@@ -63,6 +65,15 @@ test("the week lists the problems that occurred and always the usual three", () 
     { kind: "broken", times: [at(2)] },
     { kind: "retry", times: [] },
   ]);
+});
+
+test("the week starts with its first day, so the figures and the bars agree", () => {
+  const now = new Date(2026, 0, 14, 12).getTime(), at = (day, hour) => new Date(2026, 0, day, hour).getTime() / 1000;
+  const calls = [at(8, 1), at(7, 13)].map((created_at, key) => ({ key, created_at, outcome: { outcome: "dropped" } }));
+  const { week, byDay } = diagnostics();
+  const [broken] = week(calls, {}, now);
+  assert.deepEqual(plain(broken), { kind: "broken", times: [at(8, 1)] });
+  assert.deepEqual(plain(byDay(broken.times, now)), [1, 0, 0, 0, 0, 0, 0]);
 });
 
 function monitor() {

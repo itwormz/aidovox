@@ -18,6 +18,7 @@ from aidovox.tasks.cases import (
     apply_case,
     case_view,
     list_cases,
+    with_case,
 )
 from aidovox.tasks.schema import TaskDocument
 from aidovox.web.api import template_document
@@ -406,3 +407,17 @@ def test_every_reported_field_of_a_case_has_a_label():
     }
     assert fields
     assert [name for name in sorted(fields) if f"result_{name}:" not in labels] == []
+
+
+def test_a_scenario_keeps_only_the_case_applied_last():
+    first, second = CATALOG.cases[:2]
+    document = apply_case(blank("en"), first.id, full_answers(first), "en")
+    document["metadata"]["tags"].insert(0, "own")
+    document = apply_case(document, second.id, full_answers(second), "en")
+    assert document["metadata"]["tags"] == ["own", f"case:{second.id}"]
+
+
+def test_naming_the_case_of_a_row_leaves_the_row_alone():
+    row = {"id": "call", "tags": '["own", "case:returns"]'}
+    assert with_case(row) == {"id": "call", "case": "returns"}
+    assert with_case(row) == {"id": "call", "case": "returns"}

@@ -70,7 +70,7 @@ const messages = {
     runtimeWarning: "В этом стенде выбранные модели, расписание, повторы и автоматическое удаление ещё не исполняются. Текстовые прогоны используют ручной тестовый драйвер или внешний агент через MCP. Используйте вымышленные данные; текст хранится в локальной базе. Режим «без мозга» не допускает разговорный прогон.",
     conversationPolicyWarning: "Текстовый драйвер проверяет явное отклонение от темы, шаблоны исключений и разрешение текстовых подсказок. IVR, готовность голоса, режим наблюдения и срок одноразового ввода пока только сохраняются.",
     schedulePolicyWarning: "Расписание и повторы сохраняются в сценарии, но этот стенд не запускает их автоматически.",
-    dataNone: "Не называть", dataAsSection: "Как раздел", dataMixed: "Выборочно", disclosureReview: "Точный объём раскрытия", authorityReview: "Полномочия на эту версию", defaultDeny: "Неуказанные данные и действия запрещены. Подтверждение прогона не расширяет эти разрешения.",
+    dataNone: "Не называть", dataAsSection: "Как раздел", dataOther: "Раздел «{name}»", dataMixed: "Выборочно", disclosureReview: "Точный объём раскрытия", authorityReview: "Полномочия на эту версию", defaultDeny: "Неуказанные данные и действия запрещены. Подтверждение прогона не расширяет эти разрешения.",
     participantsLabel: "Участники (ссылки)", factsLabel: "Факты сценария", retentionLabel: "Хранение (запрошенные настройки)", verificationFields: "Что перепроверять", revisionLabel: "Версия", snapshotLabel: "Снимок разрешений", noEntries: "Нет выбранных элементов", invalidJson: "JSON не распознан. Исправьте синтаксис или отмените изменения.",
     callBudget: "Бюджет звонка", taskBudget: "Бюджет всей задачи", commitmentBudget: "Лимит финансовых обязательств",
     dialogue_driver_required: "Выбран режим только диагностики. Для разговорного прогона выберите встроенную LLM или внешнего агента.",
@@ -255,7 +255,7 @@ const messages = {
     runtimeWarning: "Selected models, schedules, retries and automatic deletion are not executed by this workbench yet. Text simulations use the manual test driver or an external agent through MCP. Use fictional data; text is stored in the local database. No-engine mode cannot start a conversational simulation.",
     conversationPolicyWarning: "The text driver exercises explicit off-topic decisions, exception templates, and text-coaching permission. IVR, voice readiness, supervision mode, and one-time input lifetime are stored settings only.",
     schedulePolicyWarning: "Schedule and retry settings are saved with the scenario, but this workbench does not run them automatically.",
-    dataNone: "Do not tell", dataAsSection: "Same as the section", dataMixed: "Some of them", disclosureReview: "Exact disclosure scope", authorityReview: "Authority for this revision", defaultDeny: "Unlisted data and actions are forbidden. Confirming the run does not extend these permissions.",
+    dataNone: "Do not tell", dataAsSection: "Same as the section", dataOther: "Section “{name}”", dataMixed: "Some of them", disclosureReview: "Exact disclosure scope", authorityReview: "Authority for this revision", defaultDeny: "Unlisted data and actions are forbidden. Confirming the run does not extend these permissions.",
     participantsLabel: "Participants (references)", factsLabel: "Scenario facts", retentionLabel: "Retention (requested settings)", verificationFields: "Values to verify", revisionLabel: "Revision", snapshotLabel: "Permission snapshot", noEntries: "No items selected", invalidJson: "Cannot parse JSON. Fix its syntax or discard changes.",
     callBudget: "Call budget", taskBudget: "Total task budget", commitmentBudget: "Financial commitment limit",
     dialogue_driver_required: "Diagnostics-only mode is selected. Choose a built-in LLM or external agent for a conversational simulation.",
@@ -520,6 +520,7 @@ function show(view) {
     Library.reset();
     if (window.location?.hash.startsWith("#library-")) window.history.replaceState(null, "", window.location.pathname);
   }
+  window.Calls?.leave();
   setActiveRoute(view);
   window.Workspace?.view(view, from);
   for (const id of ["task-list", "editor", "preflight-panel", "call-panel", "result-panel", "history-panel", "library-panel", "models-panel", "status-panel", "telephony-panel", "voices-panel"]) $(id).hidden = id !== view;
@@ -875,20 +876,28 @@ function drawDataPicker(parent, doc, role) {
   const values = (items, empty) => {
     for (const item of items) {
       left.delete(item.id);
-      line(item.label, "data-value", item.id, empty, rule("fields", item), mode => applyDraft(set(documentDraft(), "fields", item, mode)));
+      line(item.label, "data-value", item.id, empty(item), rule("fields", item), mode => applyDraft(set(documentDraft(), "fields", item, mode)));
     }
   };
-  for (const group of catalog.groups.filter(g => g.person_id === personId && g.field_ids.length)) {
+  const groups = catalog.groups.filter(g => g.person_id === personId && g.field_ids.length);
+  // A value in several sections follows the strictest of them, as the server does.
+  const RANK = ["", "allowed", "requires_approval", "forbidden"];
+  const inherited = (item, own) => {
+    const [top] = groups.filter(g => g.field_ids.includes(item.id)).map(g => ({ name: g.name, mode: rule("groups", g).mode })).sort((a, b) => RANK.indexOf(b.mode) - RANK.indexOf(a.mode));
+    if (!top?.mode) return t("dataNone");
+    return top.mode === own ? t("dataAsSection") : `${t("dataOther").replace("{name}", () => top.name)}: ${t(top.mode)}`;
+  };
+  for (const group of groups) {
     const own = rule("groups", group), members = fields.filter(f => group.field_ids.includes(f.id) && left.has(f.id));
     line(group.name, "data-group", group.id, t("dataNone"), own, mode => applyDraft(set(documentDraft(), "groups", group, mode)));
-    values(members, t(own.mode ? "dataAsSection" : "dataNone"));
+    values(members, item => inherited(item, own.mode));
   }
   // Values outside the saved sections: one choice sets each of them.
   const rest = fields.filter(f => left.has(f.id));
   for (const name of new Set(rest.map(Library.sectionFor))) {
     const items = rest.filter(f => Library.sectionFor(f) === name), modes = new Set(items.map(f => rule("fields", f).mode));
     line(name, "data-group", name, t(modes.size > 1 ? "dataMixed" : "dataNone"), { mode: modes.size === 1 ? [...modes][0] : "" }, mode => applyDraft(items.reduce((draft, item) => set(draft, "fields", item, mode), documentDraft())));
-    values(items, t("dataNone"));
+    values(items, () => t("dataNone"));
   }
 }
 
@@ -1362,7 +1371,7 @@ function drawEditor() {
         const rulePath = field.path.match(/^disclosure\.(groups|fields)\.(\d+)\.mode$/);
         const rule = doc.disclosure[rulePath[1]][Number(rulePath[2])];
         const factKey = rulePath[1] === "fields" && rule?.ref?.match(/^context\.facts\.([A-Za-z][A-Za-z0-9_-]*)$/)?.[1];
-        const shown = rule?.ref?.startsWith("participants.") && disclosureItem(doc, rulePath[1], rule.ref); // chosen in the list above
+        const shown = body.querySelector(`.data-picker [data-path="${field.path}"]`); // chosen in the list above
         if (!shown && !(factKey && Object.hasOwn(doc.context?.facts || {}, factKey))) drawField(body, doc, field);
       }
       drawFacts(body,doc); drawVerificationPicker(body,doc);

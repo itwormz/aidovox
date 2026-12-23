@@ -218,6 +218,7 @@ window.Workspace = (() => {
     delete $("live-policy").dataset.key;
     lastCalls = [];
     lastTurns = [];
+    pinned = [];
     savedTasks = [];
     phoneLines = [];
     prefs = assistant = null;
@@ -266,15 +267,14 @@ window.Workspace = (() => {
   }
   // The assistant's instructions are written in the interface language.
   async function promptLanguage() {
-    const key = "aidovox_prompt_language", mark = `${currentAccount}:${language}`;
-    if (!administrator || localStorage.getItem(key) === mark) return;
-    await api(root + "/prompts/language", { language }, "PUT");
-    localStorage.setItem(key, mark);
+    // Another browser may have changed it, so the server decides whether there is anything to do.
+    if (administrator) await api(root + "/prompts/language", { language }, "PUT");
   }
   function view(id, from = "") {
     $("live-tip").value = viewId === id ? $("live-tip").value : "";
     if (viewId === "setup-panel" && id !== "setup-panel") $("setup-panel").replaceChildren();
     viewId = id;
+    if (id !== "monitor-panel") pinned = [];
     for (const name of ["home", "queue", "record", "live", "storage", "assistant", "agents", "about", "monitor", "setup", "case", "balances"])
       $(name + "-panel").hidden = id !== name + "-panel";
     const settings = [
@@ -1518,10 +1518,12 @@ window.Workspace = (() => {
   }
   setInterval(poll, 1000);
   let lastCalls = [],
-    lastTurns = [];
+    lastTurns = [],
+    pinned = []; // the replies of a finished call opened from its figures
   function trace(calls, turns) {
     lastCalls = calls;
     lastTurns = turns;
+    if (pinned.length) turns = [...turns.filter((r) => r.session !== pinned[0].session), ...pinned];
     const select = $("session-selector"),
       ids = [...new Set([...calls.map((c) => c.key), ...turns.map((r) => r.session)])];
     const key = ids.includes(watchKey) ? watchKey : ids[0];
@@ -1638,11 +1640,16 @@ window.Workspace = (() => {
     $("freeze").textContent = frozen ? t("supervisionResume") : t("freeze");
     if (!frozen) refreshCallMetrics();
   };
-  function openTurn(session, turn) {
+  async function openTurn(session, turn) {
     show("monitor-panel");
     watchKey = session;
     selected = turn;
-    if (lastTurns.length) trace(lastCalls, lastTurns);
+    if (!active.some((call) => call.key === session)) {
+      const found = await api(root + "/timings/" + encodeURIComponent(session));
+      if (watchKey !== session || viewId !== "monitor-panel") return;
+      pinned = found;
+    }
+    trace(lastCalls, lastTurns);
   }
   function icon(name) {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");

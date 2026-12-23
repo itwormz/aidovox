@@ -109,7 +109,8 @@ def case_of(tags: list[str] | None) -> str | None:
 
 def with_case(row: dict) -> dict:
     """Replace a row's stored JSON tags with the case they name."""
-    return {**row, "case": case_of(json.loads(row.pop("tags") or "[]"))}
+    tags = json.loads(row["tags"] or "[]")
+    return {**{key: row[key] for key in row if key != "tags"}, "case": case_of(tags)}
 
 
 class Case(BaseModel):
@@ -401,8 +402,8 @@ def apply_case(
         notes = [existing, *private_lines]
         context["private_notes"] = "\n".join(line for line in notes if line)
     tags = _section(_section(result, "metadata", "metadata"), "tags", "metadata.tags", list)
-    if CASE_TAG + case.id not in tags:
-        tags.append(CASE_TAG + case.id)
+    tags[:] = [tag for tag in tags if not str(tag).startswith(CASE_TAG)]
+    tags.append(CASE_TAG + case.id)
     return result
 
 

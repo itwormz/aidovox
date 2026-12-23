@@ -113,7 +113,7 @@ window.Calls = (() => {
     form.onsubmit = (event) => {
       event.preventDefault();
       run(async () => {
-        const title = input.value.trim();
+        const title = input.value.trim().split(/\s+/).join(" "); // as the server stores it
         await api(`${root}/history/${encodeURIComponent(item.key)}/title`, { title }, "PUT");
         item.title = title || item.scenario;
         done();
@@ -239,8 +239,13 @@ window.Calls = (() => {
     );
     return box;
   }
+  let screens = 0; // a call that loads after the operator went elsewhere does not take the screen
+  function leave() {
+    screens += 1;
+  }
   async function open(key) {
     const mine = ++ticket,
+      from = screens,
       account = currentAccount;
     await load();
     const item = items.find((x) => x.key === key && !x.simulation);
@@ -248,7 +253,7 @@ window.Calls = (() => {
     const turns = item.transcript_id
       ? await api(`${root}/history/${encodeURIComponent(item.transcript_id)}?language=${language}`)
       : null;
-    if (mine !== ticket || account !== currentAccount) return true;
+    if (mine !== ticket || from !== screens || account !== currentAccount) return true;
     current = key;
     show("record-panel");
     const back = button("", history, "text-action back");
@@ -491,6 +496,7 @@ window.Calls = (() => {
     home,
     history,
     open,
+    leave,
     reset,
     drawHistory,
     attention,

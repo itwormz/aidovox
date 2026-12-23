@@ -143,6 +143,7 @@ class SpeechSegmenter:
         self.padding_frames = max(0, padding_ms // FRAME_MS)
         self._pending = array("h")
         self._buffer = array("h")
+        self.ended_silence_ms = 0  # silence that ended the latest phrase
         self._silence = 0
         self._active = False
 
@@ -197,6 +198,7 @@ class SpeechSegmenter:
 
     def _close(self) -> array | None:
         utterance = self._buffer
+        self.ended_silence_ms = self.silence_ms
         self._buffer = array("h")
         self._active = False
         self._silence = 0
@@ -539,7 +541,6 @@ class CallRuntime:
         self.alerts: list[str] = []
         self._pauses: list[int] = []  # ms before each reply, as the other side hears it
         self.issues = IssueLog()
-        self.created_at = time.time()
         self.alert: dict[str, object] | None = None
         # Live supervision: listeners get tagged 20 ms frames, 0 = other side, 1 = our side.
         self.listeners: set[asyncio.Queue[bytes | None]] = set()
@@ -647,6 +648,10 @@ class CallRuntime:
     @property
     def next_turn(self) -> int:
         return self._turn_index + 1
+
+    def note_issue(self, kind: str) -> None:
+        """Record a problem that concerns the reply being prepared."""
+        self.issues.add(kind, self.next_turn)
 
     def view_prompt(self) -> str:
         return self._prompt(self.language) if self._prompt else ""
@@ -1287,12 +1292,15 @@ class CallRuntime:
         self._queue_translation(len(self.turns) - 1)
         self.last_utterance_ms = round(len(utterance) * 1000 / self.sample_rate)
         self._stage = "llm"
+        target = self.segmenter.silence_frames * FRAME_MS
         metrics = {
             "turn": number,
             "started": started,
             "stt_ms": round((transcribed - started) * 1000),
             "utterance_audio_ms": round(len(utterance) * 1000 / self.sample_rate),
-            "vad_silence_target_ms": self.segmenter.silence_frames * FRAME_MS,
+            "vad_silence_target_ms": target,
+            # A phrase cut at its longest length ends without silence.
+            "silence_ms": self.segmenter.ended_silence_ms if utterance else target,
             "vad_rms_threshold": self.segmenter.speech_rms,
         }
         speech = self._speech = ReplySpeech(epoch, self.clock(), dict(metrics))
@@ -1377,8 +1385,6 @@ class CallRuntime:
         if alert:
             agent["alert"] = alert
         self.turns.append(agent)
-        if self.with_person:
-            self.issues.said(answer, number)
         self._queue_translation(len(self.turns) - 1)
         if self.on_turn is not None:
             self.on_turn(user)
@@ -1389,6 +1395,7 @@ class CallRuntime:
         if answer == self.greeting:
             self.greeting_pending = False
         self._stage = "tts"
+        sounded = threading.Event()
         try:
             if speech.thread is not None:
                 speech.finish(answer, spoken.end_call)
@@ -1398,6 +1405,7 @@ class CallRuntime:
                 epoch=epoch,
                 end_call=lambda: spoken.end_call,
                 metrics={**metrics, "end_call": spoken.end_call},
+                begin=lambda: sounded.set() or True,
             )
         except Exception:
             with self._lock:
@@ -1405,6 +1413,9 @@ class CallRuntime:
                     self._ending = True  # hang up even if the goodbye could not be spoken
                     self.end_reason = self.end_reason or "assistant"
             raise
+        finally:
+            if (speech.audible or sounded.is_set()) and self.with_person:
+                self.issues.said(answer, number)
 
     def _speak(
         self,
@@ -1496,7 +1507,9 @@ class RuntimeRegistry:
         self.closed_dials: deque[str] = deque(maxlen=200)
         self._recent_metrics: deque[dict] = deque(maxlen=200)
         self.save_metrics: Callable[[list[dict]], None] | None = None
-        self.save_issues: Callable[[str, list[dict], float], None] | None = None
+        self.save_issues: Callable[[str, list[dict]], None] | None = None
+        # Every turn of the calls in progress: a long call outgrows ``_recent_metrics``.
+        self._unsaved: dict[str, list[dict]] = {}
 
     @property
     def busy(self) -> bool:
@@ -1509,7 +1522,7 @@ class RuntimeRegistry:
 
     def drop(self, key: str, outcome: str = "") -> None:
         runtime = self._runtimes.pop(key, None)
-        turns = [record for record in self._recent_metrics if record["session"] == key]
+        turns = self._unsaved.pop(key, [])
         if turns and self.save_metrics is not None:
             try:
                 self.save_metrics(turns)
@@ -1517,7 +1530,7 @@ class RuntimeRegistry:
                 logger.error("Could not save call timings")
         if runtime is not None and self.save_issues is not None:
             try:
-                self.save_issues(key, runtime.issues.items, runtime.created_at)
+                self.save_issues(key, runtime.issues.items)
             except Exception:
                 logger.error("Could not save call issues")
         if self.dial and self.dial.key == key:
@@ -1525,6 +1538,11 @@ class RuntimeRegistry:
 
     def record_metrics(self, record: dict) -> None:
         self._recent_metrics.append(record)
+        self._unsaved.setdefault(record["session"], []).append(record)
+
+    def restore_metrics(self, records: Iterable[dict]) -> None:
+        """Show the saved turns of earlier calls again after a restart."""
+        self._recent_metrics.extend(records)
 
     def get(self, key: str) -> CallRuntime | None:
         return self._runtimes.get(key)
@@ -1553,7 +1571,7 @@ class RuntimeRegistry:
             return runtime.switch_language(text)
         elif action == "coach":
             runtime.coach(text)
-            runtime.issues.add("hint", runtime.next_turn)
+            runtime.note_issue("hint")
         elif action == "translate":
             return runtime.set_translation(text)
         elif action == "takeover":

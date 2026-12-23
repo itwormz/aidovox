@@ -91,6 +91,7 @@ class ArtifactManager:
         *,
         session_id: str | None = None,
         task_id: str | None = None,
+        revision_id: str | None = None,
     ) -> str | None:
         if policy not in POLICIES:
             raise ArtifactError("invalid_retention_policy")
@@ -115,7 +116,8 @@ class ArtifactManager:
             connection.execute(
                 "INSERT INTO artifacts"
                 "(id, account_id, kind, policy, content, relative_path, size, created_at, "
-                "expires_at, session_id, task_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "expires_at, session_id, task_id, revision_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     artifact_id,
                     account_id,
@@ -128,6 +130,7 @@ class ArtifactManager:
                     expires_at,
                     session_id,
                     task_id,
+                    revision_id,
                 ),
             )
         return artifact_id

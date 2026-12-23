@@ -248,25 +248,32 @@ window.Balances = (() => {
     const redraw = (reply) => {
       if (drawn === session) draw(target, reply.balances);
     };
-    const refresh = document.getElementById?.("balances-refresh");
-    if (refresh)
-      refresh.onclick = async () => {
-        refresh.disabled = true;
-        try {
-          redraw(await api("/api/balances?refresh=true"));
-        } catch {
-          // the figures on the screen stay
-        } finally {
-          refresh.disabled = false;
-        }
-      };
     const list = el("div", null, "card balance-list");
     list.append(...balances.map((source) => line(source, redraw)));
     target.replaceChildren(list);
   }
 
+  // Works with any answer on the screen: figures, no connections, or an error.
+  function bindRefresh(target) {
+    const refresh = document.getElementById?.("balances-refresh");
+    if (!refresh) return;
+    refresh.onclick = async () => {
+      const asked = session;
+      refresh.disabled = true;
+      try {
+        const { balances } = await api("/api/balances?refresh=true");
+        if (asked === session) draw(target, balances);
+      } catch {
+        // what is on the screen stays
+      } finally {
+        refresh.disabled = false;
+      }
+    };
+  }
+
   async function render(target) {
     const asked = session;
+    bindRefresh(target);
     try {
       const { balances } = await api("/api/balances");
       if (asked === session) draw(target, balances);

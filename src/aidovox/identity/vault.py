@@ -610,6 +610,7 @@ class IdentityVault:
         search_tags: tuple[str, ...],
         field_ids: tuple[str, ...],
         expected_version: int,
+        keep_missing: tuple[str, ...] = (),
     ) -> DataGroup:
         current = self.get_group(account_id, group_id)
         if not name.strip():
@@ -636,7 +637,9 @@ class IdentityVault:
             if cursor.rowcount == 0:
                 self._raise_missing_or_conflict("data_groups", account_id, group_id)
             connection.execute(
-                "DELETE FROM data_group_missing_fields WHERE group_id=?", (group_id,)
+                "DELETE FROM data_group_missing_fields WHERE group_id=? "
+                "AND field_id NOT IN (SELECT value FROM json_each(?))",
+                (group_id, json.dumps(keep_missing)),
             )
             self._replace_group_members(connection, group_id, field_ids)
             self._invalidate(connection, account_id, "group", group_id)

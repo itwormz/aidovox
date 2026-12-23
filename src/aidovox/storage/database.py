@@ -569,6 +569,13 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         );
         """,
     ),
+    (
+        26,
+        """
+        DROP TABLE voice_repeats;
+        ALTER TABLE artifacts ADD COLUMN revision_id TEXT;
+        """,
+    ),
 )
 
 

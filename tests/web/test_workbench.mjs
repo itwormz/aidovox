@@ -12,7 +12,7 @@ function workbench() {
       hidden: false, disabled: false, value: "", textContent: "", checked: false,
       dataset: {}, style: {}, children: [], elements: { setup_token: {}, password: {}, confirm_password: {} },
       replaceChildren(...children) { this.children = []; this.textContent = ""; this.append(...children); },
-      append(...children) { children.forEach(child => { child.parent = this; }); this.children.push(...children); },
+      append(...items) { const children = items.filter(item => typeof item !== "string"); children.forEach(child => { child.parent = this; }); this.children.push(...children); },
       addEventListener() {}, reset() {}, focus() {}, setAttribute() {},
       querySelector(selector) { return this.querySelectorAll(selector)[0] || null; },
       querySelectorAll(selector) {
@@ -382,6 +382,24 @@ test("returning from JSON resets once; explicitly reselected grants survive subs
   assert.equal(JSON.parse(ui.element("document").value).disclosure.fields[0].mode, "requires_approval");
 });
 
+test("a value in two sections shows the strictest choice, and a rule the list cannot show keeps its own control", () => {
+  const ui = participantEditor();
+  ui.execute(`catalog = {people:[{id:'owner',kind:'owner',display_name:'Owner'},{id:'old',kind:'represented',display_name:'Synthetic friend'}],
+    fields:[{id:'phone',person_id:'old',reference_key:'phone',label:'Phone',field_type:'phone'}],
+    groups:[{id:'contact',person_id:'old',reference_key:'contact',name:'Contacts',field_ids:['phone']},{id:'private',person_id:'old',reference_key:'private',name:'Private',field_ids:['phone']},{id:'empty',person_id:'old',reference_key:'empty',name:'Empty',field_ids:[]}],
+    field_types:[]}; drawEditor();`);
+  const nodes = () => ui.element("scenario-form").querySelectorAll("*");
+  const find = id => nodes().find(e => e.id === `data-mode-represented_party-${id}`);
+  const choose = (id, mode) => { find(id).value = mode; find(id).onchange(); };
+  choose("contact", "allowed"); choose("private", "forbidden");
+  assert.equal(find("phone").children[0].textContent, `Section “Private”: ${ui.execute("t('forbidden')")}`);
+  choose("private", "");
+  assert.equal(find("phone").children[0].textContent, "Same as the section");
+  ui.execute(`const next = documentDraft(); next.disclosure.groups.push({ref:'participants.represented_party.data_groups.empty',mode:'allowed'}); applyDraft(next); drawEditor();`);
+  const index = JSON.parse(ui.element("document").value).disclosure.groups.length - 1;
+  assert.equal(nodes().filter(e => e.dataset?.path === `disclosure.groups.${index}.mode`).length, 1);
+});
+
 test("a scenario allows a whole section, single values in it, or values outside sections", () => {
   const ui = participantEditor();
   ui.execute(`catalog = {people:[{id:'owner',kind:'owner',display_name:'Owner'},{id:'old',kind:'represented',display_name:'Synthetic friend'}],
@@ -454,7 +472,7 @@ test("one save sends every change of a person together and nothing that was not 
       { key: "ref", label: "Reference", value: "NEW", expires_at: null, id: "ref", version: 2 },
       { key: "new-1", label: "Phone", value: "+1" + "0000000002", expires_at: null, field_type: "phone" },
     ],
-    groups: [{ name: "Contacts", fields: ["ref", "new-1"], id: "g", version: 4 }],
+    groups: [{ name: "Contacts", fields: ["ref", "new-1"], missing: [], id: "g", version: 4 }],
     removed_fields: [{ id: "phone", version: 1 }], removed_groups: [],
   });
   assert.equal(ui.execute("snapshot"), null);
@@ -481,6 +499,49 @@ test("sections are the user's own: values without one get it by kind, move and s
   const { groups, fields, removed_groups } = ui.calls.at(-1).body;
   assert.deepEqual(groups.map(g => [g.id, g.name, [...g.fields]]), [["g", "For booking", ["ref", "phone"]]]);
   assert.deepEqual([fields, removed_groups], [[], []]);
+});
+
+test("saving a section keeps the deleted values it still remembers", async () => {
+  const ui = await library();
+  ui.execute("Library.reset()");
+  ui.saved = { ...PEOPLE, groups: [{ ...PEOPLE.groups[0], field_ids: ["ref", "phone", "gone", "lost"], missing_fields: { gone: "Old email", lost: "Old email" } }] };
+  await ui.execute("Library.open('people')");
+  const chips = () => ui.element("library-panel").querySelectorAll("*").filter(e => /^Old email/.test(e.textContent) && e.onclick);
+  assert.equal(chips().length, 2);
+  chips()[0].onclick();
+  assert.equal(chips().length, 1);
+  ui.type("library-section-g", "For booking");
+  await ui.find("library-save").onclick();
+  assert.deepEqual(ui.calls.at(-1).body.groups[0].missing, ["lost"]);
+});
+
+test("a save whose new versions did not load locks the card until a retry but lets the page go", async () => {
+  const ui = await library();
+  const { serve } = ui.context;
+  let offline = true;
+  ui.context.serve = (path, ...rest) => (offline && path.startsWith("/api/identity-catalog") ? fail("offline", 503) : serve(path, ...rest));
+  ui.execute("api = serve");
+  ui.type("library-value-ref", "NEW");
+  await ui.find("library-save").onclick();
+  assert.equal(ui.find("library-value-ref").disabled, true);
+  assert.equal(ui.find("library-refresh").disabled, false);
+  assert.equal(ui.execute("Library.hasChanges()"), false);
+  assert.equal(ui.execute("Library.isBusy()"), false);
+  ui.execute("Library.translate()");
+  offline = false;
+  await ui.find("library-refresh").onclick();
+  assert.equal(ui.find("library-value-ref").disabled, false);
+});
+
+test("an answer about one card does not act on another", async () => {
+  const ui = await library();
+  let finish;
+  ui.answer = () => new Promise(resolve => { finish = resolve; });
+  const removing = ui.find("library-remove-phone").onclick();
+  await ui.find("library-person-friend").onclick();
+  finish({ tasks: [] }); await removing;
+  assert.equal(ui.execute("Library.hasChanges()"), false);
+  assert.equal(ui.find("library-value-other").value, "FRIEND");
 });
 
 test("values keep the order they were given, and moving one back is not a change", async () => {
@@ -678,6 +739,19 @@ test("kinds of values are saved with one button and a kind in use stays", async 
   assert.ok(ui.find("library-en-badge").parent.querySelectorAll("*").some(e => /in use/.test(e.textContent)));
 });
 
+test("a retry does not repeat the kinds of values that were already saved", async () => {
+  const ui = await library();
+  await ui.find("library-open-types").onclick();
+  ui.type("library-en-custom_text", "Note");
+  ui.type("library-en-badge", "Pass");
+  let failing = true;
+  ui.answer = path => path.endsWith("/badge") && failing ? fail("offline", 503) : {};
+  await ui.find("library-save").onclick();
+  assert.equal(ui.execute("Library.hasChanges()"), true);
+  failing = false; ui.calls = [];
+  await ui.find("library-save").onclick();
+  assert.deepEqual(ui.calls.map(c => c.path), ["/api/library/field-types/badge"]);
+});
 
 function resultEditor() {
   const ui=factsEditor();
