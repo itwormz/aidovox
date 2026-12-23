@@ -1540,13 +1540,18 @@ class RuntimeRegistry:
                 self.save_metrics(turns)
             except Exception:
                 logger.error("Could not save call timings")
-        if runtime is not None and self.save_issues is not None:
-            try:
-                self.save_issues(key, runtime.issues.items)
-            except Exception:
-                logger.error("Could not save call issues")
+        if runtime is not None:
+            runtime.issues.close(lambda items: self._store_issues(key, items))
         if self.dial and self.dial.key == key:
             self.dial.end("finished", outcome)
+
+    def _store_issues(self, key: str, items: list[dict]) -> None:
+        if self.save_issues is None:
+            return
+        try:
+            self.save_issues(key, items)
+        except Exception:
+            logger.error("Could not save call issues")
 
     def record_metrics(self, record: dict) -> None:
         self._recent_metrics.append(record)

@@ -70,6 +70,10 @@ def test_a_call_reports_its_issues():
     assert kinds == ["unheard", "hint", "takeover"]
     registry.drop("call")
     assert [(key, len(issues)) for key, issues in saved] == [("call", 3)]
+    # The translation of the last words may repeat a request after the call has ended.
+    runtime.note_issue("retry")
+    assert len(saved) == 2
+    assert saved[-1][1][-1]["kind"] == "retry"
 
 
 def test_a_phrase_cut_at_its_longest_length_has_no_silence():

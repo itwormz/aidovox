@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
+from collections.abc import Callable
 from difflib import SequenceMatcher
 
 # The pause the other side hears, counted from their last word.
@@ -56,9 +57,17 @@ class IssueLog:
     def __init__(self) -> None:
         self.items: list[dict[str, object]] = []
         self._replies: deque[str] = deque(maxlen=COMPARED)
+        self._save: Callable[[list[dict]], None] | None = None
 
     def add(self, kind: str, turn: int, **more: object) -> None:
         self.items.append({"kind": kind, "turn": turn, **more})
+        if self._save is not None:
+            self._save(self.items)
+
+    def close(self, save: Callable[[list[dict]], None]) -> None:
+        """Save the issues of a finished call, and again if its last requests add one."""
+        self._save = save
+        save(self.items)
 
     def heard(self, text: str, turn: int) -> None:
         """A phrase of a person. "Hello?" right after answering is not a complaint."""
