@@ -1117,8 +1117,12 @@ class CallRuntime:
             if frame is not None:
                 self._echo_until = self.clock() + 0.2
                 if metrics is not None and "first_pcm" not in metrics:
-                    metrics["first_pcm"] = self.clock()
-                    metrics.pop("on_sound")()
+                    if metrics["frames_ahead"]:
+                        metrics["frames_ahead"] -= 1  # still the phrase before the reply
+                    else:
+                        metrics["first_pcm"] = self.clock()
+                        metrics.pop("frames_ahead")
+                        metrics.pop("on_sound")()
             elif self._ending:
                 self.finished = True
             if metrics is not None and {"first_pcm", "reply_audio_ms"} <= metrics.keys():
@@ -1289,6 +1293,8 @@ class CallRuntime:
         if self.barge_in:
             with self._lock:
                 self._outgoing.clear()  # barge-in: drop queued playback
+                if self._pending_metrics and "first_pcm" not in self._pending_metrics:
+                    self._pending_metrics = None  # none of that reply was heard
         self._stage = "stt"
         epoch = self._epoch
         started = self.clock()
@@ -1474,6 +1480,7 @@ class CallRuntime:
                     if record is None and metrics is not None:
                         waited = round((self.clock() - synth_started) * 1000)
                         record = {**metrics, "tts_buffer_ms": waited, "on_sound": on_sound}
+                        record["frames_ahead"] = len(self._outgoing)
                         record["output_rate_hz"] = self.sample_rate
                         self._pending_metrics = record
                     self._outgoing.extend(frames)

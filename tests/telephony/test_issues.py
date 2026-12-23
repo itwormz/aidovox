@@ -124,3 +124,44 @@ def test_a_reply_silenced_by_a_pause_is_not_a_repetition():
     runtime._take_turn(speech)
     assert runtime.take_frame()
     assert runtime.issues.items == []
+
+
+def test_a_reply_behind_a_wait_phrase_counts_from_its_own_first_frame():
+    said = "Хочу записаться на завтра на десять утра."
+    runtime = CallRuntime(
+        transcribe=lambda _: "Да.",
+        reply=lambda _: said,
+        synthesize=lambda _: array("h", [500] * 480),
+    )
+    speech = array("h", [900] * 1600)
+    runtime._outgoing.extend([b"wait"] * 2)
+    runtime._take_turn(speech)
+    assert [runtime.take_frame() for _ in range(2)] == [b"wait"] * 2
+    runtime.pause()
+    runtime.resume()
+    runtime._take_turn(speech)
+    assert runtime.take_frame()
+    assert runtime.issues.items == []
+    runtime._take_turn(speech)
+    while runtime.take_frame():
+        pass
+    assert [issue["kind"] for issue in runtime.issues.items] == ["repeated"]
+
+
+def test_a_reply_dropped_by_barge_in_is_not_counted_with_later_audio():
+    said = "Хочу записаться на завтра на десять утра."
+    runtime = CallRuntime(
+        transcribe=lambda _: "Да.",
+        reply=lambda _: said,
+        synthesize=lambda _: array("h", [500] * 480),
+        barge_in=True,
+    )
+    speech = array("h", [900] * 1600)
+    runtime._take_turn(speech)
+    runtime.reply = lambda _: runtime._outgoing.append(b"wait") or ""
+    runtime._take_turn(speech)
+    assert runtime.take_frame() == b"wait"
+    runtime.reply = lambda _: said
+    runtime._take_turn(speech)
+    assert runtime.take_frame()
+    assert runtime.issues.items == []
