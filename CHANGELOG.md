@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-12-23
+
 ### Added
 
 - A home page: what needs attention (a promised callback, a call worth repeating, a
@@ -216,7 +218,8 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.4...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.5...dev
+[0.0.5]: https://github.com/itwormz/aidovox/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/itwormz/aidovox/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/itwormz/aidovox/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/itwormz/aidovox/compare/v0.0.1...v0.0.2
