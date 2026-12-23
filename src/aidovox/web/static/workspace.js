@@ -240,13 +240,17 @@ window.Workspace = (() => {
       "models-components",
       "voices-list",
       "diagnostics-tiles",
-      "diagnostics-turns",
+      "live-monitor",
+      "diagnostics-delays",
       "diagnostics-troubles",
+      "diagnostics-calls",
+      "diagnostics-links",
       "readiness",
     ])
       $(id).replaceChildren();
     window.Balances.clear($("balances"));
     window.Calls.reset();
+    window.Diagnostics.reset();
     $("live-tip").value = "";
     $("live-strip").hidden = true;
   }
@@ -1186,7 +1190,58 @@ window.Workspace = (() => {
     show("live-panel");
     drawLive();
   }
+  function stateText(c) {
+    const alert = openAlert(c);
+    return (
+      (alert ? "⚠ " + alertText(alert.code) + " · " : "") +
+      (c.paused
+        ? tr("На паузе", "Paused")
+        : c.greeting_pending
+          ? tr("Слушаем, кто ответил", "Listening to who answered")
+          : c.line === "ivr"
+            ? tr("Проходим голосовое меню", "In a phone menu")
+            : c.line === "hold"
+              ? (c.hold_alert ? "⚠ " : "") + tr("Ждём на линии ", "On hold ") + fmt(c.hold_seconds)
+              : c.line === "survey"
+                ? tr("Опрос о качестве", "Satisfaction survey")
+                : tr("Идёт разговор", "On a call")) +
+      (c.outcome ? " · " + outcomeText(c.outcome) : "") +
+      " · " +
+      fmt(c.elapsed) +
+      (c.recording ? tr(" · Идёт запись", " · Recording") : "")
+    );
+  }
+  function callActions(c) {
+    const actions = node("div", null, "actions");
+    const mine = LiveAudio.listening && LiveAudio.key === c.key;
+    const [hear, speak, ...others] = [
+      button(mine ? tr("Не слушать", "Stop listening") : tr("Слушать", "Listen"), () =>
+        mine ? stopListening(c) : LiveAudio.listen(c.key, drawLive),
+      ),
+      button(
+        c.takeover ? tr("Вернуть боту", "Hand back to the assistant") : tr("Говорить самому", "Speak yourself"),
+        () => (c.takeover ? handBack(c) : takeOver(c)),
+        c.takeover ? "primary" : "",
+      ),
+      button(t(c.paused ? "supervisionResume" : "supervisionPause"), () =>
+        control(c, c.paused ? "resume" : "pause"),
+      ),
+      button(t("supervisionStop"), () => control(c, "stop"), "danger"),
+    ];
+    hear.prepend(icon("headphones"));
+    if (!c.takeover) speak.prepend(icon("mic"));
+    actions.append(hear, speak, ...others);
+    return actions;
+  }
+  // What the buttons and the alert depend on.
+  const callSignature = (c) =>
+    [c.key, c.paused, c.recording, c.takeover, LiveAudio.listening, LiveAudio.talking, language, openAlert(c)?.seq].join();
   function drawLive() {
+    if (viewId === "status-panel") {
+      $("live-strip").hidden = true;
+      window.LiveMonitor.draw(active, lastDial);
+      return;
+    }
     const c = active.find((x) => x.key === watchKey) || active[0];
     const live = viewId === "live-panel";
     $("live-strip").hidden = true;
@@ -1208,23 +1263,7 @@ window.Workspace = (() => {
       return;
     }
     const alert = openAlert(c);
-    const state =
-      (alert ? "⚠ " + alertText(alert.code) + " · " : "") +
-      (c.paused
-        ? tr("На паузе", "Paused")
-        : c.greeting_pending
-          ? tr("Слушаем, кто ответил", "Listening to who answered")
-          : c.line === "ivr"
-            ? tr("Проходим голосовое меню", "In a phone menu")
-            : c.line === "hold"
-              ? (c.hold_alert ? "⚠ " : "") + tr("Ждём на линии ", "On hold ") + fmt(c.hold_seconds)
-              : c.line === "survey"
-                ? tr("Опрос о качестве", "Satisfaction survey")
-                : tr("Идёт разговор", "On a call")) +
-      (c.outcome ? " · " + outcomeText(c.outcome) : "") +
-      " · " +
-      fmt(c.elapsed) +
-      (c.recording ? tr(" · Идёт запись", " · Recording") : "");
+    const state = stateText(c);
     const heading = c.title || tr("Телефонный звонок", "Phone call");
     if (!live) {
       $("live-strip").hidden = false;
@@ -1241,28 +1280,13 @@ window.Workspace = (() => {
       return;
     }
     const current = $("live-header");
-    const signature = [c.key, c.paused, c.recording, c.takeover, LiveAudio.listening, LiveAudio.talking, language, alert?.seq].join();
+    const signature = callSignature(c);
     if (current.firstChild?.dataset.signature === signature)
       current.firstChild.querySelector("strong").textContent = "●  " + state;
     else {
       const hero = node("div", null, "live-hero");
       hero.dataset.signature = signature;
-      const actions = node("div", null, "actions");
-      const mine = LiveAudio.listening && LiveAudio.key === c.key;
-      actions.append(
-        button(mine ? tr("🎧 Не слушать", "🎧 Stop listening") : tr("🎧 Слушать", "🎧 Listen"), () =>
-          mine ? stopListening(c) : LiveAudio.listen(c.key, drawLive),
-        ),
-        button(
-          c.takeover ? tr("🤖 Вернуть боту", "🤖 Hand back to the assistant") : tr("🎙 Говорить самому", "🎙 Speak yourself"),
-          () => (c.takeover ? handBack(c) : takeOver(c)),
-          c.takeover ? "primary" : "",
-        ),
-        button(t(c.paused ? "supervisionResume" : "supervisionPause"), () =>
-          control(c, c.paused ? "resume" : "pause"),
-        ),
-        button(t("supervisionStop"), () => control(c, "stop"), "danger"),
-      );
+      const actions = callActions(c);
       hero.append(
         graphic.cloneNode(true),
         node("strong", "●  " + state),
@@ -1370,7 +1394,7 @@ window.Workspace = (() => {
     if (alert.note) box.append(node("p", alert.note));
     const actions = node("div", null, "actions");
     actions.append(
-      button(tr("🎙 Говорить самому", "🎙 Speak yourself"), () => takeOver(c), "primary"),
+      button(tr("Говорить самому", "Speak yourself"), () => takeOver(c), "primary"),
       button(tr("Понятно", "Got it"), () => {
         dismissedAlerts.set(c.key, alert.seq);
         drawLive();
@@ -1656,6 +1680,7 @@ window.Workspace = (() => {
     "chevron-left": '<path d="m15 18-6-6 6-6" />',
     cpu: '<rect width="16" height="16" x="4" y="4" rx="2" /><rect width="6" height="6" x="9" y="9" rx="1" /><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2" />',
     dollar: '<circle cx="12" cy="12" r="10" /><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8" /><path d="M12 18V6" />',
+    headphones: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3" />',
     mic: '<path d="M12 19v3" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><rect x="9" y="2" width="6" height="13" rx="3" />',
     message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />',
     database: '<ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M3 5v14a9 3 0 0 0 18 0V5" /><path d="M3 12a9 3 0 0 0 18 0" />',
@@ -2021,6 +2046,15 @@ window.Workspace = (() => {
     translate,
     promptLanguage,
     openTurn,
+    live: {
+      draw: drawLive,
+      state: stateText,
+      actions: callActions,
+      signature: callSignature,
+      alert: (c) => openAlert(c) && alertBox(c, openAlert(c)),
+      control,
+      open: liveView,
+    },
     selectSnapshot,
     get frozen() {
       return frozen;

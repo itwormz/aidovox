@@ -191,7 +191,7 @@ const messages = {
     readinessState_ready: "готово", readinessState_missing: "не настроено", readinessState_active: "активно", readinessState_needs_choice: "нужен выбор", readinessState_saved_untested: "сохранено, не проверено", readinessState_tested: "проверено", readinessState_failed: "ошибка",
     readinessState_placeholder: "заглушка", readinessState_unregistered: "не зарегистрирован", readinessState_unreachable: "недоступен", readinessState_unknown: "неизвестно", readinessState_configured: "настроено",
     modelPlaceholder: "заглушка — не считается настроенной",
-    remote_llm_data_boundary: "LLM выбран как внешний endpoint: речь собеседника уходит на удалённый сервис до реализации inbound redaction.",
+    remote_llm_data_boundary: "Модель работает на внешнем сервисе: он получает слова собеседника без сокрытия личных данных.",
   },
   en: {
     audio_capture_required: "Explicitly choose whether to record audio.", invalid_retention_content: "Choose valid artifact content.",
@@ -384,7 +384,7 @@ const messages = {
     readinessState_ready: "ready", readinessState_missing: "not configured", readinessState_active: "active", readinessState_needs_choice: "needs choice", readinessState_saved_untested: "saved, not tested", readinessState_tested: "tested", readinessState_failed: "failed",
     readinessState_placeholder: "placeholder", readinessState_unregistered: "not registered", readinessState_unreachable: "unreachable", readinessState_unknown: "unknown", readinessState_configured: "configured",
     modelPlaceholder: "placeholder — not counted as configured",
-    remote_llm_data_boundary: "The LLM is an external endpoint: callee speech is sent to a remote service until inbound redaction is implemented.",
+    remote_llm_data_boundary: "The model runs on an external service: it receives the other side's words with personal data included.",
   }
 };
 const $ = id => document.getElementById(id);
@@ -675,7 +675,7 @@ function renderReadiness(report) {
   parent.append(hint);
   for (const warning of report.warnings || []) {
     const line = document.createElement("p");
-    line.className = "badge warn";
+    line.className = "warning-note";
     line.textContent = t(warning);
     parent.append(line);
   }
@@ -683,8 +683,9 @@ function renderReadiness(report) {
 
 async function loadReadiness() {
   const report = await api("/api/readiness");
-  if (!report || !Array.isArray(report.components)) return;
+  if (!report || !Array.isArray(report.components)) return null;
   renderReadiness(report);
+  return report;
 }
 
 function editTask() {
@@ -1575,6 +1576,7 @@ async function openCall(id) {
 
 async function loadStatus() {
   show("status-panel");
+  window.Workspace?.live.draw();
   await window.Diagnostics.load();
 }
 

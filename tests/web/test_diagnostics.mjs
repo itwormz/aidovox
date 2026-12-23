@@ -28,7 +28,32 @@ test("the stages add up to the pause", () => {
 
 test("a tile says whether the time is normal", () => {
   const { state } = diagnostics();
-  assert.deepEqual(plain(state("pause", 1300)), ["ok", "target up to 1.5 s"]);
+  assert.deepEqual(plain(state("pause", 1300)), ["ok", "normal"]);
   assert.equal(state("llm", 1000)[0], "warn");
   assert.equal(state("llm", 4000)[0], "bad");
+});
+
+test("events are counted by day, today last", () => {
+  const now = new Date(2026, 0, 14, 12).getTime(), hour = 3600;
+  const at = [now / 1000 - hour, now / 1000 - 24 * hour, now / 1000 - 25 * hour, now / 1000 - 9 * 24 * hour];
+  assert.deepEqual(plain(diagnostics().byDay(at, now)), [0, 0, 0, 0, 0, 2, 1]);
+});
+
+test("the sound chart keeps the loudest sample of each side for a minute", () => {
+  const context = { language: "en", setInterval() {}, document: {} };
+  context.window = context;
+  vm.runInNewContext(readFileSync(new URL("../../src/aidovox/web/static/live-monitor.js", import.meta.url), "utf8"), context);
+  const frame = (side, level) => {
+    const data = new Uint8Array(321);
+    data[0] = side;
+    new DataView(data.buffer).setInt16(1, level, true);
+    return data.buffer;
+  };
+  context.LiveMonitor.hear(frame(1, 16384), 1000);
+  context.LiveMonitor.hear(frame(1, 100), 1050);
+  const [them, us] = context.LiveMonitor.heard;
+  assert.equal(them.size, 0);
+  assert.deepEqual(plain([...us]), [[10, 0.5]]);
+  for (let slot = 0; slot < 2000; slot++) context.LiveMonitor.hear(frame(1, 5), slot * 100);
+  assert.ok(us.size <= 1201);
 });

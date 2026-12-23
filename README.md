@@ -307,9 +307,10 @@ Text simulation never dials.
   Open a call in **Calls → History** to play its recording, download it as stereo WAV or
   delete it. **Translate** adds your language under each line of a saved conversation:
   one billable model request per line, once. The pencil renames a call.
-- 🔬 **Diagnostics.** The pause before a reply in seconds and what it is made of:
-  recognition, the model and the voice, plus the week's repeated requests, late replies
-  and broken calls. **Reply log** shows every reply and the latest model request.
+- 🔬 **Diagnostics.** A live dashboard of the call in progress: the sound of both sides,
+  what the assistant is doing, the conversation, and buttons to listen, give a hint or
+  speak yourself. Charts show the delay of each reply by recognition, model and voice,
+  and the week's late replies, repeated requests and broken calls. **Reply log** shows every reply and the latest model request.
 
 In Compose, Asterisk reaches AudioSocket at `core:9092` by default. For a
 separate PBX, set a host it can reach in `AIDOVOX_AUDIOSOCKET_HOST` and

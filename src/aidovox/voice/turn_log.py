@@ -36,12 +36,12 @@ def save_repeat(db: Database, at: float) -> None:
         connection.execute("DELETE FROM voice_repeats WHERE at < ?", (at - 30 * 86400,))
 
 
-def troubles(db: Database, since: float) -> dict[str, int]:
-    """How many requests were repeated and how many replies came late."""
-    repeats = db.connection.execute("SELECT count(*) FROM voice_repeats WHERE at >= ?", (since,))
+def troubles(db: Database, since: float) -> dict[str, list[float]]:
+    """When requests were repeated and when replies came late."""
+    repeats = db.connection.execute("SELECT at FROM voice_repeats WHERE at >= ?", (since,))
     late = db.connection.execute(
-        "SELECT count(*) FROM call_turn_timings WHERE recorded_at >= ?"
+        "SELECT recorded_at FROM call_turn_timings WHERE recorded_at >= ?"
         " AND json_extract(record, '$.segment_to_first_pcm_ms') > ?",
         (since, LONG_PAUSE_MS),
     )
-    return {"repeats": repeats.fetchone()[0], "long_pauses": late.fetchone()[0]}
+    return {"repeats": [row[0] for row in repeats], "long_pauses": [row[0] for row in late]}

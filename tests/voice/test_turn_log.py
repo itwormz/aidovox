@@ -58,4 +58,4 @@ def test_troubles_count_the_period_only(database):
     )
     for at in (10, 100, 120):
         turn_log.save_repeat(database, at)
-    assert turn_log.troubles(database, 50) == {"repeats": 2, "long_pauses": 1}
+    assert turn_log.troubles(database, 50) == {"repeats": [100, 120], "long_pauses": [100]}

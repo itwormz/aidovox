@@ -389,21 +389,22 @@ def build_calls_router() -> APIRouter:
     async def call_metrics(
         request: Request,
         principal: Annotated[Principal, Depends(get_web_administrator)],
+        since: float = 0,
     ) -> dict:
         coordinator = request.app.state.runtime_coordinator
         if coordinator and coordinator.account_id != principal.account_id:
-            return {"calls": [], "turns": []}
-        return request.app.state.runtime_registry.metrics()
+            return {"now": time.time(), "calls": [], "turns": []}
+        return request.app.state.runtime_registry.metrics(since)
 
     @router.get("/troubles")
     async def call_troubles(
         request: Request,
         principal: Annotated[Principal, Depends(get_web_administrator)],
     ) -> dict:
-        """Repeated requests and late replies in the last seven days."""
+        """When requests were repeated and replies came late in the last seven days."""
         coordinator = request.app.state.runtime_coordinator
         if coordinator and coordinator.account_id != principal.account_id:
-            return {"repeats": 0, "long_pauses": 0}
+            return {"repeats": [], "long_pauses": []}
         return troubles(request.app.state.database, time.time() - 7 * 86400)
 
     @router.get("/snapshot")

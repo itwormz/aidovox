@@ -343,9 +343,15 @@ def test_real_audio_session_saves_redacted_transcript_to_history(calls, agent_ha
         assert record["segment_to_first_pcm_ms"] >= record["tts_buffer_ms"]
         assert "202 555 0123" not in caplog.text
         metrics = client.get("/api/calls/runtime/metrics").json()
+        assert metrics.pop("now") >= record["first_pcm_at"]
         assert metrics == {"calls": [], "turns": [record]}
+        since = {"since": record["timestamp"]}
+        assert client.get("/api/calls/runtime/metrics", params=since).json()["turns"] == []
         assert recent_turns(client.app.state.database) == [record]
-        assert client.get("/api/calls/runtime/troubles").json() == {"repeats": 0, "long_pauses": 0}
+        assert client.get("/api/calls/runtime/troubles").json() == {
+            "repeats": [],
+            "long_pauses": [],
+        }
     history = client.get("/api/calls/runtime/history").json()
     assert len(history) == 1
     artifact_id = history[0]["id"]

@@ -16,6 +16,7 @@
   <script src="/assets/cases.js" defer></script>
   <script src="/assets/workspace.js" defer></script>
   <script src="/assets/calls.js" defer></script>
+  <script src="/assets/live-monitor.js" defer></script>
   <script src="/assets/diagnostics.js" defer></script>
   <script src="/assets/about.js" defer></script>
   <script src="/assets/backup.js" defer></script>
@@ -164,9 +165,11 @@
       <section id="models-panel" hidden><h1 data-i18n="modelsTitle"></h1><p data-i18n="modelsHelp"></p><div id="models-components"></div></section>
       <section id="status-panel" hidden>
         <div class="spread"><h1 data-i18n="diagnostics"></h1><button data-route="monitor" data-i18n="debug"></button></div>
-        <p id="diagnostics-note" class="muted"></p>
+        <div id="live-monitor"></div>
         <div id="diagnostics-tiles"></div>
-        <div class="diagnostics-grid"><div id="diagnostics-turns" class="card"></div><div class="diagnostics-side"><div id="diagnostics-troubles" class="card"></div><div class="card"><h2 data-i18n="readinessTitle"></h2><div id="readiness"></div></div></div></div>
+        <div class="dash-row"><div id="diagnostics-delays" class="card"></div><div id="diagnostics-troubles" class="card"></div></div>
+        <div class="dash-row"><div id="diagnostics-calls" class="card"></div><div id="diagnostics-links" class="card"></div></div>
+        <details class="card"><summary data-i18n="readinessTitle"></summary><div id="readiness"></div></details>
         <details class="card" id="connection"><summary data-i18n="lineScenario"></summary><p class="muted" data-i18n="lineScenarioHelp"></p><div id="telephony-supervision"></div></details>
         <details class="card"><summary data-i18n="loopbackTitle"></summary><p class="muted" data-i18n="loopbackHelp"></p><input type="file" id="loopback-audio" accept="audio/wav"><div id="loopback-result"></div><div class="actions"><button id="loopback-record" data-i18n="loopbackRecord"></button><button id="loopback-run" class="primary" data-i18n="loopbackRun"></button></div></details>
       </section>

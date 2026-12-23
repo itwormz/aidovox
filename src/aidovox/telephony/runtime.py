@@ -1101,6 +1101,7 @@ class CallRuntime:
             record = {
                 "session": session_id,
                 "timestamp": time.time(),
+                "first_pcm_at": time.time() - (self.clock() - first),
                 **self.metric_context,
                 **metrics,
             }
@@ -1507,10 +1508,12 @@ class RuntimeRegistry:
     def active_keys(self) -> list[str]:
         return list(self._runtimes)
 
-    def metrics(self) -> dict:
+    def metrics(self, since: float = 0) -> dict:
+        """Calls in progress and the turns recorded after ``since``, newest first."""
         return {
+            "now": time.time(),
             "calls": [{"key": key, **runtime.status()} for key, runtime in self._runtimes.items()],
-            "turns": list(reversed(self._recent_metrics)),
+            "turns": [r for r in reversed(self._recent_metrics) if r["timestamp"] > since],
         }
 
     def control(self, key: str, action: str, text: str = "") -> bool:

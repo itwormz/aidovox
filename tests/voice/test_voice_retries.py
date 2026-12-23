@@ -42,7 +42,7 @@ def test_call_repeats_a_request_after_a_passing_failure(voice, error):
     request, remaining = scripted(error, error, "text")
     assert next(voice.for_calls()._attempts("llm_failed", request)) == "text"
     assert not remaining
-    assert troubles(voice.db, 0)["repeats"] == 2
+    assert len(troubles(voice.db, 0)["repeats"]) == 2
 
 
 def test_only_calls_repeat_requests(voice):
