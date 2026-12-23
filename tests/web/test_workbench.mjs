@@ -962,7 +962,7 @@ test("the conversation reads like a messenger with sides, events and translation
   ]);
 });
 
-test("a finished call shows its outcome in the chat and as a result card", () => {
+test("a finished call shows its outcome in the chat and as facts", () => {
   const ui = workbench();
   ui.execute("language = 'en'");
   const chat = ui.context.chatView([
@@ -973,15 +973,12 @@ test("a finished call shows its outcome in the chat and as a result card", () =>
     ["chat-bubble them chat-survey", ["Callee · satisfaction survey", "Please rate us from 1 to 5."]],
     ["chat-event chat-outcome", ["🏁 Outcome: Resolved"]],
   ]);
-  const card = ui.context.resultView({
+  const facts = ui.context.resultFacts({
     outcome: "callback_promised", end_reason: "hangup", seconds: 95,
     result: {case_number: "A-7", offers: ["10% off", "free month"], confirmed: true, custom_field: "x"},
   });
-  const [heading, ...lines] = card.children;
-  assert.equal(heading.children.at(-1).className, "badge warn");
-  assert.deepEqual(lines.map(line => line.children.map(part => part.textContent).join("")), [
-    "Ended by: other side", "Duration: 1:35", "Case number: A-7", "Offers: 10% off · free month",
-    "confirmed: ✓", "custom_field: x",
+  assert.deepEqual(Array.from(facts, pair => pair.join(": ")), [
+    "Case number: A-7", "Offers: 10% off · free month", "confirmed: ✓", "custom field: x", "Ended by: other side",
   ]);
   assert.equal(ui.context.outcomeText("something_new"), "something_new");
 });
@@ -997,8 +994,7 @@ test("operator alerts show in the chat and in the call result", () => {
     "chat-bubble them", "chat-bubble us", "chat-event", "chat-event chat-alert",
   ]);
   assert.equal(chat.children.at(-1).children[0].textContent, "⚠ They ask for a code, password or PIN");
-  const card = ui.context.resultView({outcome: "holder_required", end_reason: "assistant", alerts: ["code", "holder", "code"]});
-  const lines = card.children.slice(1).map(line => line.children.map(part => part.textContent).join(""));
+  const lines = ui.context.resultFacts({outcome: "holder_required", end_reason: "assistant", alerts: ["code", "holder", "code"]}).map(pair => pair.join(": "));
   assert.ok(lines.includes("Alerts: They ask for a code, password or PIN · They want the account holder"));
   assert.equal(ui.context.alertText("new_kind"), "new_kind");
 });

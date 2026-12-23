@@ -235,6 +235,21 @@ window.Balances = (() => {
     }
   }
 
+  // The home page: one figure per account that reports it.
+  async function summary() {
+    try {
+      const { balances } = await api("/api/balances");
+      return balances
+        .filter((source) => source.amounts.length)
+        .map((source) => {
+          const lowest = source.amounts.reduce((a, b) => (b.remaining < a.remaining ? b : a));
+          return { title: source.title, low: source.low, text: amount(lowest.remaining, source.unit) };
+        });
+    } catch {
+      return [];
+    }
+  }
+
   // One line for the call confirmation; never delays the call for long.
   async function warning() {
     const timeout = new Promise((resolve) => setTimeout(resolve, 3000, null));
@@ -247,5 +262,5 @@ window.Balances = (() => {
     );
   }
 
-  return { render, clear, warning, draw, describe };
+  return { render, clear, summary, warning, draw, describe };
 })();

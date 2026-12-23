@@ -22,6 +22,7 @@ from aidovox.tasks.cases import (
     apply_case,
     get_case,
     list_cases,
+    with_case,
 )
 from aidovox.tasks.schema import TaskDocument
 from aidovox.tasks.transfer import ScenarioImportError, export_scenario, import_scenario
@@ -145,9 +146,10 @@ def build_api_router() -> APIRouter:
     @router.get("/tasks")
     async def tasks(request: Request, p: Annotated[Principal, Depends(access("tasks:read"))]):
         return [
-            dict(row)
+            with_case(dict(row))
             for row in request.app.state.database.connection.execute(
                 """SELECT t.id, t.title, t.status, t.current_revision,
+                json_extract(r.document,'$.metadata.tags') AS tags,
                 json_extract(r.document,'$.target.organization') AS recipient,
                 json_extract(r.document,'$.target.phone_number') AS phone,
                 json_extract(r.document,'$.schedule.not_before') AS scheduled,

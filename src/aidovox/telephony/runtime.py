@@ -536,6 +536,7 @@ class CallRuntime:
         self.result: dict[str, object] = {}
         # Operator alerts in order; ``alert`` is the latest with its note and call time.
         self.alerts: list[str] = []
+        self._pauses: list[int] = []  # ms before each reply
         self.alert: dict[str, object] | None = None
         # Live supervision: listeners get tagged 20 ms frames, 0 = other side, 1 = our side.
         self.listeners: set[asyncio.Queue[bytes | None]] = set()
@@ -968,6 +969,8 @@ class CallRuntime:
             "alerts": list(self.alerts),
             "seconds": int(ended - self._started) if self._started is not None else 0,
             "turns": sum(turn.get("role") == "user" for turn in self.turns),
+            "language": self.language,
+            "pause_ms": round(sum(self._pauses) / len(self._pauses)) if self._pauses else None,
         }
 
     def _speech_ms(self, pcm_8k: bytes) -> float:
@@ -1094,6 +1097,7 @@ class CallRuntime:
         if session_id is not None and metrics is not None:
             first, started = metrics.pop("first_pcm"), metrics.pop("started")
             metrics["segment_to_first_pcm_ms"] = round((first - started) * 1000)
+            self._pauses.append(metrics["segment_to_first_pcm_ms"])
             record = {
                 "session": session_id,
                 "timestamp": time.time(),

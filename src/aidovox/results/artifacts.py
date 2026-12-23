@@ -173,6 +173,13 @@ class ArtifactManager:
     def _remove(self, row) -> None:
         with self.db.transaction() as connection:
             connection.execute("DELETE FROM artifacts WHERE id = ?", (row["id"],))
+            key = row["session_id"] or row["id"]
+            # The name a call was given goes with its last file.
+            connection.execute(
+                "DELETE FROM call_titles WHERE account_id = ? AND call_key = ? AND NOT EXISTS "
+                "(SELECT 1 FROM artifacts WHERE account_id = ? AND session_id = ?)",
+                (row["account_id"], key, row["account_id"], key),
+            )
         path = self.artifact_dir / row["relative_path"]
         if path.is_file():
             path.unlink()

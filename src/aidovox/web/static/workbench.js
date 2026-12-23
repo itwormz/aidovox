@@ -88,7 +88,7 @@ const messages = {
     result: "Результат прогона", resultHelp: "Это отчёт о проверенных ветках. Он не доказывает достижение цели настоящего звонка. У каждого важного значения есть собственный статус и ссылки на доказательства, если они собраны.",
     backTasks: "К сценариям", open: "Открыть", noTasks: "Сценариев пока нет.", taskRevision: "версия", taskConfirmed: "Готов к звонку", taskDraft: "Черновик", taskNoTarget: "Получатель не указан", noRuns: "История пока пуста.",
     realCallTranscript: "Расшифровка звонка", transcriptCallee: "Собеседник", transcriptAgent: "AidoVox", keypadPressed: "Нажаты кнопки", keypad: "Кнопки телефона", agentNote: "Заметка помощника", transcriptOperator: "Вы (оператор)", microphone_denied: "Браузер не дал доступ к микрофону.", microphone_unavailable: "Микрофон недоступен в этом браузере.", microphone_not_connected: "Связь с прослушиванием звонка прервалась. Попробуйте ещё раз.", microphone_busy: "Звонок уже ведёт другой оператор.", dtmf_failed: "Не все кнопки дошли до линии.", lineIvr: "автоответчик", lineHold: "ожидание на линии", lineSurvey: "опрос о качестве",
-    callResult: "Итог звонка", callOutcome: "Исход", endReason: "Как завершился", callLength: "Длительность",
+    callOutcome: "Исход", endReason: "Как завершился",
     outcome_resolved: "Решено", outcome_partially_resolved: "Решено частично", outcome_not_resolved: "Не решено",
     outcome_callback_promised: "Обещали перезвонить", outcome_channel_required: "Нужен другой канал",
     outcome_holder_required: "Нужен владелец договора", outcome_ai_refused: "Отказались говорить с ИИ",
@@ -275,7 +275,7 @@ const messages = {
     result: "Simulation result", resultHelp: "This reports tested branches, not success in a real call. Each important value has its own status and links to evidence when collected.",
     backTasks: "Back to scenarios", open: "Open", noTasks: "No scenarios yet.", taskRevision: "revision", taskConfirmed: "Ready to call", taskDraft: "Draft", taskNoTarget: "No recipient yet", noRuns: "No calls or simulations yet.",
     realCallTranscript: "Call transcript", transcriptCallee: "Callee", transcriptAgent: "AidoVox", keypadPressed: "Pressed keys", keypad: "Phone keypad", agentNote: "Assistant note", transcriptOperator: "You (operator)", microphone_denied: "The browser denied microphone access.", microphone_unavailable: "No microphone is available in this browser.", microphone_not_connected: "The live call connection dropped. Try again.", microphone_busy: "Another operator is already speaking in this call.", dtmf_failed: "Not all keys reached the line.", lineIvr: "automated menu", lineHold: "on hold", lineSurvey: "satisfaction survey",
-    callResult: "Call result", callOutcome: "Outcome", endReason: "Ended by", callLength: "Duration",
+    callOutcome: "Outcome", endReason: "Ended by",
     outcome_resolved: "Resolved", outcome_partially_resolved: "Partly resolved", outcome_not_resolved: "Not resolved",
     outcome_callback_promised: "Callback promised", outcome_channel_required: "Another channel required",
     outcome_holder_required: "Account holder required", outcome_ai_refused: "Refused to talk to AI",
@@ -465,7 +465,7 @@ async function refreshSession() {
 
 const ROUTE_FOR_VIEW = {
   "task-list": "tasks", editor: "tasks", "preflight-panel": "tasks", "call-panel": "tasks",
-  "result-panel": "tasks", "history-panel": "history", "library-panel": "library",
+  "result-panel": "tasks", "history-panel": "history", "record-panel": "history", "library-panel": "library",
   "models-panel": "models", "status-panel": "status", "voices-panel": "voices", "telephony-panel": "telephony",
 };
 
@@ -487,6 +487,7 @@ function routeHash(view) {
   if (view === "editor") return task?.id ? "#task-" + task.id : "#tasks";
   if (view === "preflight-panel") return snapshot?.id ? "#preflight-" + snapshot.id : null;
   if (view === "call-panel") return call?.id ? "#run-" + call.id : null;
+  if (view === "record-panel") return "#call-" + window.Calls.current;
   const route = window.Workspace?.routeName?.(view) || HASH_FOR_VIEW[view];
   return route ? "#" + route : null;
 }
@@ -503,9 +504,10 @@ async function restoreRoute(hash) {
   if (name === "library" && ["fields", "groups", "people"].includes(id)) { await Library.open(id); return true; }
   if (name === "preflight" && id) { await openPreflight(id); return true; }
   if (name === "task" && id) { task = await api(`/api/tasks/${encodeURIComponent(id)}`); editTask(); return true; }
+  if (name === "call" && id) return administrator && window.Calls.open(id);
   if (name === "run" && id) { await openCall(id); return true; }
   if (id) return false;
-  if (name === "calls") { await window.Workspace?.home(); return true; }
+  if (name === "calls") { await loadHistory(); return true; }
   if (name === "tasks") { await loadTasks(); return true; }
   if (name === "history") { await loadHistory(); return true; }
   if (name === "models") { await loadModels(); return true; }
@@ -544,7 +546,7 @@ async function showLogin() {
   evidenceDraft = null; evidenceRequest = null; $("evidence-quote").value = "";
   for (const id of ["verification-list", "result-verification", "evidence-field", "evidence-event"]) $(id).replaceChildren();
   for (const id of ["document", "coaching", "callee", "amount"]) $(id).value = "";
-  for (const id of ["tasks", "history", "call-transcript", "preflight-fields", "preflight-details", "approval-text", "task-title", "transcript", "result", "result-summary", "result-events", "issues", "field-ref", "action-ref"]) $(id).replaceChildren();
+  for (const id of ["tasks", "history", "preflight-fields", "preflight-details", "approval-text", "task-title", "transcript", "result", "result-summary", "result-events", "issues", "field-ref", "action-ref"]) $(id).replaceChildren();
   $("auth-form").reset(); $("confirm-check").checked = false;
   $("workspace").hidden = true; $("logout").hidden = $("account-menu").hidden = true; $("account-menu").open = false; $("username").textContent = "";
   const status = await api("/auth/bootstrap/status");
@@ -623,7 +625,6 @@ async function loadTasks() {
     if (version !== editVersion) return;
     task = next; editTask();
   }));
-  loadReadiness().catch(() => {});
   show("task-list");
 }
 
@@ -1089,26 +1090,16 @@ const OUTCOME_TONES = {
   dropped: "bad", no_connection: "bad", service_failure: "bad",
 };
 
-// What a finished call achieved: outcome, how it ended and the values it reported.
-function resultView(summary) {
-  const box = document.createElement("section");
-  box.className = "call-result";
-  const heading = document.createElement("h3");
-  heading.textContent = t("callResult");
-  const badge = document.createElement("span");
-  badge.className = `badge ${OUTCOME_TONES[summary.outcome] || ""}`.trim();
-  badge.textContent = outcomeText(summary.outcome);
-  heading.append(badge);
-  box.append(heading);
-  const reason = t(`end_${summary.end_reason}`);
-  if (summary.end_reason) summaryLine(box, t("endReason"), reason === `end_${summary.end_reason}` ? summary.end_reason : reason);
-  if (summary.seconds) summaryLine(box, t("callLength"), `${Math.floor(summary.seconds / 60)}:${String(summary.seconds % 60).padStart(2, "0")}`);
-  if (summary.alerts?.length) summaryLine(box, t("callAlerts"), [...new Set(summary.alerts)].map(alertText));
-  for (const [key, value] of Object.entries(summary.result || {})) {
-    const label = t(`result_${key}`);
-    summaryLine(box, label === `result_${key}` ? key : label, typeof value === "boolean" ? (value ? "✓" : "✗") : value);
-  }
-  return box;
+// What a finished call reported, as [label, value] pairs.
+function resultFacts(summary) {
+  const named = (prefix, code) => { const text = t(prefix + code); return text === prefix + code ? String(code).replaceAll("_", " ") : text; };
+  const pairs = Object.entries(summary.result || {}).map(([key, value]) => [
+    named("result_", key),
+    typeof value === "boolean" ? (value ? "✓" : "✗") : Array.isArray(value) ? value.join(" · ") : String(value),
+  ]);
+  if (summary.alerts?.length) pairs.push([t("callAlerts"), [...new Set(summary.alerts)].map(alertText).join(" · ")]);
+  if (summary.end_reason) pairs.push([t("endReason"), named("end_", summary.end_reason)]);
+  return pairs;
 }
 
 // A repeat is a new review of the task; the user still places the call.
@@ -1620,6 +1611,7 @@ function renderStatusPipeline(report) {
 }
 
 async function loadStatus() {
+  loadReadiness().catch(() => {});
   const context = statusWindow;
   const report = await api(`/api/voice/status?context=${encodeURIComponent(context)}`);
   $("status-context").textContent = `${t("statusContextLabel")}: ${t("statusContext_" + report.context)}`;
@@ -2560,48 +2552,7 @@ if (typeof document.addEventListener === "function") {
     });
   });
 }
-async function openCallTranscript(id,item) {
-  const account = currentAccount;
-  const turns = !id ? [] : await api(`/api/calls/runtime/history/${encodeURIComponent(id)}`);
-  if (account !== currentAccount || $("history-panel").hidden) return;
-  const heading = document.createElement("h2");
-  heading.textContent = t("realCallTranscript");
-  const list = chatView(turns);
-  const remove = document.createElement("button");
-  remove.textContent = t("deleteTranscript");
-  remove.onclick = () => run(async () => {
-    if (!(await askConfirm(t("confirmDeleteTranscript"), { ok: t("deleteTranscript"), danger: true }))) return;
-    await api(`/api/artifacts/${encodeURIComponent(id)}`, undefined, "DELETE");
-    await loadHistory();
-  }, remove);
-  $("call-transcript").replaceChildren();
-  if (item?.outcome) $("call-transcript").append(resultView(item.outcome));
-  if (item?.retry) $("call-transcript").append(retryView(item.retry));
-  window.Workspace?.audio(item);
-  if(id) $("call-transcript").append(heading,list,remove);
-  $("call-transcript").scrollIntoView?.({block:"start"});
-}
-
-async function loadHistory() {
-  const version = editVersion;
-  const account = currentAccount;
-  const [simulations, calls] = await Promise.all([
-    api("/api/simulations"), administrator?api("/api/calls/runtime/history"):[],
-  ]);
-  if (version !== editVersion || account !== currentAccount) return;
-  const history = $("history");
-  history.replaceChildren();
-  $("call-transcript").replaceChildren();
-  const items = [
-    ...simulations.map(item => ({at: item.started_at, label: t(item.state), open: () => openCall(item.id)})),
-    ...calls.map(item => ({at: item.created_at, label: [item.title,item.outcome&&outcomeText(item.outcome.outcome),item.audio?t("recorded"):item.transcript_id&&t("realCallTranscript")].filter(Boolean).join(" · "), open: () => openCallTranscript(item.transcript_id,item)})),
-  ].sort((a, b) => b.at - a.at);
-  for (const item of items) {
-    card(history, `${item.label} · ${new Date(item.at * 1000).toLocaleString(language)}`, item.open);
-  }
-  if (!items.length) history.textContent = t("noRuns");
-  show("history-panel");
-}
+async function loadHistory() { await window.Calls.history(); }
 
 document.querySelectorAll("[data-home]").forEach(logo => logo.addEventListener("click", () => {
   if (currentAccount) document.querySelector('#rail [data-route="home"]')?.click();

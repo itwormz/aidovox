@@ -529,6 +529,23 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         );
         """,
     ),
+    (
+        23,
+        """
+        CREATE TABLE call_titles (
+            account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            call_key TEXT NOT NULL,
+            title TEXT NOT NULL,
+            PRIMARY KEY (account_id, call_key)
+        );
+        CREATE TABLE transcript_translations (
+            artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+            language TEXT NOT NULL,
+            lines TEXT NOT NULL,
+            PRIMARY KEY (artifact_id, language)
+        );
+        """,
+    ),
 )
 
 

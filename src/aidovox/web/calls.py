@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -17,18 +18,21 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth import AuthService, Principal, get_auth_service, get_web_administrator
 from ..calls.dialogue import TaskDialogue
 from ..calls.prompts import DEFAULTS, Prompts, load_prompts
-from ..calls.voice_runtime import LANGUAGE_NAMES, transcript_language
+from ..calls.voice_runtime import LANGUAGE_NAMES, transcript_language, translate_line
+from ..tasks.cases import with_case
 from ..tasks.schema import TaskDocument
 from ..tasks.store import TaskConflictError, TaskNotFoundError, TaskValidationError
 from ..telephony.runtime import DTMF_KEYS, KeypadError
 
 # One second of 8 kHz PCM16 per microphone message is plenty.
 MAX_MICROPHONE_CHUNK = 16_000
+# Lines of a saved conversation translated at the same time.
+TRANSLATION_WORKERS = 4
 
 
 class ControlBody(BaseModel):
@@ -45,6 +49,41 @@ class SnapshotBody(BaseModel):
 
     snapshot_id: str | None = None
     recording_consent: bool = False
+
+
+class TitleBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(max_length=200)
+
+
+class TranslationBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    language: Literal["ru", "en", "es", "uk"]
+
+
+def read_turns(request: Request, principal: Principal, artifact_id: str) -> list[dict]:
+    return json.loads(
+        request.app.state.artifacts.read(principal.account_id, artifact_id, kind="call_transcript")
+    )
+
+
+def saved_lines(request: Request, artifact_id: str, language: str) -> list[str] | None:
+    row = request.app.state.database.connection.execute(
+        "SELECT lines FROM transcript_translations WHERE artifact_id = ? AND language = ?",
+        (artifact_id, language),
+    ).fetchone()
+    return json.loads(row["lines"]) if row else None
+
+
+def translated(turns: list[dict], lines: list[str] | None, language: str) -> list[dict]:
+    if lines is None:
+        return turns
+    return [
+        {**turn, "translation": {"language": language, "text": line}} if line else turn
+        for turn, line in zip(turns, lines, strict=True)
+    ]
 
 
 def build_calls_router() -> APIRouter:
@@ -107,23 +146,43 @@ def build_calls_router() -> APIRouter:
         principal: Annotated[Principal, Depends(get_web_administrator)],
     ) -> list[dict]:
         artifacts = request.app.state.artifacts
+        connection = request.app.state.database.connection
         grouped = {}
-        titles = {
-            r["id"]: r["title"]
-            for r in request.app.state.database.connection.execute(
-                "SELECT id,title FROM call_tasks WHERE account_id=?", (principal.account_id,)
+        tasks = {
+            r["id"]: with_case(dict(r))
+            for r in connection.execute(
+                "SELECT t.id, t.title, "
+                "json_extract(r.document, '$.target.organization') AS recipient, "
+                "json_extract(r.document, '$.target.phone_number') AS phone, "
+                "json_extract(r.document, '$.metadata.tags') AS tags "
+                "FROM call_tasks t JOIN task_revisions r "
+                "ON r.task_id = t.id AND r.revision = t.current_revision WHERE t.account_id = ?",
+                (principal.account_id,),
             )
         }
+        names = dict(
+            connection.execute(
+                "SELECT call_key, title FROM call_titles WHERE account_id = ?",
+                (principal.account_id,),
+            ).fetchall()
+        )
         for item in artifacts.list(principal.account_id):
             if item["kind"] not in ("call_audio", "call_transcript", "call_result") or (
                 item["expires_at"] is not None and item["expires_at"] <= artifacts.clock()
             ):
                 continue
+            key = item["session_id"] or item["id"]
+            task = tasks.get(item["task_id"], {})
             group = grouped.setdefault(
-                item["session_id"] or item["id"],
+                key,
                 {
                     **item,
-                    "title": titles.get(item["task_id"]),
+                    "key": key,
+                    "title": names.get(key) or task.get("title"),
+                    "scenario": task.get("title"),
+                    "recipient": task.get("recipient"),
+                    "phone": task.get("phone"),
+                    "case": task.get("case"),
                     "audio": None,
                     "transcript_id": None,
                     "outcome": None,
@@ -183,12 +242,78 @@ def build_calls_router() -> APIRouter:
         artifact_id: str,
         request: Request,
         principal: Annotated[Principal, Depends(get_web_administrator)],
+        language: str = "",
     ) -> list[dict]:
-        return json.loads(
-            request.app.state.artifacts.read(
-                principal.account_id, artifact_id, kind="call_transcript"
-            )
-        )
+        turns = read_turns(request, principal, artifact_id)
+        return translated(turns, saved_lines(request, artifact_id, language), language)
+
+    @router.post("/history/{artifact_id}/translation")
+    async def translate_transcript(
+        artifact_id: str,
+        body: TranslationBody,
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+        auth: Annotated[AuthService, Depends(get_auth_service)],
+        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> list[dict]:
+        """Translate a saved conversation once; later requests read the saved lines."""
+        auth.require_csrf(principal, csrf_token)
+        turns = read_turns(request, principal, artifact_id)
+        lines = saved_lines(request, artifact_id, body.language)
+        if lines is None:
+            state = request.app.state
+            prompts = load_prompts(state.database, principal.account_id)
+
+            def work(turn: dict) -> str:
+                text = turn.get("text") or ""
+                if not text.strip():
+                    return ""
+                return translate_line(
+                    state.voice, principal.account_id, prompts, text, body.language
+                )
+
+            def work_all() -> list[str]:
+                with ThreadPoolExecutor(TRANSLATION_WORKERS) as pool:
+                    return list(pool.map(work, turns))
+
+            lines = await asyncio.to_thread(work_all)
+            read_turns(request, principal, artifact_id)  # deleted meanwhile: nothing to keep
+            with state.database.transaction() as connection:
+                connection.execute(
+                    "INSERT OR REPLACE INTO transcript_translations VALUES (?, ?, ?)",
+                    (artifact_id, body.language, json.dumps(lines, ensure_ascii=False)),
+                )
+        return translated(turns, lines, body.language)
+
+    @router.put("/history/{key}/title", status_code=204)
+    async def rename_call(
+        key: str,
+        body: TitleBody,
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+        auth: Annotated[AuthService, Depends(get_auth_service)],
+        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> None:
+        """Name a call in the history; an empty name brings the scenario's title back."""
+        auth.require_csrf(principal, csrf_token)
+        title = " ".join(body.title.split())
+        with request.app.state.database.transaction() as connection:
+            known = connection.execute(
+                "SELECT 1 FROM artifacts WHERE account_id = ? AND COALESCE(session_id, id) = ?",
+                (principal.account_id, key),
+            ).fetchone()
+            if known is None:
+                raise HTTPException(404, {"code": "call_not_found"})
+            if title:
+                connection.execute(
+                    "INSERT OR REPLACE INTO call_titles VALUES (?, ?, ?)",
+                    (principal.account_id, key, title),
+                )
+            else:
+                connection.execute(
+                    "DELETE FROM call_titles WHERE account_id = ? AND call_key = ?",
+                    (principal.account_id, key),
+                )
 
     @router.get("")
     async def active_calls(
