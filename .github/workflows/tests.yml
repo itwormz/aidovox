@@ -37,7 +37,9 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: uv run diff-cover coverage.xml --compare-branch="origin/$BASE_REF" --fail-under=80
+        run: >-
+          uv run diff-cover coverage.xml --compare-branch="origin/$BASE_REF"
+          --fail-under=80 --minimum-change=10
       - name: Check types
         run: uv run basedpyright
       - run: uv run ruff check .

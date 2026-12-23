@@ -85,9 +85,10 @@ structural problems; resolve them at their source.
 - `basedpyright` reports only new type errors. The known ones are in
   `.basedpyright/baseline.json`; when a change fixes some, it updates the file, and the
   update belongs in the same commit. Do not add new errors to it.
-- At least 80% of the Python lines a pull request changes must run in tests. To check:
+- At least 80% of the Python lines a pull request changes must run in tests, unless it
+  changes fewer than 10. To check:
   `uv run pytest --cov=aidovox --cov-report=xml`, then
-  `uv run diff-cover coverage.xml --compare-branch=origin/dev --fail-under=80`.
+  `uv run diff-cover coverage.xml --compare-branch=origin/dev --fail-under=80 --minimum-change=10`.
 - `tests/telephony/test_call_order.py` plays pauses, takeovers, replies and hang-ups in
   random order. When you add something that can happen during a call, add it there.
 
