@@ -219,14 +219,14 @@ class VoiceService:
             )
         return self.get_profile(account_id, component)
 
-    def transcribe(self, account_id: str, audio: bytes) -> str:
-        return self._transcribe(account_id, audio, detect_language=False)[0]
+    def transcribe(self, account_id: str, audio: bytes, language: str = "") -> str:
+        return self._transcribe(account_id, audio, detect_language=False, language=language)[0]
 
     def transcribe_with_language(self, account_id: str, audio: bytes) -> tuple[str, str | None]:
         return self._transcribe(account_id, audio, detect_language=True)
 
     def _transcribe(
-        self, account_id: str, audio: bytes, *, detect_language: bool
+        self, account_id: str, audio: bytes, *, detect_language: bool, language: str = ""
     ) -> tuple[str, str | None]:
         row = self._row(account_id, "stt")
         if row is None or row["state"] != "active":
@@ -238,7 +238,7 @@ class VoiceService:
         try:
             if detect_language and hasattr(adapter, "transcribe_with_language"):
                 return adapter.transcribe_with_language(audio)
-            return adapter.transcribe(audio), None
+            return adapter.transcribe(audio, language=language), None
         except VoiceError:
             raise
         except Exception as error:  # noqa: BLE001 - mapped to a safe code

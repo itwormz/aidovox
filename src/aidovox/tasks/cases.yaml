@@ -183,6 +183,99 @@ cases:
         output:
           fields: {price: "string|null", available: "boolean|null", available_from: "string|null", conditions: "string|null"}
 
+  - id: consultation
+    icon: wrench
+    title: {ru: "Консультация специалиста", en: "Ask a specialist for advice"}
+    summary:
+      ru: "Мастер, магазин, сервис: описать проблему, получить рекомендации, узнать цену и как приехать."
+      en: "Workshop, shop, service: describe a problem, get advice, the price and how to visit."
+    questions:
+      - key: item
+        fact: true
+        required: true
+        ask: {ru: "О чём консультация: вещь, модель, размер", en: "What it is about: item, model, size"}
+      - key: problem
+        fact: true
+        required: true
+        ask: {ru: "Что беспокоит: когда и как проявляется", en: "What is wrong: when and how it shows"}
+      - key: background
+        fact: true
+        ask: {ru: "Что уже делали и пробовали", en: "What has been done and tried"}
+      - key: person
+        fact: true
+        ask: {ru: "Что ещё могут спросить: ваши данные, опыт, как пользуетесь", en: "What else they may ask: about you, your experience, how you use it"}
+      - key: details
+        kind: lines
+        ask: {ru: "Что обязательно спросить — по строке", en: "What must be asked, one per line"}
+      - key: windows
+        required: true
+        ask: {ru: "Когда можете приехать?", en: "When can you visit?"}
+      - key: contact_details
+        fact: true
+        ask: {ru: "Имя и телефон для записи (назовёт, если спросят)", en: "Name and phone for the booking (said when asked)"}
+      - key: confirm
+        kind: choice
+        required: true
+        ask: {ru: "Можно ли сразу записать вас на визит?", en: "May the assistant book the visit right away?"}
+        options:
+          - value: within_windows
+            label: {ru: "Да, если время в моих окнах", en: "Yes, if it fits my times"}
+            ru: {add: {authority.allowed_actions: ["confirm_time_within_windows"]}}
+            en: {add: {authority.allowed_actions: ["confirm_time_within_windows"]}}
+          - value: ask_me
+            label: {ru: "Нет, только узнать варианты", en: "No, only collect the options"}
+            ru:
+              add:
+                authority.requires_approval: ["confirm_time"]
+                conversation.strategy: ["Не подтверждай время: запиши предложенные варианты и скажи, что перезвоним."]
+            en:
+              add:
+                authority.requires_approval: ["confirm_time"]
+                conversation.strategy: ["Do not confirm a time: note the offered options and say we will call back."]
+    document:
+      ru:
+        metadata: {title: "Консультация · {organization}"}
+        identity: {target_relationship: {value: "клиент"}}
+        objective:
+          primary: "Получить консультацию: {item}"
+          success_criteria: ["Получены рекомендации, что можно сделать", "Известно, когда приехать и нужна ли запись", "Названа хотя бы примерная цена"]
+          acceptable_outcomes: ["Рекомендации дадут только на месте, но известно, когда приехать", "Назван специалист или контакт, где уточнить"]
+        conversation:
+          strategy:
+            - "Если отвечает не специалист, попроси соединить с тем, кто занимается этим вопросом."
+            - "Сначала коротко опиши проблему, подробности добавляй по мере вопросов. Чего нет в фактах, того не знаешь — так и скажи."
+            - "Задавай по одному вопросу и не завершай разговор, пока не спросил всё из списка."
+            - "Подходящие дни для визита: {windows}."
+          required_questions: ["Что можно сделать в такой ситуации?", "Когда можно приехать на диагностику?", "Нужно ли записываться заранее?", "Сколько это будет стоить хотя бы примерно?", "По какому телефону или почте мастерской можно потом уточнить детали?", "{details}"]
+          ivr: {preferred_departments: ["мастерская", "сервис", "консультация"]}
+        authority:
+          allowed_actions: ["request_information"]
+          requires_approval: []
+          forbidden_actions: ["make_payment", "place_order"]
+        output:
+          fields: {recommendations: "list[string]", visit_times: "string|null", booking_required: "string|null", appointment_at: "string|null", price: "string|null", their_contact_for_questions: "string|null"}
+      en:
+        metadata: {title: "Advice · {organization}"}
+        identity: {target_relationship: {value: "client"}}
+        objective:
+          primary: "Get advice: {item}"
+          success_criteria: ["There are recommendations on what can be done", "It is known when to visit and whether to book", "At least a rough price is given"]
+          acceptable_outcomes: ["Advice is only given on site, but the visiting time is known", "A specialist or contact for details is named"]
+        conversation:
+          strategy:
+            - "If a non-specialist answers, ask to be connected to the person who handles this."
+            - "Describe the problem briefly first and add details as they ask. What is not in the facts you do not know: say so."
+            - "Ask one question at a time and do not end the call until everything on the list was asked."
+            - "Suitable days for a visit: {windows}."
+          required_questions: ["What can be done in this situation?", "When is a visit for a check possible?", "Is a booking needed?", "What does it cost, at least roughly?", "What is the workshop's own phone or email for later questions?", "{details}"]
+          ivr: {preferred_departments: ["workshop", "service", "advice"]}
+        authority:
+          allowed_actions: ["request_information"]
+          requires_approval: []
+          forbidden_actions: ["make_payment", "place_order"]
+        output:
+          fields: {recommendations: "list[string]", visit_times: "string|null", booking_required: "string|null", appointment_at: "string|null", price: "string|null", their_contact_for_questions: "string|null"}
+
   - id: order_status
     icon: package
     title: {ru: "Статус заказа или доставки", en: "Order or delivery status"}

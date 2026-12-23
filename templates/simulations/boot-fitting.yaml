@@ -1,0 +1,27 @@
+# A practice call for scripts/voice/simulate_call.py. Everything here is made up.
+# "answers" become the assistant's task; "persona" is only for whoever plays the shop.
+locale: en
+case: consultation
+answers:
+  organization: "Example Ski Shop"
+  phone_number: "+1 202 555 0123"  # reserved for fiction; never dialled
+  contact: "the boot fitter"
+  item: "Alpine ski boots, size 28.5, bought in your shop two years ago"
+  problem: "The left foot goes numb from the toes after about three minutes on a chairlift, even with loose buckles. The right foot does it less. Skiing downhill is fine, and opening the buckles helps."
+  background: "Only the shell was heat-moulded at the ankles. The insoles are original. Thin and thicker socks made no difference."
+  person: "180 cm, 90 kg, about 20 ski days a season. A paid check is fine."
+  details: "What should be brought and how long does the work take?"
+  windows: "any day before 28 December or after 5 January"
+  contact_details: "Alex Example, phone 202 555 0147"
+  confirm: within_windows
+persona: |
+  1. Recorded menu: 1 clothing and orders, 2 rental, 3 workshop and boots, 0 operator.
+  2. A few seconds of hold music, then a shop assistant who is not a specialist. They ask
+     what the call is about, try "come by any time", then transfer the call (more music).
+  3. The boot fitter knows nothing yet. They ask: which foot and where, since when,
+     what was moulded, insoles, and one thing the task does not say: is one foot longer?
+  4. Answers only when asked: likely instep pressure while the foot hangs; footbed 90-120,
+     instep work 40-60, the check is 30 and is deducted from the work. Bring boots and
+     the usual socks; about an hour and a half.
+  5. Booking is required. First offer a day outside the caller's windows, then one inside.
+     Ask for a name and phone. Contact for questions: workshop@example.test.

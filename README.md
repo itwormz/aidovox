@@ -289,9 +289,9 @@ Text simulation never dials.
   opening the call. Alerts appear in the conversation and in the call result.
 - 📝 **Templates.** Menu, hold, common situations, outcome, survey and translation rules are in
   **Settings → Assistant → Templates and response format**.
-- ⏱️ **Limits.** A conversation lasts no longer than the smaller of two values:
-  the scenario's and the server's (300 seconds by default). Scenario money
-  limits do not stop billing, so set limits with your providers.
+- ⏱️ **Limits.** Each scenario sets its own **Maximum call duration** in the editor,
+  30 minutes in a new one, waiting on hold included. Scenario money limits do not
+  stop billing, so set limits with your providers.
 - 🎧 **Recordings.** **Settings → Storage** sets separate rules for audio and
   transcripts; both are kept for seven days by default. Audio is recorded only
   if you confirmed the other party's consent when applying the scenario.

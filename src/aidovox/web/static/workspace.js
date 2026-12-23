@@ -417,7 +417,7 @@ window.Workspace = (() => {
     d.runtime.telephony_profile = phoneLines.find((l) => l.default)?.id || "default";
     for (const money of [d.safety.max_call_cost, d.safety.max_task_total_cost, d.authority.monetary_limit])
       Object.assign(money, { amount: 0, currency: "XXX" });
-    d.safety.max_call_duration_seconds = 300;
+    d.safety.max_call_duration_seconds = 1800;
     d.written_followup = { mode: "disabled", channels: [], request: [], capture_promised_timeframe: false };
     d.output = { summary_language: language, fields: { status: "string" } };
     return d;
@@ -1002,10 +1002,10 @@ window.Workspace = (() => {
         doc.target.organization + " · " + number,
         tr("Откуда · ", "From · ") + lineName(line),
         tr("До ", "Up to ") +
-          Math.min(doc.safety.max_call_duration_seconds, 300) +
+          Math.round(doc.safety.max_call_duration_seconds / 6) / 10 +
           tr(
-            " с. Тарифы и денежные ограничения задаёт провайдер.",
-            " s. Provider rates and spending limits apply.",
+            " мин. Тарифы и денежные ограничения задаёт провайдер.",
+            " min. Provider rates and spending limits apply.",
           ),
       ].join("\n");
       if (snapshot?.id !== id || dirty) return;

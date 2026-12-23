@@ -147,3 +147,31 @@ def test_survey_rule_follows_the_scenario():
     # Documents saved before the survey setting existed decline by default.
     del raw["conversation"]["survey"]
     assert TaskDocument.model_validate(raw).conversation.survey.mode == "decline"
+
+
+def test_a_wrapped_reply_object_is_understood_and_broken_json_is_never_spoken():
+    from aidovox.calls.voice_runtime import parse_decision
+
+    wrapped = 'I press 3.\n```json\n{"text": "", "dtmf": "3"}\n```'
+    assert parse_decision(wrapped) == {"text": "", "dtmf": "3"}
+    assert parse_decision('{"text": "Hello"}') == {"text": "Hello"}
+    assert parse_decision("Good afternoon, I call about the boots.") is None
+    assert parse_decision('```json\n{"text": "Hel') == {"text": "Hel"}
+    assert parse_decision('{"line": "person", ') == {"text": ""}
+
+
+def test_model_history_keeps_the_reply_format():
+    from aidovox.calls.voice_runtime import own_reply, parse_decision
+
+    # Models copy the shape of their earlier turns, so these must parse as replies too.
+    assert parse_decision(own_reply("Hello")) == {"text": "Hello", "end_call": False}
+    assert parse_decision(own_reply("", "3"))["dtmf"] == "3"
+
+
+def test_the_model_is_told_the_date():
+    from datetime import datetime
+
+    from aidovox.calls.voice_runtime import VoiceCallRuntime
+
+    prompt = VoiceCallRuntime(None, "account")._instructions("Spanish")
+    assert f"Today is {datetime.now():%A, %Y-%m-%d}" in prompt

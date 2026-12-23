@@ -64,6 +64,8 @@ OPERATOR_NOTE_SECONDS = 15
 # How long a keypad press may take: a base plus some time per digit.
 KEYPAD_SECONDS = 10
 KEYPAD_DIGIT_SECONDS = 1
+# The final report must not keep the line busy for long.
+REPORT_SECONDS = 15
 # Speech in progress is transcribed again after this much new audio.
 PARTIAL_STEP_MS = 1200
 
@@ -74,8 +76,10 @@ def _rms(samples: array) -> float:
     return math.sqrt(sum(sample * sample for sample in samples) / len(samples))
 
 
+# Speech buffered before playback starts, against gaps in the synthesis stream.
+SPEECH_BUFFER_FRAMES = 15
 # Hold music: speech has quiet gaps between syllables and words, music hardly any.
-MUSIC_MIN_MS = 1500
+MUSIC_MIN_MS = 5000  # shorter sounds may be "Hello, workshop, George speaking"
 MUSIC_QUIET_SHARE = 0.12
 # A music-like sound on hold is still transcribed this often, to catch announcements.
 MUSIC_CHECK_SECONDS = 60.0
@@ -339,7 +343,7 @@ class CallRuntime:
         greeting: str | None = None,
         sample_rate: int = SAMPLE_RATE,
         tts_rate: int = DEFAULT_TTS_RATE,
-        max_seconds: float = 300.0,
+        max_seconds: float = 1800.0,
         clock: Callable[[], float] = time.monotonic,
         on_turn: Callable[[dict[str, str]], None] | None = None,
         barge_in: bool = False,
@@ -356,6 +360,7 @@ class CallRuntime:
         max_hold_seconds: float = 0,
         hold_alert_seconds: float = 0,
         remember: Callable[[str, str], None] | None = None,
+        report: Callable[[], tuple[str, dict[str, object]]] | None = None,
     ):
         self.transcribe = transcribe
         self.reply = reply
@@ -422,6 +427,7 @@ class CallRuntime:
         # those lines in the dialogue so the assistant can continue afterwards.
         self.takeover = False
         self.remember = remember
+        self._report = report
         self._operator_segmenter = SpeechSegmenter(rate=sample_rate)
         self._operator_carry = b""
         self._operator_notes: list[threading.Thread] = []
@@ -804,6 +810,19 @@ class CallRuntime:
             "profiles": self.metric_context.get("profiles", {}),
         }
 
+    def complete_report(self) -> None:
+        """Ask for the outcome and result a finished conversation lacks. Blocking."""
+        talked = any(turn["role"] == "agent" and turn["text"] for turn in self.turns)
+        if self._report is None or not talked or (self.outcome and self.result):
+            return
+        try:
+            outcome, result = self._report()
+        except Exception as error:  # noqa: BLE001 - the transcript is still saved
+            logger.warning("Could not get the call report: %s", type(error).__name__)
+            return
+        self.outcome = self.outcome or outcome
+        self.result = {**result, **self.result}
+
     def summary(self) -> dict[str, object]:
         """The call's outcome; a call that ends without one gets the runtime's reason."""
         reason = self.end_reason or "hangup"
@@ -872,19 +891,24 @@ class CallRuntime:
     ) -> bytes | None:
         """Return exactly one 20 ms frame (real-time pacing) or ``None``.
 
-        A finished turn's metrics go to ``report`` along with its first frame.
+        A turn's metrics go to ``report`` once it is playing and fully synthesized.
         """
         with self._lock:
-            if not self._outgoing:
-                if self._ending:
-                    self.finished = True
-                return None
-            self._echo_until = self.clock() + 0.2
-            frame = self._outgoing.popleft()
-            metrics, self._pending_metrics = self._pending_metrics, None
+            frame = self._outgoing.popleft() if self._outgoing else None
+            metrics = self._pending_metrics
+            if frame is not None:
+                self._echo_until = self.clock() + 0.2
+                if metrics is not None:
+                    metrics.setdefault("first_pcm", self.clock())
+            elif self._ending:
+                self.finished = True
+            if metrics is not None and {"first_pcm", "reply_audio_ms"} <= metrics.keys():
+                self._pending_metrics = None
+            else:
+                metrics = None  # speech is still being synthesized
         if session_id is not None and metrics is not None:
-            started = metrics.pop("started")
-            metrics["segment_to_first_pcm_ms"] = round((self.clock() - started) * 1000)
+            first, started = metrics.pop("first_pcm"), metrics.pop("started")
+            metrics["segment_to_first_pcm_ms"] = round((first - started) * 1000)
             record = {
                 "session": session_id,
                 "timestamp": time.time(),
@@ -952,6 +976,10 @@ class CallRuntime:
             if spoken.line in LINE_KINDS:
                 user["line"] = spoken.line
                 self.set_line(spoken.line)
+            elif answer and self.line == "hold":
+                # The assistant talks to someone, so the hold is over even if the model did
+                # not say so; otherwise their speech would be skipped as hold music.
+                self.set_line("person")
             if spoken.result:
                 self.result.update(spoken.result)
             changed = outcome and outcome != self.outcome
@@ -1031,30 +1059,50 @@ class CallRuntime:
         epoch: int | None = None,
         end_call: bool = False,
     ) -> None:
+        """Queue the speech while it is still being synthesized, so it starts sooner."""
         synth_started = self.clock()
-        if self.synthesize_stream is not None:
-            samples = array("h")
-            for chunk in self.synthesize_stream(text):
-                samples.extend(chunk)
-        else:
-            samples = self.synthesize(text)
-        resampled = resample_pcm16(array("h", samples), self.tts_rate, self.sample_rate)
-        frames = pcm_frames(resampled, FRAME_SAMPLES)
-        with self._lock:
-            overtaken = self.takeover or self._overtaken(epoch)
-            if end_call and not overtaken:
-                # Decided together with queuing: a takeover never inherits this hang-up.
-                self._ending = True
-                self.end_reason = self.end_reason or "assistant"
-            if not self.paused and not self.finished and not overtaken:
-                self._outgoing.extend(frames)
-                if frames and metrics is not None:
-                    self._pending_metrics = {
-                        **metrics,
-                        "tts_buffer_ms": round((self.clock() - synth_started) * 1000),
-                        "reply_audio_ms": len(frames) * FRAME_MS,
-                        "output_rate_hz": self.sample_rate,
-                    }
+        stream = self.synthesize_stream
+        ratio, uneven = divmod(self.tts_rate, self.sample_rate)
+        block = 0 if uneven else FRAME_SAMPLES * ratio  # source samples of one line frame
+        record: dict | None = None
+        silenced = False  # paused meanwhile: never resume in the middle of a phrase
+        queued = 0
+        pending = array("h")
+
+        def queue(samples: array, last: bool) -> bool:
+            """Append audio; False once the operator took over or the call ended."""
+            nonlocal record, silenced, queued
+            line = resample_pcm16(samples, self.tts_rate, self.sample_rate)
+            frames = pcm_frames(line, FRAME_SAMPLES)
+            with self._lock:
+                if self.takeover or self._overtaken(epoch) or self.finished:
+                    return False
+                silenced = silenced or self.paused
+                if not silenced and frames:
+                    if record is None and metrics is not None:
+                        waited = round((self.clock() - synth_started) * 1000)
+                        record = {**metrics, "tts_buffer_ms": waited}
+                        record["output_rate_hz"] = self.sample_rate
+                        self._pending_metrics = record
+                    self._outgoing.extend(frames)
+                    queued += len(frames)
+                if last:
+                    if record is not None:
+                        record["reply_audio_ms"] = queued * FRAME_MS
+                    if end_call:
+                        # Decided with the last audio: a takeover never inherits this hang-up.
+                        self._ending = True
+                        self.end_reason = self.end_reason or "assistant"
+            return True
+
+        for chunk in stream(text) if stream is not None else (self.synthesize(text),):
+            pending.extend(chunk)
+            if block and len(pending) >= block * (1 if queued else SPEECH_BUFFER_FRAMES):
+                ready = len(pending) - len(pending) % block
+                if not queue(pending[:ready], last=False):
+                    return
+                del pending[:ready]
+        queue(pending, last=True)
 
 
 class KeypadError(RuntimeError):
@@ -1305,6 +1353,9 @@ class AudioSocketServer:
             sender_task.cancel()
             with suppress(asyncio.CancelledError):
                 await sender_task
+            writer.close()  # hang up first: the report may take a few seconds
+            with suppress(TimeoutError, asyncio.CancelledError):
+                await asyncio.wait_for(asyncio.to_thread(runtime.complete_report), REPORT_SECONDS)
             summary = runtime.summary()
             if self.registry is not None:
                 self.registry.drop(key, str(summary["outcome"]))
@@ -1315,8 +1366,5 @@ class AudioSocketServer:
                     runtime.on_finish(runtime.turns, summary)
                 except Exception:
                     logger.error("Could not save call artifacts")
-            try:
-                writer.close()
+            with suppress(ConnectionError, RuntimeError):
                 await writer.wait_closed()
-            except (ConnectionError, RuntimeError):
-                pass

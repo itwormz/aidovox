@@ -6,6 +6,34 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A call case for asking a specialist for advice: the problem, what was tried,
+  the questions to ask and whether a visit may be booked.
+- `scripts/voice/simulate_call.py`: practise a voiced call without a phone line by
+  typing what the other side says, with a made-up example scenario.
+
+### Changed
+
+- The scenario's maximum call duration is now the only limit, 30 minutes in a new
+  scenario. Longer values used to be cut to five minutes without notice.
+- Replies start playing while the rest is still being synthesized.
+- Speech recognition gets the language of the call, and models on OpenRouter are
+  asked not to reason before replying.
+- The assistant knows today's date and time in the scenario's time zone.
+- The default greeting says the assistant calls on behalf of a client.
+
+### Fixed
+
+- The assistant no longer reads its service JSON aloud when a model wraps or cuts it.
+- The model check no longer rejects models that send no text within one token.
+- Models keep the reply format through long calls, so the hang-up and the outcome
+  are not lost.
+- People who answer after a hold or a transfer are no longer skipped as hold music.
+- A call that ends without an outcome or a result gets them from the transcript
+  right after hanging up.
+- The assistant no longer says goodbye in the turn where a time is agreed.
+
 ## [0.0.3] - 2026-12-21
 
 ### Added

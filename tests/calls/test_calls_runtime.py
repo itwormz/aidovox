@@ -407,7 +407,8 @@ def test_recording_and_prompt_from_confirmed_scenario(calls):
     runtime = coordinator.factory(MediaSession())
     assert runtime.recording is not None
     assert runtime.reply("Hablemos en español.").text == "[скрыто]"
-    assert requests[0][0]["content"] == preview["prompt"]
+    # The real request adds only today's date to the previewed prompt.
+    assert requests[0][0]["content"].startswith(preview["prompt"] + "\nToday is ")
     app.state.runtime_registry.register("language", runtime)
     assert (
         client.post(

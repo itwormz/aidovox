@@ -226,7 +226,7 @@ BRIEF: tuple[dict[str, Any], ...] = (
                 "path": "safety.max_call_duration_seconds",
                 "ask": "Maximum call length?",
                 "required": False,
-                "default": 300,
+                "default": 1800,
             },
             {
                 "path": "safety.hangup_when",
@@ -430,7 +430,7 @@ def blank_document(
         doc["authority"]["monetary_limit"],
     ):
         money.update(amount=0, currency="XXX")
-    doc["safety"]["max_call_duration_seconds"] = 300
+    doc["safety"]["max_call_duration_seconds"] = 1800
     doc["written_followup"] = {
         "mode": "disabled",
         "channels": [],
