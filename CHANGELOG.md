@@ -19,9 +19,25 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - The call result records the language and the average pause before a reply.
 - The assistant's instructions come in Russian and English and follow the interface
   language, both on screen and in what the model receives.
+- Diagnostics tells what went wrong in a call in plain words: the assistant did not hear
+  or understand the other side, repeated itself, was slow, did not know an answer, needed
+  the operator, or a service failed. Pressing a problem shows its place in the
+  conversation. Only the kind and the place are stored, never the words. Calls made
+  before this version have no such list.
+- Diagnostics charts the delay of each reply by recognition, model and voice, and the
+  problems of the week by day; pressing a problem lists the calls that had it.
+- The call shown in diagnostics is found by its name, recipient or date.
+- During a call diagnostics shows who is speaking, what the assistant is doing, the
+  sound of the last minute and the conversation; you can listen, give a hint, speak yourself, pause or end the call there.
+  Between calls it shows the latest one or any call you choose.
+- Response times are kept across restarts, without any speech or text.
 
 ### Changed
 
+- All delays are shown in seconds and counted from the other side's last word, including
+  the silence that ends a phrase. The call debugger is now the reply log, with the time of
+  recognition, the model and the voice for each reply.
+- Scenarios and models have coloured icons.
 - People and data is one screen: people on the left, everything about one of them on the
   right, in sections you name yourself. Values are dragged into order and between
   sections. All edits are saved together with a single button, or not at all, and wrong

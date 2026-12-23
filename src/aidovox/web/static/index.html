@@ -16,6 +16,8 @@
   <script src="/assets/cases.js" defer></script>
   <script src="/assets/workspace.js" defer></script>
   <script src="/assets/calls.js" defer></script>
+  <script src="/assets/live-monitor.js" defer></script>
+  <script src="/assets/diagnostics.js" defer></script>
   <script src="/assets/about.js" defer></script>
   <script src="/assets/backup.js" defer></script>
   <script src="/assets/balances.js" defer></script>
@@ -91,10 +93,9 @@
       <section id="queue-panel" hidden><div id="queue"></div></section>
       <section id="live-panel" hidden><div id="live-header"></div><div class="editor-grid"><div class="card" id="live-text"></div><div class="card"><div id="live-policy"></div><div id="live-translate" hidden></div><div id="live-keypad" hidden></div><label for="live-tip" data-i18n="coaching"></label><textarea id="live-tip" rows="3"></textarea><div class="actions"><button id="send-tip" class="primary" data-i18n="sendCoach"></button><button data-route="monitor" data-i18n="debug"></button></div></div></div></section>
       <section id="monitor-panel" hidden>
-        <div class="spread"><h1 data-i18n="debug"></h1><button id="freeze" data-i18n="freeze"></button></div>
-        <p id="call-metrics-status" class="muted" role="status"></p><div id="call-metrics-live"></div>
-        <div class="actions"><select id="session-selector" aria-label="Session"></select><button id="follow" data-i18n="follow"></button></div>
-        <div id="traces"></div><details><summary data-i18n="details"></summary><div id="call-metrics-history" class="call-metrics-scroll"></div></details>
+        <div class="spread"><h1 data-i18n="debug"></h1><div class="actions"><select id="session-selector" aria-label="Session"></select><button id="freeze" data-i18n="freeze"></button></div></div>
+        <p id="call-metrics-status" class="muted" role="status"></p>
+        <div id="traces"></div>
       </section>
       <div id="active-strip" hidden><span data-i18n="activeRun"></span><button id="return-call" data-i18n="returnCall"></button><button id="active-stop" class="danger" data-i18n="stop"></button></div>
       <section id="task-list">
@@ -162,7 +163,16 @@
       <section id="history-panel" hidden><div id="history"></div></section>
       <section id="record-panel" hidden></section>
       <section id="models-panel" hidden><h1 data-i18n="modelsTitle"></h1><p data-i18n="modelsHelp"></p><div id="models-components"></div></section>
-      <section id="status-panel" hidden><div class="spread"><h1 data-i18n="diagnostics"></h1><button class="primary" data-route="monitor" data-i18n="debug"></button></div><p id="status-context"></p><div class="actions"><div class="segmented" id="status-window" role="group" aria-label="context"><button type="button" data-status-window="synthetic_test" data-i18n="statusContext_synthetic_test"></button><button type="button" data-status-window="current_call" data-i18n="statusContext_current_call"></button><button type="button" data-status-window="recent_5m" data-i18n="statusContext_recent_5m"></button><button type="button" data-status-window="recent_1h" data-i18n="statusContext_recent_1h"></button></div><button id="status-pause" data-i18n="statusPause"></button></div><div id="status-pipeline" class="card"></div><div id="status-components"></div><details class="card"><summary data-i18n="readinessTitle"></summary><div id="readiness"></div></details><details class="card" id="connection"><summary data-i18n="lineScenario"></summary><p class="muted" data-i18n="lineScenarioHelp"></p><div id="telephony-supervision"></div></details><div class="card"><h3 data-i18n="loopbackTitle"></h3><p data-i18n="loopbackHelp"></p><input type="file" id="loopback-audio" accept="audio/wav"><button id="loopback-run" data-i18n="loopbackRun"></button><button id="loopback-record" data-i18n="loopbackRecord"></button><div id="loopback-result"></div></div></section>
+      <section id="status-panel" hidden>
+        <div class="spread"><h1 data-i18n="diagnostics"></h1><div class="actions"><select id="diagnostics-call"></select><button data-route="monitor" data-i18n="debug"></button></div></div>
+        <div id="live-monitor"></div>
+        <div id="diagnostics-tiles"></div>
+        <div class="dash-row"><div id="diagnostics-delays" class="card"></div><div id="diagnostics-troubles" class="card"></div></div>
+        <div class="dash-row"><div id="diagnostics-calls" class="card"></div><div id="diagnostics-links" class="card"></div></div>
+        <details class="card"><summary data-i18n="readinessTitle"></summary><div id="readiness"></div></details>
+        <details class="card" id="connection"><summary data-i18n="lineScenario"></summary><p class="muted" data-i18n="lineScenarioHelp"></p><div id="telephony-supervision"></div></details>
+        <details class="card"><summary data-i18n="loopbackTitle"></summary><p class="muted" data-i18n="loopbackHelp"></p><input type="file" id="loopback-audio" accept="audio/wav"><div id="loopback-result"></div><div class="actions"><button id="loopback-record" data-i18n="loopbackRecord"></button><button id="loopback-run" class="primary" data-i18n="loopbackRun"></button></div></details>
+      </section>
       <section id="voices-panel" hidden><h1 data-i18n="voicesTitle"></h1><p data-i18n="voicesHelp"></p><div class="card"><h3 data-i18n="voiceCreateTitle"></h3><div class="voice-create-grid"><label><span data-i18n="voiceName"></span><input id="voice-name" maxlength="128"></label><label class="check"><input type="checkbox" id="voice-consent"><span data-i18n="voiceConsent"></span></label><button id="voice-create" class="primary" data-i18n="voiceCreate"></button></div></div><div id="voices-list"></div></section>
       <section id="telephony-panel" hidden><div class="spread"><h1 data-i18n="telephonyTitle"></h1><button id="telephony-add" class="primary" data-i18n="integrationAdd"></button></div><p data-i18n="telephonyHelp"></p><div id="phone-lines"></div><div id="telephony-integrations"></div></section>
     </section>

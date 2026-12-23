@@ -28,6 +28,7 @@ from ..tasks.cases import with_case
 from ..tasks.schema import TaskDocument
 from ..tasks.store import TaskConflictError, TaskNotFoundError, TaskValidationError
 from ..telephony.runtime import DTMF_KEYS, KeypadError
+from ..voice.turn_log import call_turns, saved_issues
 
 # One second of 8 kHz PCM16 per microphone message is plenty.
 MAX_MICROPHONE_CHUNK = 16_000
@@ -387,11 +388,35 @@ def build_calls_router() -> APIRouter:
     async def call_metrics(
         request: Request,
         principal: Annotated[Principal, Depends(get_web_administrator)],
+        since: float = 0,
     ) -> dict:
         coordinator = request.app.state.runtime_coordinator
         if coordinator and coordinator.account_id != principal.account_id:
             return {"calls": [], "turns": []}
-        return request.app.state.runtime_registry.metrics()
+        return request.app.state.runtime_registry.metrics(since)
+
+    @router.get("/timings/{key}")
+    async def call_timings(
+        key: str,
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+    ) -> list[dict]:
+        """The response times of one finished call, newest first."""
+        coordinator = request.app.state.runtime_coordinator
+        if coordinator and coordinator.account_id != principal.account_id:
+            return []
+        return call_turns(request.app.state.database, key)
+
+    @router.get("/issues")
+    async def call_issues(
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+    ) -> dict[str, list[dict]]:
+        """What went wrong in each finished call; calls that were not checked are absent."""
+        coordinator = request.app.state.runtime_coordinator
+        if coordinator and coordinator.account_id != principal.account_id:
+            return {}
+        return saved_issues(request.app.state.database)
 
     @router.get("/snapshot")
     async def get_snapshot(

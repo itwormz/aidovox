@@ -496,6 +496,9 @@ window.Calls = (() => {
     attention,
     upcoming,
     day,
+    time,
+    tile,
+    mark,
     get current() {
       return current;
     },

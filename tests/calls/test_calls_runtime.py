@@ -28,6 +28,7 @@ from aidovox.telephony.audiosocket import (
     encode_frame,
 )
 from aidovox.telephony.runtime import AudioSocketServer, CallRuntime
+from aidovox.voice.turn_log import recent_turns
 
 CREDENTIALS = {"username": "synthetic-admin", "password": "synthetic-admin-password"}
 
@@ -343,6 +344,11 @@ def test_real_audio_session_saves_redacted_transcript_to_history(calls, agent_ha
         assert "202 555 0123" not in caplog.text
         metrics = client.get("/api/calls/runtime/metrics").json()
         assert metrics == {"calls": [], "turns": [record]}
+        since = {"since": record["timestamp"]}
+        assert client.get("/api/calls/runtime/metrics", params=since).json()["turns"] == []
+        assert recent_turns(client.app.state.database) == [record]
+        assert client.get(f"/api/calls/runtime/timings/{record['session']}").json() == [record]
+        assert client.get("/api/calls/runtime/issues").json() == {record["session"]: []}
     history = client.get("/api/calls/runtime/history").json()
     assert len(history) == 1
     artifact_id = history[0]["id"]
