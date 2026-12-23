@@ -1476,6 +1476,7 @@ class RuntimeRegistry:
         self.reserved = False
         self.closed_dials: deque[str] = deque(maxlen=200)
         self._recent_metrics: deque[dict] = deque(maxlen=200)
+        self.save_metrics: Callable[[list[dict]], None] | None = None
 
     @property
     def busy(self) -> bool:
@@ -1488,6 +1489,12 @@ class RuntimeRegistry:
 
     def drop(self, key: str, outcome: str = "") -> None:
         self._runtimes.pop(key, None)
+        turns = [record for record in self._recent_metrics if record["session"] == key]
+        if turns and self.save_metrics is not None:
+            try:
+                self.save_metrics(turns)
+            except Exception:
+                logger.error("Could not save call timings")
         if self.dial and self.dial.key == key:
             self.dial.end("finished", outcome)
 

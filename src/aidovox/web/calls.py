@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from typing import Annotated, Literal
@@ -28,6 +29,7 @@ from ..tasks.cases import with_case
 from ..tasks.schema import TaskDocument
 from ..tasks.store import TaskConflictError, TaskNotFoundError, TaskValidationError
 from ..telephony.runtime import DTMF_KEYS, KeypadError
+from ..voice.turn_log import troubles
 
 # One second of 8 kHz PCM16 per microphone message is plenty.
 MAX_MICROPHONE_CHUNK = 16_000
@@ -392,6 +394,17 @@ def build_calls_router() -> APIRouter:
         if coordinator and coordinator.account_id != principal.account_id:
             return {"calls": [], "turns": []}
         return request.app.state.runtime_registry.metrics()
+
+    @router.get("/troubles")
+    async def call_troubles(
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+    ) -> dict:
+        """Repeated requests and late replies in the last seven days."""
+        coordinator = request.app.state.runtime_coordinator
+        if coordinator and coordinator.account_id != principal.account_id:
+            return {"repeats": 0, "long_pauses": 0}
+        return troubles(request.app.state.database, time.time() - 7 * 86400)
 
     @router.get("/snapshot")
     async def get_snapshot(

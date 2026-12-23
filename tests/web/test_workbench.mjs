@@ -37,6 +37,7 @@ function workbench() {
   vm.runInContext(readFileSync(new URL("../../src/aidovox/web/static/task-editor.js", import.meta.url), "utf8"), context);
   const libraryPath = new URL("../../src/aidovox/web/static/library.js", import.meta.url);
   vm.runInContext(readFileSync(libraryPath, "utf8"), context);
+  vm.runInContext(readFileSync(new URL("../../src/aidovox/web/static/diagnostics.js", import.meta.url), "utf8"), context);
   vm.runInContext(source, context);
   return { element, context, execute: code => vm.runInContext(code, context) };
 }
@@ -849,22 +850,6 @@ test("a superseded session cannot apply a late discovery response", async () => 
   assert.equal(ui.element("active-strip").hidden,true);
 });
 
-test("status screen shows component health and latency without secrets", async () => {
-  const ui = workbench();
-  ui.execute(`api=async()=>({context:'synthetic_test',generated_at:1,end_to_end:{name:'turn',current_ms:450,p95_ms:1000,target_ms:2000},components:[
-    {component:'stt',state:'active',source_kind:'local_worker',active:true,credential_configured:false,capability:null,health:{ok:true,code:'ok',latency_ms:1},latency:[{name:'stt_final',current_ms:120,p95_ms:260,target_ms:400}]},
-    {component:'llm',state:'failed',source_kind:'external_endpoint',active:false,credential_configured:true,capability:null,health:{ok:false,code:'auth',latency_ms:null},latency:[]},
-    {component:'tts',state:'missing',source_kind:null,active:false,credential_configured:false,capability:null,health:{ok:false,code:'not_configured',latency_ms:null},latency:[]}
-  ]});`);
-  await ui.execute("loadStatus()");
-  assert.equal(ui.element("status-panel").hidden, false);
-  const text = ui.element("status-components").querySelectorAll("*").map(node => node.textContent).join(" ");
-  assert.match(text, /STT final/);
-  assert.match(text, /Authentication failed/);
-  assert.match(text, /Not configured/);
-  assert.doesNotMatch(text, /synthetic-voice-secret-token/);
-});
-
 test("models screen keeps the API token write-only and never prefills it", async () => {
   const ui = workbench();
   ui.execute(`api=async()=>[
@@ -928,22 +913,22 @@ test("readiness renders capabilities and component states", () => {
   const ui = workbench();
   ui.execute("renderReadiness({components:[{component:'core',state:'ready'},{component:'telephony',state:'missing'}],can_create_tasks:true,can_run_dry_run:true,can_call:false})");
   const text = ui.element("readiness").querySelectorAll("*").map(node => node.textContent).join(" ");
-  assert.match(text, /can create tasks/);
-  assert.match(text, /Core/);
+  assert.match(text, /You can create scenarios, run trial conversations\./);
+  assert.match(text, /Application/);
   assert.match(text, /ready/);
   assert.match(text, /Telephony/);
   assert.match(text, /not configured/);
-  assert.doesNotMatch(text, /can call/);
+  assert.doesNotMatch(text, /make calls/);
 });
 
 test("loopback renders transcript, reply, latency and audio", () => {
   const ui = workbench();
-  ui.execute("renderLoopback({transcript:'hello', reply:'hi there', total_ms:123.4, audio_base64:'QUJD', segments:1, interrupted:false})");
+  ui.execute("renderLoopback({transcript:'hello', reply:'hi there', total_ms:1234, audio_base64:'QUJD', segments:1, interrupted:false})");
   const nodes = ui.element("loopback-result").querySelectorAll("*");
   const text = nodes.map(node => node.textContent).join(" ");
   assert.match(text, /hello/);
   assert.match(text, /hi there/);
-  assert.match(text, /123.4/);
+  assert.match(text, /1\.2 s/);
   const audio = nodes.find(node => node.tagName === "AUDIO");
   assert.ok(audio);
   assert.match(audio.src, /^data:audio\/mpeg;base64,QUJD/);

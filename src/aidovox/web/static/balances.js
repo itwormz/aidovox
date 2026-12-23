@@ -66,7 +66,7 @@ window.Balances = (() => {
   }
 
   const GLYPHS = { telephony: "phone", stt: "mic", llm: "cpu", tts: "message" };
-  const TONES = { telephony: "teal", stt: "violet", llm: "accent", tts: "violet" };
+  const TONES = { telephony: "teal", stt: "accent", llm: "violet", tts: "teal" };
   const icon = (name) => window.Workspace?.ui?.icon(name) || "";
 
   function settings(source, redraw) {

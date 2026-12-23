@@ -7,8 +7,10 @@ import json
 import logging
 import math
 import os
+import sqlite3
 import time
 from collections.abc import Callable, Iterator
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -32,6 +34,7 @@ from .contracts import (
     VoiceError,
     describe_failure,
 )
+from .turn_log import save_repeat
 
 logger = logging.getLogger(__name__)
 
@@ -149,6 +152,8 @@ class VoiceService:
                         raise
                     raise VoiceError(code) from error
                 logger.warning("Repeating a voice request: %s", describe_failure(error))
+                with suppress(sqlite3.Error):  # the count must not cost the call its reply
+                    save_repeat(self.db, self.clock())
             time.sleep(delay)
 
     def list_profiles(self, account_id: str) -> list[ComponentProfileView]:

@@ -19,9 +19,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - The call result records the language and the average pause before a reply.
 - The assistant's instructions come in Russian and English and follow the interface
   language, both on screen and in what the model receives.
+- Diagnostics counts the week's repeated requests, late replies and broken calls. Response
+  times are kept across restarts, without any speech or text.
 
 ### Changed
 
+- Diagnostics shows the average pause before a reply in seconds, what it is made of for
+  the last 20 replies, and which replies were late. The call debugger is now the reply log.
+- Scenarios and models have coloured icons, and recognition, the model and the voice keep
+  the same colours on every screen.
 - People and data is one screen: people on the left, everything about one of them on the
   right, in sections you name yourself. Values are dragged into order and between
   sections. All edits are saved together with a single button, or not at all, and wrong

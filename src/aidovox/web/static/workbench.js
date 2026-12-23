@@ -135,15 +135,13 @@ const messages = {
     task_validation_failed: "Сценарий пока не готов. Исправьте ошибки проверки.", dialogue_engine_missing: "Диалог отключён в сценарии.",
     field_expired: "Срок актуальности истёк. Обновите поле в библиотеке.", field_review_due: "Подтвердите актуальность поля в библиотеке.",
     models: "Модели", status: "Статус",
-    statusTitle: "Статус и задержки", statusContextLabel: "Контекст",
-    statusContext_synthetic_test: "Синтетический тест", statusContext_current_call: "Текущий звонок", statusContext_recent_5m: "Последние 5 минут", statusContext_recent_1h: "Последний час",
-    statusPause: "Пауза", statusResume: "Продолжить",
-    statusPipeline: "Цепочка задержек", statusPipelineLegend: "current / p95 / цель; метка — цель, цвет — превышение цели.",
+
+
+
     component_stt: "Распознавание речи (STT)", component_llm: "Диалог (LLM)", component_tts: "Синтез речи (TTS)",
     voiceStateLabel: "Состояние", voiceState_missing: "Не настроено", voiceState_saved_untested: "Сохранено, не проверено", voiceState_testing: "Проверка", voiceState_tested: "Проверено", voiceState_failed: "Ошибка", voiceState_active: "Активно",
-    voiceHealthLabel: "Проверка", voiceHealth_ok: "Работает", voiceHealth_not_configured: "Не настроено", voiceHealth_unsupported_source: "Неподдерживаемый источник", voiceHealth_dns: "Ошибка DNS", voiceHealth_connect: "Нет соединения", voiceHealth_tls: "Ошибка TLS", voiceHealth_auth: "Ошибка авторизации", voiceHealth_protocol: "Ошибка протокола", voiceHealth_model: "Модель недоступна", voiceHealth_capability: "Не хватает возможностей", voiceHealth_timeout: "Тайм-аут",
-    metric_stt_final: "STT финал", metric_llm_first_token: "LLM первый токен", metric_llm_total: "LLM всего", metric_tts_first_audio: "TTS первый звук", metric_tts_total: "TTS всего", metric_turn: "Полный ход",
-    latencyCurrent: "сейчас", latencyP95: "p95", latencyTarget: "цель", latencyUnit: "мс", latencyEmpty: "Нет данных",
+    voiceHealth_ok: "Работает", voiceHealth_not_configured: "Не настроено", voiceHealth_unsupported_source: "Неподдерживаемый источник", voiceHealth_dns: "Ошибка DNS", voiceHealth_connect: "Нет соединения", voiceHealth_tls: "Ошибка TLS", voiceHealth_auth: "Ошибка авторизации", voiceHealth_protocol: "Ошибка протокола", voiceHealth_model: "Модель недоступна", voiceHealth_capability: "Не хватает возможностей", voiceHealth_timeout: "Тайм-аут",
+
     modelsTitle: "Модели", modelsHelp: "Отдельные профили STT, LLM и TTS. Токен вводится только для записи и не отображается после сохранения. Проверка и активация выполняются отдельно.",
     modelConfigured: "Настроено", modelNotConfigured: "Не настроено", modelEdit: "Изменить",
     sourceLabel: "Источник", source_local_worker: "Локальный worker", source_local_endpoint: "Локальный endpoint", source_external_endpoint: "Внешний endpoint",
@@ -161,11 +159,10 @@ const messages = {
     voiceRecording: "Идёт запись", voiceFakeSttWarning: "Активен тестовый STT (заглушка): проверка образца сравнивает запись с фиктивным текстом и всегда падает. Настройте реальный STT в разделе «Модели».",
     voicePromptLanguage: "Язык для записи",
     voiceStepRecord: "Запись", voiceStepSamples: "Образцы", voiceStepActivate: "Активация", voiceUpload: "или загрузите файл",
-    callMetricsTitle: "Метрики звонков", callMetricsEmpty: "Ожидаем первую реплику",
-    callMetricsOffline: "Связь с дашбордом потеряна", callMetricsLive: "Обновление каждую секунду",
-    callMetricSession: "Звонок / реплика", callMetricTime: "Время", callMetricFirst: "До первого PCM",
-    callMetricBuffer: "Синтез и буфер", callMetricInput: "Вход", callMetricOutput: "Ответ",
-    callMetricEnd: "Финал", callMetricProfiles: "Профили", callMetricListening: "Слушает",
+    callMetricsEmpty: "Ожидаем первую реплику",
+    callMetricsOffline: "Связь с дашбордом потеряна",
+
+    callMetricListening: "Слушает",
     callMetricStt: "Распознаёт", callMetricLlm: "Формирует ответ", callMetricTts: "Синтезирует",
     callMetricPlayback: "Озвучивает", callMetricPaused: "Пауза", callMetricFinished: "Завершён",
     telephonyTitle: "Телефония", telephonyHelp: "SIP-профиль и регистрация. Пароль вводится только для записи.", telephonyFormTitle: "Профиль SIP", telephonyCheck: "Проверить регистрацию", telephonyRegistration: "Регистрация",
@@ -185,15 +182,15 @@ const messages = {
     voiceIssue_too_short: "слишком короткий", voiceIssue_too_long: "слишком длинный", voiceIssue_clipping: "перегрузка",
     voiceIssue_too_quiet: "слишком тихо", voiceIssue_mostly_silence: "почти тишина",
     voiceMatch: "совпадение с прочитанным текстом", voiceFailReason: "Причина", voiceFailUnknown: "речь не распознана", voiceRecognized: "Распознано",
-    loopbackTitle: "Аудио loopback (диагностика)", loopbackHelp: "Загрузите WAV с репликой: STT → LLM → TTS с активными профилями. Без телефонии.",
-    loopbackRun: "Запустить loopback", loopbackRecord: "Записать и запустить", loopbackTranscript: "Распознано", loopbackReply: "Ответ", loopbackLatency: "Всего",
+    loopbackTitle: "Проверка голоса файлом", loopbackHelp: "Загрузите WAV с фразой: она пройдёт распознавание, модель и голос, как в звонке. Запросы платные.",
+    loopbackRun: "Проверить файл", loopbackRecord: "Записать и запустить", loopbackTranscript: "Распознано", loopbackReply: "Ответ", loopbackLatency: "Всего",
     stt_not_active: "Сначала активируйте STT-профиль.", llm_not_active: "Сначала активируйте LLM-профиль.", tts_not_active: "Сначала активируйте TTS-профиль.", stt_failed: "Ошибка STT.", llm_failed: "Ошибка LLM.", tts_failed: "Ошибка TTS.",
-    readinessTitle: "Готовность", readiness_can_create_tasks: "можно создавать задачи", readiness_can_run_dry_run: "можно запускать dry-run", readiness_can_call: "можно звонить", configure: "Настроить",
-    readinessHint: "STT/LLM/TTS/диалог — в «Моделях», голос — в «Голосах», телефония — в «Телефонии»; шаблоны исключений и retention настраиваются внутри сценария.",
-    readiness_core: "Ядро", readiness_stt: "STT", readiness_tts: "TTS", readiness_llm: "LLM", readiness_dialogue: "Диалог", readiness_voice: "Голос", readiness_telephony: "Телефония", readiness_exception_templates: "Шаблоны исключений", readiness_privacy_defaults: "Приватность по умолчанию",
+    readinessTitle: "Готовность", readiness_can_create_tasks: "можно создавать сценарии", readiness_can_run_dry_run: "проводить пробные разговоры", readiness_can_call: "звонить", configure: "Настроить",
+    readinessHint: "Нажмите на состояние, чтобы открыть нужную настройку.",
+    readiness_core: "Программа", readiness_stt: "Распознавание", readiness_tts: "Синтез речи", readiness_llm: "Модель", readiness_dialogue: "Диалог", readiness_voice: "Выбранный голос", readiness_telephony: "Телефония", readiness_exception_templates: "Шаблоны исключений", readiness_privacy_defaults: "Срок хранения записей",
     readinessState_ready: "готово", readinessState_missing: "не настроено", readinessState_active: "активно", readinessState_needs_choice: "нужен выбор", readinessState_saved_untested: "сохранено, не проверено", readinessState_tested: "проверено", readinessState_failed: "ошибка",
     readinessState_placeholder: "заглушка", readinessState_unregistered: "не зарегистрирован", readinessState_unreachable: "недоступен", readinessState_unknown: "неизвестно", readinessState_configured: "настроено",
-    modelPlaceholder: "заглушка — не считается настроенной", componentPlaceholder: "Тестовая заглушка: не считается настроенной.",
+    modelPlaceholder: "заглушка — не считается настроенной",
     remote_llm_data_boundary: "LLM выбран как внешний endpoint: речь собеседника уходит на удалённый сервис до реализации inbound redaction.",
   },
   en: {
@@ -331,15 +328,13 @@ const messages = {
     verificationSelectHelp:"Select values for read-back and confirmation by the other party. This grants no disclosure permission and creates no verification evidence; evidence comes from the conversation log.",
     draftSession:"Session expired. Your draft remains in this tab. Sign in to the same account in another tab and retry saving.", accountChanged:"Another account is signed in. Draft was not submitted. Sign in to the original account and retry saving.",
     models: "Models", status: "Status",
-    statusTitle: "Status and latency", statusContextLabel: "Context",
-    statusContext_synthetic_test: "Synthetic test", statusContext_current_call: "Current call", statusContext_recent_5m: "Last 5 minutes", statusContext_recent_1h: "Last hour",
-    statusPause: "Pause", statusResume: "Resume",
-    statusPipeline: "Latency chain", statusPipelineLegend: "current / p95 / target; marker is target, colour shows over-target.",
+
+
+
     component_stt: "Speech recognition (STT)", component_llm: "Dialogue (LLM)", component_tts: "Speech synthesis (TTS)",
     voiceStateLabel: "State", voiceState_missing: "Not configured", voiceState_saved_untested: "Saved, not tested", voiceState_testing: "Testing", voiceState_tested: "Tested", voiceState_failed: "Failed", voiceState_active: "Active",
-    voiceHealthLabel: "Check", voiceHealth_ok: "Working", voiceHealth_not_configured: "Not configured", voiceHealth_unsupported_source: "Unsupported source", voiceHealth_dns: "DNS failure", voiceHealth_connect: "Connection failed", voiceHealth_tls: "TLS failure", voiceHealth_auth: "Authentication failed", voiceHealth_protocol: "Protocol failure", voiceHealth_model: "Model unavailable", voiceHealth_capability: "Capability missing", voiceHealth_timeout: "Timed out",
-    metric_stt_final: "STT final", metric_llm_first_token: "LLM first token", metric_llm_total: "LLM total", metric_tts_first_audio: "TTS first audio", metric_tts_total: "TTS total", metric_turn: "End-to-end turn",
-    latencyCurrent: "current", latencyP95: "p95", latencyTarget: "target", latencyUnit: "ms", latencyEmpty: "No data",
+    voiceHealth_ok: "Working", voiceHealth_not_configured: "Not configured", voiceHealth_unsupported_source: "Unsupported source", voiceHealth_dns: "DNS failure", voiceHealth_connect: "Connection failed", voiceHealth_tls: "TLS failure", voiceHealth_auth: "Authentication failed", voiceHealth_protocol: "Protocol failure", voiceHealth_model: "Model unavailable", voiceHealth_capability: "Capability missing", voiceHealth_timeout: "Timed out",
+
     modelsTitle: "Models", modelsHelp: "Separate STT, LLM and TTS profiles. The token is write-only and is never shown after saving. Test and activation are separate steps.",
     modelConfigured: "Configured", modelNotConfigured: "Not configured", modelEdit: "Edit",
     sourceLabel: "Source", source_local_worker: "Local worker", source_local_endpoint: "Local endpoint", source_external_endpoint: "External endpoint",
@@ -357,11 +352,10 @@ const messages = {
     voiceRecording: "Recording", voiceFakeSttWarning: "A test STT (stub) is active: sample verification compares the recording against a dummy text and always fails. Configure a real STT under Models.",
     voicePromptLanguage: "Recording language",
     voiceStepRecord: "Recording", voiceStepSamples: "Samples", voiceStepActivate: "Activation", voiceUpload: "or upload a file",
-    callMetricsTitle: "Call metrics", callMetricsEmpty: "Waiting for the first reply",
-    callMetricsOffline: "Dashboard connection lost", callMetricsLive: "Updates every second",
-    callMetricSession: "Call / turn", callMetricTime: "Time", callMetricFirst: "To first PCM",
-    callMetricBuffer: "Synthesis and buffer", callMetricInput: "Input", callMetricOutput: "Reply",
-    callMetricEnd: "Final", callMetricProfiles: "Profiles", callMetricListening: "Listening",
+    callMetricsEmpty: "Waiting for the first reply",
+    callMetricsOffline: "Dashboard connection lost",
+
+    callMetricListening: "Listening",
     callMetricStt: "Transcribing", callMetricLlm: "Generating a reply", callMetricTts: "Synthesizing",
     callMetricPlayback: "Playing audio", callMetricPaused: "Paused", callMetricFinished: "Finished",
     telephonyTitle: "Telephony", telephonyHelp: "SIP profile and registration. The password is write-only.", telephonyFormTitle: "SIP profile", telephonyCheck: "Check registration", telephonyRegistration: "Registration",
@@ -381,15 +375,15 @@ const messages = {
     voiceIssue_too_short: "too short", voiceIssue_too_long: "too long", voiceIssue_clipping: "clipping",
     voiceIssue_too_quiet: "too quiet", voiceIssue_mostly_silence: "mostly silence",
     voiceMatch: "match with the read text", voiceFailReason: "Reason", voiceFailUnknown: "speech was not recognized", voiceRecognized: "Recognized",
-    loopbackTitle: "Audio loopback (diagnostic)", loopbackHelp: "Upload a WAV utterance: STT → LLM → TTS with the active profiles. No telephony.",
-    loopbackRun: "Run loopback", loopbackRecord: "Record and run", loopbackTranscript: "Transcript", loopbackReply: "Reply", loopbackLatency: "Total",
+    loopbackTitle: "Voice check with a file", loopbackHelp: "Upload a WAV phrase: it goes through recognition, the model and the voice as in a call. The requests are paid.",
+    loopbackRun: "Check the file", loopbackRecord: "Record and run", loopbackTranscript: "Transcript", loopbackReply: "Reply", loopbackLatency: "Total",
     stt_not_active: "Activate an STT profile first.", llm_not_active: "Activate an LLM profile first.", tts_not_active: "Activate a TTS profile first.", stt_failed: "STT failed.", llm_failed: "LLM failed.", tts_failed: "TTS failed.",
-    readinessTitle: "Readiness", readiness_can_create_tasks: "can create tasks", readiness_can_run_dry_run: "can run dry-run", readiness_can_call: "can call", configure: "Configure",
-    readinessHint: "STT/LLM/TTS/dialogue are in Models, voice in Voices, telephony in Telephony; exception templates and retention are configured inside a scenario.",
-    readiness_core: "Core", readiness_stt: "STT", readiness_tts: "TTS", readiness_llm: "LLM", readiness_dialogue: "Dialogue", readiness_voice: "Voice", readiness_telephony: "Telephony", readiness_exception_templates: "Exception templates", readiness_privacy_defaults: "Privacy defaults",
+    readinessTitle: "Readiness", readiness_can_create_tasks: "you can create scenarios", readiness_can_run_dry_run: "run trial conversations", readiness_can_call: "make calls", configure: "Configure",
+    readinessHint: "Press a state to open its settings.",
+    readiness_core: "Application", readiness_stt: "Recognition", readiness_tts: "Speech synthesis", readiness_llm: "Model", readiness_dialogue: "Dialogue", readiness_voice: "Chosen voice", readiness_telephony: "Telephony", readiness_exception_templates: "Exception templates", readiness_privacy_defaults: "How long recordings are kept",
     readinessState_ready: "ready", readinessState_missing: "not configured", readinessState_active: "active", readinessState_needs_choice: "needs choice", readinessState_saved_untested: "saved, not tested", readinessState_tested: "tested", readinessState_failed: "failed",
     readinessState_placeholder: "placeholder", readinessState_unregistered: "not registered", readinessState_unreachable: "unreachable", readinessState_unknown: "unknown", readinessState_configured: "configured",
-    modelPlaceholder: "placeholder — not counted as configured", componentPlaceholder: "Test placeholder: not counted as configured.",
+    modelPlaceholder: "placeholder — not counted as configured",
     remote_llm_data_boundary: "The LLM is an external endpoint: callee speech is sent to a remote service until inbound redaction is implemented.",
   }
 };
@@ -610,7 +604,7 @@ function taskCard(parent, item, open) {
   const pill = document.createElement("span");
   pill.className = "pill " + (item.confirmed ? "ok" : "idle"); pill.textContent = t(item.confirmed ? "taskConfirmed" : "taskDraft");
   const chevron = document.createElement("span"); chevron.className = "chevron"; chevron.setAttribute("aria-hidden", "true"); chevron.textContent = "›";
-  row.append(text, pill, chevron);
+  row.append(window.Calls?.tile(item.case) || "", text, pill, chevron);
   row.addEventListener("click", () => run(open, row));
   parent.append(row);
 }
@@ -657,7 +651,8 @@ function renderReadiness(report) {
     .filter(key => report[key])
     .map(key => t("readiness_" + key));
   const heading = document.createElement("p");
-  heading.textContent = `${t("readinessTitle")}: ${capabilities.join(", ")}`;
+  const summary = capabilities.join(", ");
+  heading.textContent = summary && summary[0].toUpperCase() + summary.slice(1) + ".";
   parent.append(heading);
   const list = document.createElement("div"); list.className = "readiness-list";
   for (const item of report.components) {
@@ -1578,97 +1573,9 @@ async function openCall(id) {
   show("call-panel"); drawCall();
 }
 
-function voiceMetricRow(metric) {
-  const value = number => number === null || number === undefined ? "—" : number;
-  const row = document.createElement("div"); row.className = "status-metric";
-  const name = document.createElement("span"); name.textContent = t("metric_" + metric.name);
-  const numbers = document.createElement("b");
-  numbers.textContent = `${value(metric.current_ms)} / ${value(metric.p95_ms)} / ${value(metric.target_ms)} ${t("latencyUnit")}`;
-  row.append(name, numbers);
-  return row;
-}
-
-function statusLine(name, value) {
-  const row = document.createElement("div"); row.className = "status-line";
-  const key = document.createElement("span"); key.textContent = name;
-  const text = document.createElement("b"); text.textContent = value;
-  row.append(key, text);
-  return row;
-}
-
-function renderStatusPipeline(report) {
-  const parent = $("status-pipeline"); parent.replaceChildren();
-  const title = document.createElement("h3"); title.textContent = t("statusPipeline"); parent.append(title);
-  const stages = [];
-  for (const item of report.components) {
-    if (item.latency?.length) stages.push({ label: t("component_" + item.component), metric: item.latency[0], ok: item.health.ok });
-  }
-  if (report.end_to_end) stages.push({ label: t("metric_turn"), metric: report.end_to_end, ok: true });
-  if (!stages.length) { const empty = document.createElement("p"); empty.className = "muted"; empty.textContent = t("latencyEmpty"); parent.append(empty); return; }
-  const max = Math.max(...stages.map(stage => Math.max(stage.metric.p95_ms || 0, stage.metric.target_ms || 0, stage.metric.current_ms || 0)), 1);
-  const flow = document.createElement("div"); flow.className = "pipeline";
-  stages.forEach((stage, index) => {
-    if (index) { const arrow = document.createElement("span"); arrow.className = "pipeline-arrow"; arrow.textContent = "→"; flow.append(arrow); }
-    const node = document.createElement("div"); node.className = "pipeline-node";
-    const name = document.createElement("span"); name.className = "pipeline-name"; name.textContent = stage.label;
-    const bar = document.createElement("div"); bar.className = "pipeline-bar";
-    const over = (stage.metric.current_ms || 0) > (stage.metric.target_ms || Infinity);
-    const fill = document.createElement("span"); fill.className = "pipeline-fill " + (stage.ok ? (over ? "warn" : "ok") : "bad");
-    fill.style.width = `${Math.max(2, Math.round(100 * (stage.metric.current_ms || 0) / max))}%`;
-    bar.append(fill);
-    if (stage.metric.target_ms) {
-      const target = document.createElement("span"); target.className = "pipeline-target";
-      target.style.left = `${Math.min(100, Math.round(100 * stage.metric.target_ms / max))}%`;
-      bar.append(target);
-    }
-    const value = document.createElement("span"); value.className = "mono muted";
-    value.textContent = `${stage.metric.current_ms ?? "—"} / ${stage.metric.p95_ms ?? "—"} / ${stage.metric.target_ms ?? "—"} ${t("latencyUnit")}`;
-    node.append(name, bar, value); flow.append(node);
-  });
-  parent.append(flow);
-  const legend = document.createElement("p"); legend.className = "muted";
-  legend.textContent = t("statusPipelineLegend");
-  parent.append(legend);
-}
-
 async function loadStatus() {
-  loadReadiness().catch(() => {});
-  const context = statusWindow;
-  const report = await api(`/api/voice/status?context=${encodeURIComponent(context)}`);
-  $("status-context").textContent = `${t("statusContextLabel")}: ${t("statusContext_" + report.context)}`;
-  renderStatusPipeline(report);
-  const parent = $("status-components"); parent.className = "status-grid"; parent.replaceChildren();
-  for (const item of report.components) {
-    const card = document.createElement("div"); card.className = "card status-card";
-    const head = document.createElement("div"); head.className = "status-card-head";
-    const name = document.createElement("strong"); name.textContent = t("component_" + item.component);
-    const state = document.createElement("span");
-    state.className = "badge " + (item.placeholder ? "warn" : item.health.ok ? "ok" : "bad");
-    state.textContent = t(item.placeholder ? "readinessState_placeholder" : "voiceState_" + item.state);
-    head.append(name, state); card.append(head);
-    const health = document.createElement("p"); health.className = "muted"; health.textContent = `${t("voiceHealthLabel")}: ${t("voiceHealth_" + item.health.code)}`; card.append(health);
-    if (item.placeholder) { const note = document.createElement("p"); note.className = "badge warn"; note.textContent = t("componentPlaceholder"); card.append(note); }
-    for (const metric of item.latency) card.append(voiceMetricRow(metric));
-    parent.append(card);
-  }
-  const telephonyCard = document.createElement("div"); telephonyCard.className = "card status-card";
-  const telephonyHead = document.createElement("div"); telephonyHead.className = "status-card-head";
-  const telephonyName = document.createElement("strong"); telephonyName.textContent = t("telephonyTitle");
-  const telephonyBadge = document.createElement("span"); telephonyBadge.className = "badge"; telephonyBadge.textContent = "…";
-  telephonyHead.append(telephonyName, telephonyBadge); telephonyCard.append(telephonyHead);
-  const telephonyBody = document.createElement("div"); telephonyBody.className = "status-lines"; telephonyCard.append(telephonyBody);
-  parent.append(telephonyCard);
-  api("/api/telephony/status").then(summary => {
-    const telnyx = Boolean(summary.telnyx?.configured);
-    const sip = Boolean(summary.sip?.configured);
-    const registered = sip && summary.sip.registration === "registered";
-    telephonyBadge.className = "badge " + (registered ? "ok" : telnyx || sip ? "warn" : "");
-    telephonyBadge.textContent = t(registered ? "readinessState_ready" : telnyx || sip ? "readinessState_configured" : "readinessState_missing");
-    telephonyBody.append(statusLine(t("integrationTelnyx"), t(telnyx ? "readinessState_configured" : "readinessState_missing")));
-    telephonyBody.append(statusLine(t("integrationSipName"), sip ? `${summary.sip.host} · ${t("registration_" + summary.sip.registration)}` : t("readinessState_missing")));
-  }).catch(() => { telephonyBadge.textContent = t("readinessState_unknown"); });
-  if (report.end_to_end) parent.append(voiceMetricRow(report.end_to_end));
   show("status-panel");
+  await window.Diagnostics.load();
 }
 
 function voiceField(labelKey, control) {
@@ -1688,6 +1595,8 @@ function voiceProfileCard(profile) {
   badge.className = "badge " + (profile.placeholder ? "warn" : statusClass === "ok" ? "ok" : statusClass === "bad" ? "bad" : statusClass === "info" ? "info" : "");
   badge.textContent = t(profile.placeholder ? "modelPlaceholder" : configured ? "modelConfigured" : "modelNotConfigured");
   const heading = document.createElement("h3"); heading.textContent = t("component_" + profile.component);
+  const look = { stt: ["mic", "accent"], llm: ["cpu", "violet"], tts: ["message", "teal"] }[profile.component];
+  if (look && window.Calls) heading.prepend(window.Calls.mark(...look));
   head.append(badge, heading);
 
   const summary = document.createElement("div"); summary.className = "model-summary";
@@ -2124,91 +2033,12 @@ async function loadModels() {
   show("models-panel");
 }
 
-let statusPaused = false;
-let statusWindow = "synthetic_test";
-document.querySelectorAll("[data-status-window]").forEach(button => {
-  button.classList.toggle("active", button.dataset.statusWindow === statusWindow);
-  button.addEventListener("click", () => {
-    statusWindow = button.dataset.statusWindow;
-    document.querySelectorAll("[data-status-window]").forEach(other => other.classList.toggle("active", other === button));
-    run(loadStatus, button);
-  });
-});
-$("status-pause").onclick = () => {
-  statusPaused = !statusPaused;
-  $("status-pause").textContent = t(statusPaused ? "statusResume" : "statusPause");
-};
-setInterval(() => {
-  if (csrf && !statusPaused && !$("status-panel").hidden) run(loadStatus, $("status-pause"));
-}, 5000);
-
 const callMetricStage = {
   listening: "callMetricListening", stt: "callMetricStt", llm: "callMetricLlm",
   tts: "callMetricTts", playback: "callMetricPlayback", paused: "callMetricPaused",
   finished: "callMetricFinished",
 };
-const callMetricColumns = [
-  ["callMetricTime", row => new Date(row.timestamp * 1000).toLocaleTimeString()],
-  ["callMetricSession", row => `${row.session.slice(0, 8)} / ${row.turn}`],
-  ["STT", row => row.stt_ms],
-  ["LLM", row => row.llm_ms],
-  ["callMetricBuffer", row => row.tts_buffer_ms],
-  ["callMetricFirst", row => row.segment_to_first_pcm_ms],
-  ["VAD (ms / RMS)", row => `${row.vad_silence_target_ms} / ${row.vad_rms_threshold}`],
-  ["callMetricInput", row => row.utterance_audio_ms],
-  ["callMetricOutput", row => row.reply_audio_ms],
-  ["Hz", row => String(row.output_rate_hz)],
-  ["callMetricEnd", row => row.end_call ? "✓" : "—"],
-];
-
-function callMetricProfiles(profiles) {
-  return Object.entries(profiles || {}).map(([kind, p]) =>
-    `${kind.toUpperCase()} · ${p.model} · ${p.adapter}${p.voice ? ` · ${p.voice}` : ""} · ${p.timeout_s}s`
-  ).join(" | ");
-}
-
-function renderCallMetricsHistory(turns, history) {
-  const table = document.createElement("table");
-  const headings = table.createTHead().insertRow();
-  for (const [label] of callMetricColumns) {
-    const cell = document.createElement("th");
-    cell.scope = "col";
-    cell.textContent = t(label);
-    headings.append(cell);
-  }
-  const profilesHeading = document.createElement("th");
-  profilesHeading.scope = "col";
-  profilesHeading.textContent = t("callMetricProfiles");
-  headings.append(profilesHeading);
-  const body = table.createTBody();
-  for (const turn of turns) {
-    const row = body.insertRow();
-    for (const [label, value] of callMetricColumns) {
-      const field = value(turn);
-      const cell = row.insertCell();
-      cell.textContent = typeof field === "number" ? `${field} ms` : field;
-      if (label === "callMetricFirst") {
-        const bar = document.createElement("div");
-        bar.className = "call-metrics-bar";
-        bar.setAttribute("aria-hidden", "true");
-        for (const [stage, duration] of [
-          ["stt", turn.stt_ms], ["llm", turn.llm_ms], ["tts", turn.tts_buffer_ms],
-        ]) {
-          const segment = document.createElement("span");
-          segment.dataset.stage = stage;
-          segment.style.width = `${Math.min(100, 100 * duration / Math.max(1, field))}%`;
-          bar.append(segment);
-        }
-        cell.append(bar);
-      }
-    }
-    row.insertCell().textContent = callMetricProfiles(turn.profiles);
-  }
-  history.replaceChildren(table);
-}
-
 let callMetricsLoading = false;
-let callMetricsHistoryKey = null;
 async function refreshCallMetrics() {
   const panel = $("monitor-panel");
   if (window.Workspace?.frozen || !csrf || panel.hidden || document.hidden || callMetricsLoading) return;
@@ -2218,25 +2048,7 @@ async function refreshCallMetrics() {
     const {calls, turns} = await api("/api/calls/runtime/metrics");
     if (panel.hidden||window.Workspace?.frozen) return;
     window.Workspace?.trace(calls,turns);
-    status.textContent = t("callMetricsLive");
-    const live = $("call-metrics-live");
-    live.replaceChildren();
-    for (const call of calls) {
-      const line = document.createElement("p");
-      line.textContent = `${call.key.slice(0, 8)} · ${t(callMetricStage[call.stage])}`;
-      const profiles = document.createElement("p");
-      profiles.className = "muted";
-      profiles.textContent = callMetricProfiles(call.profiles);
-      live.append(line, profiles);
-    }
-    if (!calls.length) live.textContent = t("supervisionEmpty");
-    const history = $("call-metrics-history");
-    const key = JSON.stringify([t("callMetricTime"), turns.length, turns[0]?.timestamp]);
-    if (key !== callMetricsHistoryKey) {
-      if (turns.length) renderCallMetricsHistory(turns, history);
-      else history.textContent = t("callMetricsEmpty");
-      callMetricsHistoryKey = key;
-    }
+    status.textContent = calls.map(call => `${call.title || t("supervisionTitle")}: ${t(callMetricStage[call.stage])}`).join(" · ") || t("supervisionEmpty");
   } catch (error) {
     if (error.message !== "stale_session") status.textContent = t("callMetricsOffline");
   } finally {
@@ -2252,7 +2064,7 @@ function renderLoopback(result) {
   const reply = document.createElement("p");
   reply.textContent = `${t("loopbackReply")}: ${result.reply}`;
   const latency = document.createElement("p");
-  latency.textContent = `${t("loopbackLatency")}: ${result.total_ms} ${t("latencyUnit")}`;
+  latency.textContent = `${t("loopbackLatency")}: ${window.Diagnostics.seconds(result.total_ms)}`;
   parent.append(transcript, reply, latency);
   if (result.audio_base64) {
     const audio = document.createElement("audio");

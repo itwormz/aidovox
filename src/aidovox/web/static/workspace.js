@@ -63,7 +63,7 @@ window.Workspace = (() => {
     preferences: ["Настройки", "Settings"],
     about: ["О программе", "About"],
     peopleNav: ["Люди и данные", "People and data"],
-    debug: ["Отладка звонка", "Call debugger"],
+    debug: ["Журнал реплик", "Reply log"],
     freeze: ["Стоп-кадр", "Freeze view"],
     follow: ["К последней реплике", "Follow latest"],
     recorded: ["Запись звонка", "Call recording"],
@@ -234,15 +234,14 @@ window.Workspace = (() => {
       "live-text",
       "traces",
       "phone-lines",
-      "call-metrics-history",
-      "call-metrics-live",
       "session-selector",
       "telephony-supervision",
       "telephony-integrations",
       "models-components",
       "voices-list",
-      "status-components",
-      "status-pipeline",
+      "diagnostics-tiles",
+      "diagnostics-turns",
+      "diagnostics-troubles",
       "readiness",
     ])
       $(id).replaceChildren();
@@ -250,7 +249,6 @@ window.Workspace = (() => {
     window.Calls.reset();
     $("live-tip").value = "";
     $("live-strip").hidden = true;
-    callMetricsHistoryKey = null;
   }
   function translate() {
     $("find-call").placeholder = tr("Поиск звонков", "Search calls");
@@ -293,7 +291,7 @@ window.Workspace = (() => {
       ? id === "setup-panel"
         ? "wizard"
         : id.replace("-panel", "")
-      : id === "task-list"
+      : ["task-list", "editor"].includes(id)
         ? "tasks"
         : id === "library-panel"
           ? "library"
@@ -1499,13 +1497,15 @@ window.Workspace = (() => {
     const select = $("session-selector"),
       ids = [...new Set([...calls.map((c) => c.key), ...turns.map((r) => r.session)])];
     const key = ids.includes(watchKey) ? watchKey : ids[0];
+    const newest = (id) => turns.find((r) => r.session === id);
     if ([...select.options].map((o) => o.value).join() !== ids.join()) {
       select.replaceChildren();
       options(
         select,
         ids.map((id) => [
           id,
-          (calls.find((c) => c.key === id)?.title || tr("Сеанс", "Session")) + " · " + id.slice(0, 8),
+          (calls.find((c) => c.key === id)?.title || tr("Звонок", "Call")) +
+            (newest(id) ? " · " + window.Diagnostics.moment(newest(id)) : ""),
         ]),
         key,
       );
@@ -1535,86 +1535,57 @@ window.Workspace = (() => {
       grid.append(info(t("callMetricsEmpty")));
       return;
     }
-    const ms = tr(" мс", " ms");
-    const stages = (x) => [
-      x.stt_ms,
-      x.llm_ms,
-      x.tts_buffer_ms,
-      Math.max(0, x.segment_to_first_pcm_ms - x.stt_ms - x.llm_ms - x.tts_buffer_ms),
-    ];
-    const track = (x, i, scale) => {
-      const bar = node("div", null, "track");
-      stages(x).forEach((value, j) => {
-        const seg = node("span", null, "seg s" + j);
-        seg.style.width = (100 * value) / Math.max(1, scale) + "%";
-        if (i !== null && i !== j) seg.style.opacity = 0;
-        bar.append(seg);
-      });
-      return bar;
-    };
-    const names = [
-      tr("Распознавание", "Recognition"),
-      tr("Ответ модели", "Model response"),
-      tr("Буфер синтеза", "Speech buffer"),
-      tr("Остаток времени", "Remaining time"),
-    ];
-    const times = stages(r),
-      top = times.indexOf(Math.max(...times)),
-      main = panel(tr("Реплика № ", "Turn #") + r.turn + " · " + r.segment_to_first_pcm_ms + ms);
-    let offset = 0;
-    times.forEach((value, i) => {
-      const label = node("div", names[i]);
-      label.append(
-        node("small", r.profiles?.[["stt", "llm", "tts"][i]]?.model || ["STT", "LLM", "TTS", "PCM"][i]),
-      );
-      const time = node("div", value + ms, "numeric");
-      time.append(node("small", offset + "–" + (offset += value)));
-      const stage = node("div", null, "stage");
-      stage.append(label, track(r, i, r.segment_to_first_pcm_ms), time);
-      main.append(stage);
-    });
+    const { split, seconds, track, legend, isLong, NAMES, STAGES } = window.Diagnostics;
+    const times = split(r),
+      scale = Math.max(...list.map((x) => x.segment_to_first_pcm_ms)),
+      main = panel(tr("Реплика № ", "Reply #") + r.turn);
+    const total = node("strong", seconds(times.pause), isLong(times.pause) ? "long" : "");
+    main.querySelector("h2")?.append(" · ", total);
+    for (const stage of STAGES) {
+      const line = node("div", null, "stage"),
+        label = node("div", NAMES[stage]()),
+        only = { stt: 0, llm: 0, tts: 0, [stage]: times[stage] };
+      if (r.profiles?.[stage]?.model) label.append(node("small", r.profiles[stage].model));
+      line.append(label, track(only, times.pause), node("strong", seconds(times[stage])));
+      main.append(line);
+    }
     main.append(
-      node("p", tr("Дольше всего · ", "Longest stage · ") + names[top] + " · " + times[top] + ms, "notice"),
       info(
         tr(
-          "От готового сегмента речи до первого кадра PCM на отправку. Остаток рассчитан по разнице. Доставка по сети не входит.",
-          "From completed speech segment to first outgoing PCM frame. Residual time is calculated. Network delivery excluded.",
+          "Время от конца фразы собеседника до первого звука ответа. Передача по сети не входит.",
+          "Time from the end of the other side's phrase to the first sound of the reply, without network delivery.",
         ),
       ),
     );
-    const totals = list.map((x) => x.segment_to_first_pcm_ms).sort((a, b) => a - b),
-      mid = totals.length >> 1;
-    const history = panel(tr("Реплики", "Turns")),
+    const history = panel(tr("Реплики звонка", "Replies in this call"), legend()),
       buttons = node("div", null, "turns");
     list.forEach((x) => {
       const b = button(
         "",
         () => {
           watchKey = key;
-          selected = x.turn;
+          selected = x === list[0] ? "" : x.turn; // the latest one keeps following the call
           trace(calls, turns);
         },
         x === r ? "turn chosen" : "turn",
       );
       b.append(
         node("span", "№ " + x.turn),
-        track(x, null, totals.at(-1)),
-        node("strong", x.segment_to_first_pcm_ms + ms),
+        track(split(x), scale),
+        node("strong", seconds(x.segment_to_first_pcm_ms), isLong(x.segment_to_first_pcm_ms) ? "long" : ""),
       );
       buttons.append(b);
     });
-    history.append(
-      buttons,
-      info(tr("Медиана", "Median") + " · " + (totals[mid] + totals[(totals.length - 1) >> 1]) / 2 + ms),
-      info(tr("Максимум", "Maximum") + " · " + totals.at(-1) + ms),
-    );
-    grid.append(main, history);
+    history.append(buttons);
+    grid.append(history, main);
     const match = active.find((c) => c.key === key)?.messages;
-    const audio = panel(tr("Аудио и детектор речи", "Audio and VAD"));
+    const audio = panel(tr("Звук", "Audio"));
     for (const [name, value] of [
-      ["VAD", r.vad_silence_target_ms + ms + " · " + r.vad_rms_threshold + " RMS"],
-      ["Hz", r.output_rate_hz],
-      [tr("Вход / ответ", "Input / output"), r.utterance_audio_ms + ms + " / " + r.reply_audio_ms + ms],
+      [tr("Фраза собеседника", "The other side's phrase"), seconds(r.utterance_audio_ms)],
+      [tr("Ответ помощника", "The assistant's reply"), seconds(r.reply_audio_ms)],
+      [tr("Тишина, после которой фраза закончена", "Silence that ends a phrase"), seconds(r.vad_silence_target_ms)],
+      [tr("Порог громкости речи", "Speech loudness threshold"), r.vad_rms_threshold],
+      [tr("Частота звука ответа", "Reply sample rate"), r.output_rate_hz / 1000 + tr(" кГц", " kHz")],
     ])
       summaryLine(audio, name, value);
     const transcript = panel(
@@ -1639,10 +1610,12 @@ window.Workspace = (() => {
     $("freeze").textContent = frozen ? t("supervisionResume") : t("freeze");
     if (!frozen) refreshCallMetrics();
   };
-  $("follow").onclick = () => {
-    selected = "";
-    trace(lastCalls, lastTurns);
-  };
+  function openTurn(session, turn) {
+    show("monitor-panel");
+    watchKey = session;
+    selected = turn;
+    if (lastTurns.length) trace(lastCalls, lastTurns);
+  }
   function icon(name) {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 24 24");
@@ -2047,6 +2020,7 @@ window.Workspace = (() => {
     trace,
     translate,
     promptLanguage,
+    openTurn,
     selectSnapshot,
     get frozen() {
       return frozen;

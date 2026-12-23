@@ -307,8 +307,9 @@ Text simulation never dials.
   Open a call in **Calls → History** to play its recording, download it as stereo WAV or
   delete it. **Translate** adds your language under each line of a saved conversation:
   one billable model request per line, once. The pencil renames a call.
-- 🔬 **Debugging.** **Diagnostics → Call debugger** shows STT, LLM and TTS
-  timings, the time to the first audio frame and the latest model request.
+- 🔬 **Diagnostics.** The pause before a reply in seconds and what it is made of:
+  recognition, the model and the voice, plus the week's repeated requests, late replies
+  and broken calls. **Reply log** shows every reply and the latest model request.
 
 In Compose, Asterisk reaches AudioSocket at `core:9092` by default. For a
 separate PBX, set a host it can reach in `AIDOVOX_AUDIOSOCKET_HOST` and
