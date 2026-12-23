@@ -571,6 +571,8 @@ async function signedIn(me) {
   $("auth-panel").hidden = true; $("workspace").hidden = false; $("logout").hidden = $("account-menu").hidden = false;
   try { catalog = await api("/api/identity-catalog"); }
   catch (error) { if (error.status === 401 || error.message === "stale_session") throw error; }
+  // A failure is not worth stopping the sign-in: the next one tries again.
+  await window.Workspace?.promptLanguage().catch(error => { if (error.status === 401 || error.message === "stale_session") throw error; });
   const hash = window.location?.hash || "";
   if (hash && window.Workspace) await window.Workspace.lines();
   let restored = false;
@@ -2533,6 +2535,7 @@ $("voice-create").onclick = () => run(async () => {
 
 document.querySelectorAll("[data-language]").forEach(button => button.addEventListener("click", () => {
   language = button.dataset.language; localStorage.setItem("aidovox_ui_language", language); $("language-menu").open = false; translate();
+  if (csrf) run(async () => window.Workspace?.promptLanguage());
 }));
 const THEME_KEY = "aidovox_ui_theme";
 let theme = localStorage.getItem(THEME_KEY) || "system";
