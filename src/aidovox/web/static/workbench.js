@@ -162,6 +162,7 @@ const messages = {
     callMetricsEmpty: "Ожидаем первую реплику",
     callMetricsOffline: "Связь с дашбордом потеряна",
 
+    repliedAfter: "ответил через",
     callMetricListening: "Слушает",
     callMetricStt: "Распознаёт", callMetricLlm: "Формирует ответ", callMetricTts: "Синтезирует",
     callMetricPlayback: "Озвучивает", callMetricPaused: "Пауза", callMetricFinished: "Завершён",
@@ -355,6 +356,7 @@ const messages = {
     callMetricsEmpty: "Waiting for the first reply",
     callMetricsOffline: "Dashboard connection lost",
 
+    repliedAfter: "replied after",
     callMetricListening: "Listening",
     callMetricStt: "Transcribing", callMetricLlm: "Generating a reply", callMetricTts: "Synthesizing",
     callMetricPlayback: "Playing audio", callMetricPaused: "Paused", callMetricFinished: "Finished",
@@ -1054,7 +1056,9 @@ function speakerLabel(turn) {
 
 // A conversation as a messenger: the other side on the left, our side on the right,
 // key presses and notes in the middle.
-function chatView(turns, { translation = "", partial = "" } = {}) {
+// ``delays`` maps a turn to the milliseconds its reply took.
+function chatView(turns, { translation = "", partial = "", delays = new Map() } = {}) {
+  const waited = new Map(delays);
   const log = document.createElement("div");
   log.className = "chat";
   const add = (cls, ...parts) => {
@@ -1067,6 +1071,7 @@ function chatView(turns, { translation = "", partial = "" } = {}) {
       item.append(part);
     }
     log.append(item);
+    return item;
   };
   for (const turn of turns) {
     if (turn.text) {
@@ -1075,7 +1080,13 @@ function chatView(turns, { translation = "", partial = "" } = {}) {
       const parts = [["small", "chat-who", speakerLabel(turn)], ["div", null, turn.text]];
       const version = turn.translation;
       if (translation && version?.language === translation && version.text !== turn.text) parts.push(["div", "chat-translation", version.text]);
-      add(`chat-bubble ${side}${kind}`, ...parts);
+      const pause = side === "us" ? waited.get(turn.turn) : undefined;
+      if (pause !== undefined) {
+        waited.delete(turn.turn); // a reply in several parts was waited for once
+        parts.splice(1, 0, ["small", window.Diagnostics.isLong(pause) ? "chat-delay long" : "chat-delay", `${t("repliedAfter")} ${window.Diagnostics.seconds(pause)}`]);
+      }
+      const bubble = add(`chat-bubble ${side}${kind}`, ...parts);
+      if (turn.turn !== undefined) bubble.dataset.turn = turn.turn;
     }
     if (turn.dtmf) add("chat-event", ["span", null, `⌨ ${t("keypadPressed")} ${turn.dtmf}`]);
     if (turn.note) add("chat-event", ["span", null, `📝 ${t("agentNote")}: ${turn.note}`]);

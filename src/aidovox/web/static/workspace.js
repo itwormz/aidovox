@@ -1565,14 +1565,14 @@ window.Workspace = (() => {
     }
     const { split, seconds, track, legend, isLong, NAMES, STAGES } = window.Diagnostics;
     const times = split(r),
-      scale = Math.max(...list.map((x) => x.segment_to_first_pcm_ms)),
+      scale = Math.max(...list.map((x) => split(x).pause)),
       main = panel(tr("Реплика № ", "Reply #") + r.turn);
     const total = node("strong", seconds(times.pause), isLong(times.pause) ? "long" : "");
     main.querySelector("h2")?.append(" · ", total);
     for (const stage of STAGES) {
       const line = node("div", null, "stage"),
         label = node("div", NAMES[stage]()),
-        only = { stt: 0, llm: 0, tts: 0, [stage]: times[stage] };
+        only = { ...Object.fromEntries(STAGES.map((name) => [name, 0])), [stage]: times[stage] };
       if (r.profiles?.[stage]?.model) label.append(node("small", r.profiles[stage].model));
       line.append(label, track(only, times.pause), node("strong", seconds(times[stage])));
       main.append(line);
@@ -1580,8 +1580,8 @@ window.Workspace = (() => {
     main.append(
       info(
         tr(
-          "Время от конца фразы собеседника до первого звука ответа. Передача по сети не входит.",
-          "Time from the end of the other side's phrase to the first sound of the reply, without network delivery.",
+          "Время от последнего слова собеседника до первого звука ответа. Передача по сети не входит.",
+          "Time from the other side's last word to the first sound of the reply, without network delivery.",
         ),
       ),
     );
@@ -1600,7 +1600,7 @@ window.Workspace = (() => {
       b.append(
         node("span", "№ " + x.turn),
         track(split(x), scale),
-        node("strong", seconds(x.segment_to_first_pcm_ms), isLong(x.segment_to_first_pcm_ms) ? "long" : ""),
+        node("strong", seconds(split(x).pause), isLong(split(x).pause) ? "long" : ""),
       );
       buttons.append(b);
     });

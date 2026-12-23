@@ -1,11 +1,12 @@
 """Response times and repeated requests for the diagnostics screen. No speech or text is stored."""
 
 import json
+import time
 
 from ..storage.database import Database
 
 KEEP = 5000
-LONG_PAUSE_MS = 1500
+KEEP_CALLS = 1000
 
 
 def save_turns(db: Database, records: list[dict]) -> None:
@@ -45,12 +46,27 @@ def save_repeat(db: Database, at: float) -> None:
         connection.execute("DELETE FROM voice_repeats WHERE at < ?", (at - 30 * 86400,))
 
 
-def troubles(db: Database, since: float) -> dict[str, list[float]]:
-    """When requests were repeated and when replies came late."""
-    repeats = db.connection.execute("SELECT at FROM voice_repeats WHERE at >= ?", (since,))
-    late = db.connection.execute(
-        "SELECT recorded_at FROM call_turn_timings WHERE recorded_at >= ?"
-        " AND json_extract(record, '$.segment_to_first_pcm_ms') > ?",
-        (since, LONG_PAUSE_MS),
-    )
-    return {"repeats": [row[0] for row in repeats], "long_pauses": [row[0] for row in late]}
+def save_issues(db: Database, session: str, issues: list[dict], started: float) -> None:
+    """Keep what went wrong in a finished call; an empty list means nothing did.
+
+    Requests to the voice services that were repeated since ``started`` belong to it too.
+    """
+    with db.transaction() as connection:
+        [repeats] = connection.execute(
+            "SELECT COUNT(*) FROM voice_repeats WHERE at >= ?", (started,)
+        ).fetchone()
+        connection.execute(
+            "INSERT OR REPLACE INTO call_issues(session, recorded_at, issues) VALUES(?, ?, ?)",
+            (session, time.time(), json.dumps([*issues, *[{"kind": "retry"}] * repeats])),
+        )
+        connection.execute(
+            "DELETE FROM call_issues WHERE session NOT IN"
+            " (SELECT session FROM call_issues ORDER BY recorded_at DESC LIMIT ?)",
+            (KEEP_CALLS,),
+        )
+
+
+def saved_issues(db: Database) -> dict[str, list[dict]]:
+    """The issues of each checked call by session."""
+    rows = db.connection.execute("SELECT session, issues FROM call_issues")
+    return {row[0]: json.loads(row[1]) for row in rows}

@@ -559,6 +559,16 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         CREATE TABLE voice_repeats (at REAL NOT NULL);
         """,
     ),
+    (
+        25,
+        """
+        CREATE TABLE call_issues (
+            session TEXT PRIMARY KEY,
+            recorded_at REAL NOT NULL,
+            issues TEXT NOT NULL
+        );
+        """,
+    ),
 )
 
 

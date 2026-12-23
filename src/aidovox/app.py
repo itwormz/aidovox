@@ -39,7 +39,7 @@ from .voice.contracts import VoiceError
 from .voice.loopback import VoiceLoopback
 from .voice.profiles import VoiceProfileService
 from .voice.service import VoiceService
-from .voice.turn_log import recent_turns, save_turns
+from .voice.turn_log import recent_turns, save_issues, save_turns
 from .web.agent import build_agent_admin_router, build_agent_router
 from .web.api import build_api_router
 from .web.artifacts import build_artifacts_router
@@ -125,6 +125,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for record in recent_turns(database):
             app.state.runtime_registry.record_metrics(record)
         app.state.runtime_registry.save_metrics = partial(save_turns, database)
+        app.state.runtime_registry.save_issues = partial(save_issues, database)
         app.state.runtime_server = None
         app.state.runtime_coordinator = None
 

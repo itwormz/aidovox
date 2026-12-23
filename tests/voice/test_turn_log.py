@@ -53,10 +53,12 @@ def test_old_timings_are_removed(database, monkeypatch):
     assert [record["turn"] for record in turn_log.recent_turns(database)] == [2, 3]
 
 
-def test_troubles_count_the_period_only(database):
-    turn_log.save_turns(
-        database, [turn("a", 1, 10, 2000), turn("b", 1, 100, 2000), turn("b", 2, 101, 1500)]
-    )
+def test_issues_of_a_call_include_repeated_requests(database):
     for at in (10, 100, 120):
         turn_log.save_repeat(database, at)
-    assert turn_log.troubles(database, 50) == {"repeats": [100, 120], "long_pauses": [100]}
+    turn_log.save_issues(database, "a", [{"kind": "slow", "turn": 2, "stage": "llm"}], 50)
+    turn_log.save_issues(database, "b", [], 200)
+    assert turn_log.saved_issues(database) == {
+        "a": [{"kind": "slow", "turn": 2, "stage": "llm"}, {"kind": "retry"}, {"kind": "retry"}],
+        "b": [],
+    }

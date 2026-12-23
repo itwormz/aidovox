@@ -47,6 +47,7 @@ from .audiosocket import (
     pcm_frames,
     resample_pcm16,
 )
+from .issues import IssueLog
 
 logger = logging.getLogger(__name__)
 
@@ -536,7 +537,9 @@ class CallRuntime:
         self.result: dict[str, object] = {}
         # Operator alerts in order; ``alert`` is the latest with its note and call time.
         self.alerts: list[str] = []
-        self._pauses: list[int] = []  # ms before each reply
+        self._pauses: list[int] = []  # ms before each reply, as the other side hears it
+        self.issues = IssueLog()
+        self.created_at = time.time()
         self.alert: dict[str, object] | None = None
         # Live supervision: listeners get tagged 20 ms frames, 0 = other side, 1 = our side.
         self.listeners: set[asyncio.Queue[bytes | None]] = set()
@@ -727,6 +730,7 @@ class CallRuntime:
                 self._operator_carry = b""
                 self._epoch += 1
                 self.takeover = True
+                self.issues.add("takeover", self._turn_index)
                 self._outgoing.clear()
                 self._pending_metrics = None
                 # The assistant's plans end here: no hang-up after its goodbye, no more keys.
@@ -839,6 +843,11 @@ class CallRuntime:
             self.hold_since = self.clock()
 
     @property
+    def with_person(self) -> bool:
+        """True unless a menu, hold music or a recording is known to be on the line."""
+        return self.line in ("", "person")
+
+    @property
     def hold_seconds(self) -> int:
         return int(self.clock() - self.hold_since) if self.hold_since is not None else 0
 
@@ -913,6 +922,7 @@ class CallRuntime:
             "outcome": self.outcome,
             "result": self.result,
             "alert": self.alert,
+            "issues": list(self.issues.items),
             "listeners": len(self.listeners),
             "takeover": self.takeover,
             "live_text": self.live_text,
@@ -1097,11 +1107,10 @@ class CallRuntime:
         if session_id is not None and metrics is not None:
             first, started = metrics.pop("first_pcm"), metrics.pop("started")
             metrics["segment_to_first_pcm_ms"] = round((first - started) * 1000)
-            self._pauses.append(metrics["segment_to_first_pcm_ms"])
+            self._pauses.append(self.issues.answered(metrics))
             record = {
                 "session": session_id,
                 "timestamp": time.time(),
-                "first_pcm_at": time.time() - (self.clock() - first),
                 **self.metric_context,
                 **metrics,
             }
@@ -1159,6 +1168,7 @@ class CallRuntime:
     def _raise_alert(self, code: str, note: str) -> None:
         """Ask the operator to step in (hold the lock)."""
         self.alerts.append(code)
+        self.issues.add(code, self._turn_index + 1)
         self.alert = {
             "code": code,
             "note": note,
@@ -1271,6 +1281,8 @@ class CallRuntime:
             user = {"role": "user", "text": text, "turn": number}
             self.turns.append(user)
         else:
+            if utterance and self.with_person:
+                self.issues.add("unheard", number)
             return
         self._queue_translation(len(self.turns) - 1)
         self.last_utterance_ms = round(len(utterance) * 1000 / self.sample_rate)
@@ -1306,6 +1318,8 @@ class CallRuntime:
             if spoken.held_back:
                 self._unfinished = user
                 self._held_replies += 1
+                if self._held_replies == 1:
+                    self.issues.add("hurried", number)
                 return
             self._held_replies = 0
             if self._overtaken(epoch):
@@ -1322,6 +1336,8 @@ class CallRuntime:
                 # The assistant talks to someone, so the hold is over even if the model did
                 # not say so; otherwise their speech would be skipped as hold music.
                 self.set_line("person")
+            if self.with_person:
+                self.issues.heard(user["text"], number)
             if spoken.result:
                 self.result.update(spoken.result)
             changed = outcome and outcome != self.outcome
@@ -1361,6 +1377,8 @@ class CallRuntime:
         if alert:
             agent["alert"] = alert
         self.turns.append(agent)
+        if self.with_person:
+            self.issues.said(answer, number)
         self._queue_translation(len(self.turns) - 1)
         if self.on_turn is not None:
             self.on_turn(user)
@@ -1478,6 +1496,7 @@ class RuntimeRegistry:
         self.closed_dials: deque[str] = deque(maxlen=200)
         self._recent_metrics: deque[dict] = deque(maxlen=200)
         self.save_metrics: Callable[[list[dict]], None] | None = None
+        self.save_issues: Callable[[str, list[dict], float], None] | None = None
 
     @property
     def busy(self) -> bool:
@@ -1489,13 +1508,18 @@ class RuntimeRegistry:
             self.dial.connected = True
 
     def drop(self, key: str, outcome: str = "") -> None:
-        self._runtimes.pop(key, None)
+        runtime = self._runtimes.pop(key, None)
         turns = [record for record in self._recent_metrics if record["session"] == key]
         if turns and self.save_metrics is not None:
             try:
                 self.save_metrics(turns)
             except Exception:
                 logger.error("Could not save call timings")
+        if runtime is not None and self.save_issues is not None:
+            try:
+                self.save_issues(key, runtime.issues.items, runtime.created_at)
+            except Exception:
+                logger.error("Could not save call issues")
         if self.dial and self.dial.key == key:
             self.dial.end("finished", outcome)
 
@@ -1511,7 +1535,6 @@ class RuntimeRegistry:
     def metrics(self, since: float = 0) -> dict:
         """Calls in progress and the turns recorded after ``since``, newest first."""
         return {
-            "now": time.time(),
             "calls": [{"key": key, **runtime.status()} for key, runtime in self._runtimes.items()],
             "turns": [r for r in reversed(self._recent_metrics) if r["timestamp"] > since],
         }
@@ -1530,6 +1553,7 @@ class RuntimeRegistry:
             return runtime.switch_language(text)
         elif action == "coach":
             runtime.coach(text)
+            runtime.issues.add("hint", runtime.next_turn)
         elif action == "translate":
             return runtime.set_translation(text)
         elif action == "takeover":

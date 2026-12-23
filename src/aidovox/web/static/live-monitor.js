@@ -2,14 +2,12 @@
 // The call in progress on the diagnostics dashboard: who speaks now, what the assistant is
 // doing, the conversation, and the controls to listen, speak or stop.
 window.LiveMonitor = (() => {
-  const WINDOW = 60000; // milliseconds of the call on the sound chart
-  const STEP = 100; // one bar of the sound chart
-  const STEPS = [["listening"], ["stt"], ["llm"], ["tts", "playback"]];
+  const STEP = 100, KEPT = 10; // the loudest sample of each 100 ms, for one second
   const tr = (ru, en) => (language === "ru" ? ru : en);
   const ui = () => window.Workspace.ui;
   let chosen = "", socket = null, socketKey = "", retryAt = 0;
-  let sound = [new Map(), new Map()]; // side -> time slot -> loudest sample, 0..1
-  let waits = [], parts = null;
+  let sound = [new Map(), new Map()]; // the other side, our side: time slot -> loudness 0..1
+  let parts = null, busySince = 0;
 
   function loudness(bytes) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -20,9 +18,9 @@ window.LiveMonitor = (() => {
   function hear(data, now = Date.now()) {
     const bytes = new Uint8Array(data), side = sound[bytes[0] ? 1 : 0], slot = Math.floor(now / STEP);
     side.set(slot, Math.max(side.get(slot) || 0, loudness(bytes.subarray(1))));
-    if (side.size > (2 * WINDOW) / STEP) for (const old of side.keys()) if (old < slot - WINDOW / STEP) side.delete(old);
+    for (const old of side.keys()) if (old <= slot - KEPT) side.delete(old);
   }
-  // Only measures the sound for the chart; hearing it is the Listen button's job.
+  // Only measures how loud each side is; hearing it is the Listen button's job.
   function connect(key) {
     if (socketKey === key && (socket || Date.now() < retryAt)) return;
     disconnect();
@@ -37,82 +35,62 @@ window.LiveMonitor = (() => {
   }
   function disconnect() {
     const own = socket;
-    socket = null; socketKey = ""; retryAt = 0; waits = [];
+    socket = null; socketKey = ""; retryAt = 0;
     sound = [new Map(), new Map()];
     own?.close();
   }
 
-  // The pauses before replies as spans of time, in this browser's clock.
-  function pauses(turns, key, offset) {
-    waits = turns.filter((turn) => turn.session === key && turn.first_pcm_at).map((turn) => {
-      const times = window.Diagnostics.split(turn), end = turn.first_pcm_at * 1000 + offset;
-      return { ...times, start: end - times.pause, end };
-    });
+  // How loud a side is right now: the peak of the last 0.4 s.
+  function level(side, now = Date.now()) {
+    let peak = 0;
+    for (const [slot, value] of sound[side]) if (slot > now / STEP - 5) peak = Math.max(peak, value);
+    return peak;
+  }
+  // What is happening this moment, in one sentence.
+  function doing(call, them, us) {
+    if (us > 0.01) return ["us", call.takeover ? tr("Говорите вы", "You are speaking") : tr("Говорит помощник", "The assistant is speaking")];
+    if (them > 0.01) return ["them", tr("Говорит собеседник", "The other side is speaking")];
+    if (call.stage === "stt") return ["busy", tr("Помощник разбирает услышанное", "The assistant is working out what was said")];
+    if (call.stage === "llm") return ["busy", tr("Помощник думает над ответом", "The assistant is thinking of a reply")];
+    if (call.stage === "tts") return ["busy", tr("Помощник готовит голос", "The assistant is preparing the voice")];
+    return ["quiet", tr("Тишина, помощник слушает", "Silence, the assistant is listening")];
   }
   function paint() {
-    const canvas = parts?.canvas;
-    if (!canvas?.isConnected || document.hidden || !canvas.clientWidth) return;
-    const ratio = window.devicePixelRatio || 1, width = canvas.clientWidth, height = canvas.clientHeight;
-    if (canvas.width !== Math.round(width * ratio)) { canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio); }
-    const pen = canvas.getContext("2d"), css = getComputedStyle(canvas), color = (name) => css.getPropertyValue(name).trim();
-    pen.setTransform(ratio, 0, 0, ratio, 0, 0);
-    pen.clearRect(0, 0, width, height);
-    const now = Date.now(), x = (at) => width - ((now - at) / WINDOW) * width;
-    const lane = (height - 34) / 2, middle = [lane / 2, lane + 16 + lane / 2];
-    pen.fillStyle = color("--border");
-    for (const y of middle) pen.fillRect(0, y, width, 1);
-    for (let back = 10; back < 60; back += 10) pen.fillRect(x(now - back * 1000), 0, 1, height - 16);
-    const bar = Math.max(1.5, (width * STEP) / WINDOW - 1);
-    sound.forEach((side, index) => {
-      pen.fillStyle = color(index ? "--accent" : "--success");
-      for (const [slot, value] of side) {
-        const left = x(slot * STEP), tall = Math.max(1, Math.min(1, value * 1.6) * lane);
-        if (left > -bar && value > 0.004) pen.fillRect(left, middle[index] - tall / 2, bar, tall);
-      }
-    });
-    for (const wait of waits) {
-      let at = wait.start;
-      for (const stage of window.Diagnostics.STAGES) {
-        const left = x(at), right = x(at + wait[stage]);
-        at += wait[stage];
-        if (right < 0) continue;
-        pen.fillStyle = color("--chart-" + stage);
-        pen.fillRect(left, lane + 4, Math.max(1, right - left - 1), 8);
-      }
-    }
-    pen.fillStyle = color("--muted");
-    pen.font = "11px " + css.fontFamily;
-    pen.textBaseline = "bottom";
-    for (let back = 10; back < 60; back += 10) { pen.textAlign = "center"; pen.fillText("−" + back + tr(" с", " s"), x(now - back * 1000), height); }
-    pen.textAlign = "right"; pen.fillText(tr("сейчас", "now"), width, height);
-  }
-
-  function stepper() {
-    const { node } = ui(), box = node("ol", null, "live-steps");
-    for (const label of [tr("Слушает", "Listens"), tr("Распознаёт", "Recognises"), tr("Думает", "Thinks"), tr("Говорит", "Speaks")]) box.append(node("li", label));
-    return box;
+    if (!parts || document.hidden) return;
+    const levels = [level(0), level(1)], [kind, text] = doing(parts.call, ...levels);
+    busySince = kind === "busy" ? busySince || Date.now() : 0;
+    const waiting = busySince ? Date.now() - busySince : 0;
+    parts.now.className = "live-now now-" + kind;
+    parts.now.textContent = text + (waiting > 300 ? " · " + window.Diagnostics.seconds(waiting) : "");
+    parts.meters.forEach((bar, side) => (bar.style.width = Math.min(100, levels[side] * 160) + "%"));
   }
   function stage(name) {
-    if (!parts) return;
-    [...parts.steps.children].forEach((item, index) => {
-      if (STEPS[index].includes(name)) item.setAttribute("aria-current", "step");
-      else item.removeAttribute("aria-current");
-    });
+    if (parts) parts.call = { ...parts.call, stage: name };
   }
+  // How fast the assistant replies, as the other side hears it.
+  function verdict(turns) {
+    const { split, seconds } = window.Diagnostics, pauses = turns.map((turn) => split(turn).pause);
+    if (!pauses.length) return "";
+    return tr("Отвечает в среднем через ", "Replies on average after ") + seconds(pauses.reduce((sum, value) => sum + value, 0) / pauses.length);
+  }
+  // Scrolls the conversation to the place of an issue and marks it for a moment.
+  function reveal(chat, kind, turn) {
+    const own = ["slow", "repeated", "question", "code", "holder", "ai_refused", "service"].includes(kind);
+    const places = [...chat.querySelectorAll("[data-turn]")], here = places.filter((item) => Number(item.dataset.turn) === turn);
+    const bubble = here.find((item) => item.classList.contains("us") === own) || here[0] || places.find((item) => Number(item.dataset.turn) > turn) || places.at(-1);
+    if (!bubble) return;
+    const log = bubble.closest(".chat");
+    log.scrollTop += bubble.getBoundingClientRect().top - log.getBoundingClientRect().top - log.clientHeight / 3;
+    chat.querySelector(".revealed")?.classList.remove("revealed");
+    void bubble.offsetWidth; // restarts the animation when the same place is shown again
+    bubble.classList.add("revealed");
+  }
+  const delays = (turns) => new Map(turns.map((turn) => [turn.turn, window.Diagnostics.split(turn).pause]));
   function figures(turns) {
     if (!parts) return;
-    const { node } = ui(), { seconds, split, isLong } = window.Diagnostics;
-    const own = turns.filter((turn) => turn.session === parts.key).map((turn) => split(turn).pause);
-    const average = own.reduce((sum, value) => sum + value, 0) / own.length;
-    parts.figures.replaceChildren(...[
-      [tr("Последняя пауза", "Last pause"), own[0]],
-      [tr("Средняя", "Average"), average],
-      [tr("Самая долгая", "Longest"), own.length ? Math.max(...own) : undefined],
-    ].map(([name, value]) => {
-      const item = node("div");
-      item.append(node("span", name, "muted"), node("strong", own.length ? seconds(value) : "—", isLong(value) ? "long" : ""));
-      return item;
-    }));
+    parts.turns = turns.filter((turn) => turn.session === parts.key);
+    parts.verdict.textContent = verdict(parts.turns);
+    talk(parts.call);
   }
 
   function build(call) {
@@ -122,12 +100,13 @@ window.LiveMonitor = (() => {
     title.append(state, name, who);
     const actions = node("div"), alert = node("div"), left = node("div", null, "live-left"), right = node("div", null, "live-right");
     head.append(title, actions);
-    const steps = stepper(), lanes = node("div", null, "live-lanes"), canvas = node("canvas");
-    canvas.setAttribute("role", "img");
-    canvas.setAttribute("aria-label", tr("Звук за последнюю минуту: сверху собеседник, снизу помощник, между ними паузы перед ответом", "Sound of the last minute: the other side on top, the assistant below, the pauses before replies between them"));
-    lanes.append(node("span", tr("Собеседник", "Other side")), node("span", tr("Помощник", "Assistant")), canvas);
-    const numbers = node("div", null, "live-figures");
-    left.append(steps, lanes, window.Diagnostics.legend(), numbers);
+    const now = node("strong"), verdictLine = node("p", null, "muted"), problems = node("div"), meters = [];
+    left.append(now);
+    for (const [name, cls] of [[tr("Собеседник", "Other side"), "them"], [tr("Помощник", "Assistant"), "us"]]) {
+      const row = node("div", null, "volume"), track = node("span", null, "track"), bar = node("i", null, "volume-" + cls);
+      track.append(bar); row.append(node("span", name), track); meters.push(bar); left.append(row);
+    }
+    left.append(problems, verdictLine);
     const chat = node("div", null, "live-chat"), tip = node("form", null, "live-tip"), input = node("input");
     input.placeholder = tr("Подсказать помощнику…", "Give the assistant a hint…");
     input.setAttribute("aria-label", tr("Подсказка помощнику", "Hint for the assistant"));
@@ -145,48 +124,11 @@ window.LiveMonitor = (() => {
     const others = node("div", null, "chips");
     card.append(others, head, alert, body);
     box.replaceChildren(card);
-    parts = { key: call.key, language, call, state, name, who, actions, alert, steps, canvas, figures: numbers, chat, others };
-  }
-  // Who spoke when, in milliseconds from the start, worked out from the reply timings.
-  function timeline(turns) {
-    const spans = [];
-    for (const turn of turns.filter((item) => item.first_pcm_at)) {
-      const times = window.Diagnostics.split(turn), reply = turn.first_pcm_at * 1000, heard = reply - times.pause;
-      const quiet = heard - turn.vad_silence_target_ms;
-      spans.push({ turn, kind: "them", start: quiet - turn.utterance_audio_ms, end: quiet });
-      let at = heard;
-      for (const stage of window.Diagnostics.STAGES) { spans.push({ turn, kind: stage, start: at, end: at + times[stage] }); at += times[stage]; }
-      spans.push({ turn, kind: "us", start: reply, end: reply + turn.reply_audio_ms });
-    }
-    const start = Math.min(...spans.map((span) => span.start)), length = Math.max(...spans.map((span) => span.end)) - start;
-    return { length: spans.length ? length : 0, spans: spans.map((span) => ({ ...span, start: span.start - start, end: span.end - start })) };
-  }
-  function wholeCall(turns) {
-    const { node, fmt } = ui(), { length, spans } = timeline(turns), box = node("div", null, "call-map");
-    if (!spans.length) {
-      box.className = "call-map-empty muted";
-      box.textContent = tr("Задержки этого звонка не сохранились.", "The delays of this call were not saved.");
-      return box;
-    }
-    box.append(node("span", tr("Собеседник", "Other side"), "lane-name"), node("span", tr("Помощник", "Assistant"), "lane-name"));
-    for (const { turn, kind, start, end } of spans) {
-      const part = node("i", null, "span-" + kind);
-      part.style.left = (100 * start) / length + "%";
-      part.style.width = (100 * (end - start)) / length + "%";
-      part.title = `№ ${turn.turn} · ${tr("пауза", "pause")} ${window.Diagnostics.seconds(turn.segment_to_first_pcm_ms)}`;
-      part.onclick = () => window.Workspace.openTurn(turn.session, turn.turn);
-      box.append(part);
-    }
-    for (let quarter = 0; quarter <= 4; quarter++) {
-      const mark = node("span", fmt(Math.round((length * quarter) / 4000)), "map-time");
-      mark.style.left = 25 * quarter + "%";
-      box.append(mark);
-    }
-    return box;
+    parts = { key: call.key, language, call, state, name, who, actions, alert, now, meters, verdict: verdictLine, problems, chat, others, card, turns: [] };
   }
   const transcripts = new Map();
-  function last(call, turns) {
-    const { node, button, fmt } = ui(), { seconds, split, isLong, moment } = window.Diagnostics;
+  function last(call, turns, issues) {
+    const { node, button, fmt } = ui(), { seconds, split, moment, issueList } = window.Diagnostics;
     const card = node("div", null, "card"), head = node("div", null, "live-head"), title = node("div"), actions = node("div", null, "actions");
     const code = call.outcome?.outcome, line = node("div", null, "last-title");
     line.append(node("h2", call.title || tr("Звонок без сценария", "Call without a scenario")));
@@ -199,20 +141,15 @@ window.LiveMonitor = (() => {
     );
     head.append(title, actions);
     const pauses = turns.map((turn) => split(turn).pause), average = pauses.length ? pauses.reduce((sum, value) => sum + value, 0) / pauses.length : call.outcome?.pause_ms;
-    const numbers = node("div", null, "live-figures last-figures");
-    for (const [name, value, long] of [
-      [tr("Длительность", "Length"), call.outcome?.seconds ? fmt(call.outcome.seconds) : "—"],
-      [tr("Реплик помощника", "Replies"), pauses.length || "—"],
-      [tr("Средняя пауза", "Average pause"), average ? seconds(average) : "—", isLong(average)],
-      [tr("Самая долгая", "Longest"), pauses.length ? seconds(Math.max(...pauses)) : "—", pauses.length && isLong(Math.max(...pauses))],
-    ]) {
-      const item = node("div");
-      item.append(node("span", name, "muted"), node("strong", value, long ? "long" : ""));
-      numbers.append(item);
-    }
     const body = node("div", null, "live-body"), left = node("div", null, "live-left"), chat = node("div", null, "live-chat");
-    left.append(numbers, wholeCall(turns));
-    if (turns.length) left.append(window.Diagnostics.legend());
+    left.append(issues ? issueList(issues, (kind, turn) => reveal(chat, kind, turn)) : node("p", tr("Проблемы этого звонка неизвестны: он был раньше, чем появилась проверка.", "The problems of this call are unknown: it was made before the check existed."), "muted"));
+    const list = node("dl", null, "last-facts");
+    for (const [name, value] of [
+      ...(call.outcome ? resultFacts({ ...call.outcome, alerts: [] }) : []),
+      [tr("Длительность", "Length"), call.outcome?.seconds && fmt(call.outcome.seconds)],
+      [tr("Отвечал в среднем через", "Replied on average after"), average && seconds(average)],
+    ]) if (value) list.append(node("dt", name), node("dd", value));
+    left.append(list);
     body.append(left, chat);
     card.append(head, body);
     const say = (text) => chat.replaceChildren(node("p", text, "muted"));
@@ -223,7 +160,7 @@ window.LiveMonitor = (() => {
         transcripts.clear();
         transcripts.set(id, api("/api/calls/runtime/history/" + encodeURIComponent(id)));
       }
-      transcripts.get(id).then((lines) => chat.replaceChildren(chatView(lines)), () => {
+      transcripts.get(id).then((lines) => chat.replaceChildren(chatView(lines, { delays: delays(turns) })), () => {
         transcripts.delete(id);
         say(tr("Не удалось загрузить разговор.", "Could not load the conversation."));
       });
@@ -232,12 +169,12 @@ window.LiveMonitor = (() => {
   }
   function idle(dial) {
     const { node, button } = ui(), box = $("live-monitor"), dialing = dial?.state === "dialing";
-    const { call, turns, saving } = window.Diagnostics.latest();
-    const signature = JSON.stringify(["idle", language, dialing, saving, call?.key, call?.title, call?.transcript_id, call?.outcome?.outcome, turns.length]);
+    const { call, issues, turns, saving } = window.Diagnostics.latest();
+    const signature = JSON.stringify(["idle", language, dialing, saving, call?.key, call?.title, call?.transcript_id, call?.outcome?.outcome, turns.length, issues]);
     parts = null;
     if (box.dataset.idle === signature && box.children.length) return;
     box.dataset.idle = signature;
-    if (call && !dialing && !saving) { box.replaceChildren(last(call, turns)); return; }
+    if (call && !dialing && !saving) { box.replaceChildren(last(call, turns, issues)); return; }
     const card = node("div", null, "card live-idle"), text = node("div");
     text.append(
       node("strong", dialing ? tr("Набираем номер…", "Dialing…") : saving ? tr("Звонок завершён, собираем итоги…", "The call has ended, collecting the results…") : tr("Звонков ещё не было", "No calls yet")),
@@ -253,13 +190,12 @@ window.LiveMonitor = (() => {
     if (!call || past) { disconnect(); idle(past ? null : dial); return past; }
     const { node, button } = ui(), live = window.Workspace.live;
     connect(call.key);
-    if (parts?.key !== call.key || parts.language !== language || !parts.canvas.isConnected) build(call);
+    if (parts?.key !== call.key || parts.language !== language || !parts.card.isConnected) build(call);
     parts.call = call;
     delete $("live-monitor").dataset.idle;
     parts.state.textContent = live.state(call);
     parts.name.textContent = call.title || tr("Телефонный звонок", "Phone call");
     parts.who.textContent = call.target || "";
-    stage(call.stage);
     const several = calls.length > 1 ? calls.map((item) => item.key + item.title).join() + call.key : "";
     if (parts.several !== several) {
       parts.several = several;
@@ -277,18 +213,26 @@ window.LiveMonitor = (() => {
       parts.actions.replaceChildren(actions);
       parts.alert.replaceChildren(...(alert ? [alert] : []));
     }
-    const lines = call.greeting ? [{ role: "agent", text: call.greeting, translation: call.greeting_translation }, ...call.messages] : call.messages;
-    const marker = JSON.stringify([call.partial, call.translation, lines.map((line) => [line.text, line.translation])]);
-    if (parts.marker !== marker) {
-      parts.marker = marker;
-      const chat = chatView(lines, { translation: call.translation, partial: call.partial });
-      parts.chat.replaceChildren(lines.length || call.partial ? chat : node("p", tr("Разговор ещё не начался.", "Nobody has spoken yet."), "muted"));
-      chat.scrollTop = chat.scrollHeight;
+    const found = JSON.stringify(call.issues);
+    if (parts.found !== found) {
+      parts.found = found;
+      parts.problems.replaceChildren(window.Diagnostics.issueList(call.issues, (kind, turn) => reveal(parts.chat, kind, turn)));
     }
+    talk(call);
+  }
+  function talk(call) {
+    const { node } = ui();
+    const lines = call.greeting ? [{ role: "agent", text: call.greeting, translation: call.greeting_translation }, ...call.messages] : call.messages;
+    const marker = JSON.stringify([call.partial, call.translation, parts.turns.length, lines.map((line) => [line.text, line.translation])]);
+    if (parts.marker === marker) return;
+    parts.marker = marker;
+    const chat = chatView(lines, { translation: call.translation, partial: call.partial, delays: delays(parts.turns) });
+    parts.chat.replaceChildren(lines.length || call.partial ? chat : node("p", tr("Разговор ещё не начался.", "Nobody has spoken yet."), "muted"));
+    chat.scrollTop = chat.scrollHeight;
   }
   setInterval(() => {
     if ($("status-panel").hidden) { if (socket) disconnect(); return; }
     paint();
   }, STEP);
-  return { draw, timeline, stage, figures, pauses, hear, disconnect, get key() { return parts?.key; }, get heard() { return sound; } };
+  return { draw, stage, figures, verdict, doing, hear, disconnect, get key() { return parts?.key; }, get heard() { return sound; } };
 })();
