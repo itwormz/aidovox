@@ -348,6 +348,7 @@ def test_real_audio_session_saves_redacted_transcript_to_history(calls, agent_ha
         since = {"since": record["timestamp"]}
         assert client.get("/api/calls/runtime/metrics", params=since).json()["turns"] == []
         assert recent_turns(client.app.state.database) == [record]
+        assert client.get(f"/api/calls/runtime/timings/{record['session']}").json() == [record]
         assert client.get("/api/calls/runtime/troubles").json() == {
             "repeats": [],
             "long_pauses": [],

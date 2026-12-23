@@ -34,6 +34,7 @@ def test_registry_saves_only_the_finished_call(database):
     assert turn_log.recent_turns(database) == [first, second]
     registry.drop("b")
     assert turn_log.recent_turns(database) == [first, other, second]
+    assert turn_log.call_turns(database, "a") == [second, first]
 
 
 def test_a_failed_save_does_not_break_the_end_of_a_call():

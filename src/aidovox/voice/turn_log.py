@@ -30,6 +30,15 @@ def recent_turns(db: Database, limit: int = 200) -> list[dict]:
     return [json.loads(row["record"]) for row in reversed(rows)]
 
 
+def call_turns(db: Database, session: str) -> list[dict]:
+    """The saved turns of one call, newest first."""
+    rows = db.connection.execute(
+        "SELECT record FROM call_turn_timings WHERE session = ? ORDER BY recorded_at DESC",
+        (session,),
+    ).fetchall()
+    return [json.loads(row["record"]) for row in rows]
+
+
 def save_repeat(db: Database, at: float) -> None:
     with db.transaction() as connection:
         connection.execute("INSERT INTO voice_repeats(at) VALUES(?)", (at,))

@@ -57,3 +57,19 @@ test("the sound chart keeps the loudest sample of each side for a minute", () =>
   for (let slot = 0; slot < 2000; slot++) context.LiveMonitor.hear(frame(1, 5), slot * 100);
   assert.ok(us.size <= 1201);
 });
+
+test("a finished call is laid out from its reply timings", () => {
+  const context = { language: "en", setInterval() {}, document: {} };
+  context.window = context;
+  const read = (name) => readFileSync(new URL("../../src/aidovox/web/static/" + name, import.meta.url), "utf8");
+  vm.runInNewContext(read("live-monitor.js"), context);
+  vm.runInNewContext(read("diagnostics.js"), context);
+  const { length, spans } = context.LiveMonitor.timeline([
+    turn({ first_pcm_at: 100, utterance_audio_ms: 2000, reply_audio_ms: 3000, vad_silence_target_ms: 600 }),
+  ]);
+  assert.equal(length, 6900);
+  assert.deepEqual(plain(spans.map(({ kind, start, end }) => [kind, start, end])), [
+    ["them", 0, 2000], ["stt", 2600, 2900], ["llm", 2900, 3600], ["tts", 3600, 3900], ["us", 3900, 6900],
+  ]);
+  assert.equal(context.LiveMonitor.timeline([]).length, 0);
+});

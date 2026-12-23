@@ -22,6 +22,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Diagnostics is a live dashboard. During a call it shows who is speaking, what the
   assistant is doing, the sound of the last minute with the pauses before replies, and the
   conversation; you can listen, give a hint, speak yourself, pause or end the call there.
+  Between calls it shows the latest one, or any call you choose, with its charts: the
+  outcome, the length, who spoke when and the conversation.
 - Diagnostics charts the delay of each reply by recognition, model and voice, and the
   week's late replies, repeated requests and broken calls by day. Response times are kept
   across restarts, without any speech or text.

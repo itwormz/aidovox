@@ -29,7 +29,7 @@ from ..tasks.cases import with_case
 from ..tasks.schema import TaskDocument
 from ..tasks.store import TaskConflictError, TaskNotFoundError, TaskValidationError
 from ..telephony.runtime import DTMF_KEYS, KeypadError
-from ..voice.turn_log import troubles
+from ..voice.turn_log import call_turns, troubles
 
 # One second of 8 kHz PCM16 per microphone message is plenty.
 MAX_MICROPHONE_CHUNK = 16_000
@@ -395,6 +395,18 @@ def build_calls_router() -> APIRouter:
         if coordinator and coordinator.account_id != principal.account_id:
             return {"now": time.time(), "calls": [], "turns": []}
         return request.app.state.runtime_registry.metrics(since)
+
+    @router.get("/timings/{key}")
+    async def call_timings(
+        key: str,
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+    ) -> list[dict]:
+        """The response times of one finished call, newest first."""
+        coordinator = request.app.state.runtime_coordinator
+        if coordinator and coordinator.account_id != principal.account_id:
+            return []
+        return call_turns(request.app.state.database, key)
 
     @router.get("/troubles")
     async def call_troubles(

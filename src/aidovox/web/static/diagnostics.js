@@ -17,6 +17,7 @@ window.Diagnostics = (() => {
     llm: () => tr("Модель", "Model"),
     tts: () => tr("Голос", "Voice"),
   };
+  let chosen = "", chosenTurns = [];
   let turns = [], history = [], events = { repeats: [], long_pauses: [] }, report = null;
 
   function seconds(ms) {
@@ -57,6 +58,8 @@ window.Diagnostics = (() => {
     return day(at).toLowerCase() + ", " + time(at);
   }
 
+  // The charts cover the chosen call, or the latest replies of all calls.
+  const shownTurns = () => (chosen ? chosenTurns : turns);
   function sparkline(values, key) {
     const make = (tag, attributes) => {
       const item = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -73,7 +76,7 @@ window.Diagnostics = (() => {
     return svg;
   }
   function drawTiles() {
-    const times = turns.slice(0, AVERAGED).map(split);
+    const times = (chosen ? shownTurns() : turns.slice(0, AVERAGED)).map(split);
     $("diagnostics-tiles").replaceChildren(...["pause", ...STAGES].map((key) => {
       const box = el("div", null, "card stat"), line = el("div", null, "stat-line");
       box.append(el("span", NAMES[key](), "muted"), line);
@@ -100,7 +103,7 @@ window.Diagnostics = (() => {
     return box;
   }
   function drawDelays() {
-    const shown = turns.slice(0, COLUMNS).reverse(), times = shown.map(split);
+    const shown = shownTurns().slice(0, chosen ? 120 : COLUMNS).reverse(), times = shown.map(split);
     const card = $("diagnostics-delays"), head = el("div", null, "dash-head"), plot = el("div", null, "plot"), columns = el("div", null, "columns");
     const top = Math.max(2000, Math.ceil(Math.max(0, ...times.map((item) => item.pause)) / 1000) * 1000);
     head.append(el("h2", tr("Задержка каждой реплики", "Delay of each reply")), legend());
@@ -129,7 +132,7 @@ window.Diagnostics = (() => {
       column.onclick = () => window.Workspace.openTurn(turn.session, turn.turn);
       columns.append(column);
     });
-    if (!shown.length) plot.append(el("p", tr("Задержки появятся с первой репликой помощника", "Delays appear with the assistant's first reply"), "plot-empty"));
+    if (!shown.length) plot.append(el("p", chosen ? tr("Задержки этого звонка не сохранились", "The delays of this call were not saved") : tr("Задержки появятся с первой репликой помощника", "Delays appear with the assistant's first reply"), "plot-empty"));
     const axis = el("div", null, "plot-axis");
     if (shown.length) axis.append(el("span", moment(shown[0])), el("span", tr("новые справа · нажмите столбец, чтобы открыть реплику", "newest on the right · press a column to open the reply")), el("span", moment(shown.at(-1))));
     card.replaceChildren(head, plot, axis);
@@ -189,8 +192,9 @@ window.Diagnostics = (() => {
       fill.style.width = (100 * pause) / top + "%";
       bar.append(fill);
       row.append(text, bar, el("strong", pause ? seconds(pause) : "—", isLong(pause) ? "long" : ""));
-      row.title = tr("Средняя пауза перед ответом", "Average pause before a reply");
-      row.onclick = () => run(() => window.Calls.open(call.key), row);
+      row.title = tr("Показать статистику звонка", "Show this call's figures");
+      if (call.key === chosen) row.setAttribute("aria-current", "true");
+      row.onclick = () => run(() => choose(call.key), row);
       card.append(row);
     }
   }
@@ -213,14 +217,14 @@ window.Diagnostics = (() => {
   function draw() {
     drawTiles(); drawDelays(); drawTroubles(); drawCalls(); drawLinks();
   }
-  let offset = 0, calling = false, busy = false, drawn = "", rest = 0;
+  let offset = 0, calling = false, busy = false, drawn = "", rest = 0, saving = false;
   async function refresh() {
     if (busy) return;
     busy = true;
     try {
       const data = await api("/api/calls/runtime/metrics?since=" + (turns[0]?.timestamp || 0));
       offset = Date.now() - data.now * 1000;
-      if (calling && !data.calls.length) rest = Date.now() - 12000; // the finished call is saved in a moment
+      if (calling && !data.calls.length) { rest = Date.now() - 12000; saving = true; } // the finished call is saved in a moment
       calling = data.calls.length > 0;
       turns = [...data.turns, ...turns].slice(0, KEPT);
       const key = JSON.stringify([language, turns.length, turns[0]?.timestamp]);
@@ -236,13 +240,43 @@ window.Diagnostics = (() => {
   async function loadRest() {
     rest = Date.now();
     [events, history, report] = await Promise.all([api("/api/calls/runtime/troubles"), api("/api/calls/runtime/history"), loadReadiness()]);
-    drawTroubles(); drawCalls(); drawLinks();
+    saving = false;
+    drawChoice(); drawTroubles(); drawCalls(); drawLinks();
+    window.Workspace.live.draw();
+  }
+  const newestFirst = () => history.slice().sort((a, b) => b.created_at - a.created_at);
+  // The chosen or the newest saved call with its reply timings, oldest first.
+  function latest() {
+    const call = chosen ? history.find((item) => item.key === chosen) : newestFirst()[0];
+    const own = chosen ? chosenTurns : turns.filter((turn) => turn.session === call?.key);
+    return { call, saving: (saving || calling) && !chosen, turns: own.slice().reverse() };
+  }
+  async function choose(key) {
+    const found = key ? await api("/api/calls/runtime/timings/" + encodeURIComponent(key)) : [];
+    chosen = key; chosenTurns = found;
+    drawChoice(); draw();
+    window.Workspace.live.draw();
+    if (key) $("live-monitor").scrollIntoView?.({ block: "nearest" });
+  }
+  function drawChoice() {
+    const select = $("diagnostics-call"), rows = newestFirst().slice(0, 50);
+    if (chosen && !history.some((call) => call.key === chosen)) { chosen = ""; chosenTurns = []; } // deleted
+    const options = [["", tr("Все звонки", "All calls")], ...rows.map((call) => [call.key, (call.title || tr("Без сценария", "No scenario")) + " · " + moment({ timestamp: call.created_at })])];
+    if (chosen && !rows.some((call) => call.key === chosen)) { const call = history.find((item) => item.key === chosen); options.push([chosen, (call.title || "") + " · " + moment({ timestamp: call.created_at })]); }
+    const signature = JSON.stringify(options);
+    if (select.dataset.signature !== signature) {
+      select.dataset.signature = signature;
+      select.replaceChildren(...options.map(([value, text]) => { const option = el("option", text); option.value = value; return option; }));
+    }
+    select.setAttribute("aria-label", tr("Звонок", "Call"));
+    select.value = chosen;
+    select.onchange = () => run(() => choose(select.value), select);
   }
   async function load() {
     await Promise.all([refresh(), loadRest()]);
   }
   function reset() {
-    turns = []; history = []; report = null; drawn = ""; events = { repeats: [], long_pauses: [] };
+    turns = []; history = []; chosen = ""; chosenTurns = []; report = null; delete $("diagnostics-call").dataset.signature; drawn = ""; saving = false; events = { repeats: [], long_pauses: [] };
     window.LiveMonitor.disconnect();
   }
   let ticks = 0;
@@ -251,5 +285,5 @@ window.Diagnostics = (() => {
     if (calling || ++ticks % 4 === 0) refresh().catch(() => {});
     if (Date.now() - rest > 15000) loadRest().catch(() => {});
   }, 500);
-  return { load, reset, split, seconds, state, track, legend, moment, isLong, byDay, NAMES, STAGES };
+  return { load, reset, latest, choose, get chosen() { return chosen; }, split, seconds, state, track, legend, moment, isLong, byDay, NAMES, STAGES };
 })();

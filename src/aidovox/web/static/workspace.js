@@ -239,6 +239,7 @@ window.Workspace = (() => {
       "telephony-integrations",
       "models-components",
       "voices-list",
+      "diagnostics-call",
       "diagnostics-tiles",
       "live-monitor",
       "diagnostics-delays",
@@ -1238,9 +1239,12 @@ window.Workspace = (() => {
     [c.key, c.paused, c.recording, c.takeover, LiveAudio.listening, LiveAudio.talking, language, openAlert(c)?.seq].join();
   function drawLive() {
     if (viewId === "status-panel") {
-      $("live-strip").hidden = true;
-      window.LiveMonitor.draw(active, lastDial);
-      return;
+      // While an earlier call is chosen, the strip leads to the one in progress.
+      const past = window.LiveMonitor.draw(active, lastDial);
+      if (!past || !active.length) {
+        $("live-strip").hidden = true;
+        return;
+      }
     }
     const c = active.find((x) => x.key === watchKey) || active[0];
     const live = viewId === "live-panel";
@@ -1270,7 +1274,7 @@ window.Workspace = (() => {
       const strip = $("live-strip");
       if (strip.dataset.key !== c.key || !strip.firstChild) {
         strip.dataset.key = c.key;
-        const open = button("", () => liveView(c.key), "return-live");
+        const open = button("", () => (viewId === "status-panel" ? window.Diagnostics.choose("") : liveView(c.key)), "return-live");
         open.append(node("span", null, "dot"), node("span"), node("strong"));
         strip.replaceChildren(open);
       }

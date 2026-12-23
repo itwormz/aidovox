@@ -310,7 +310,8 @@ Text simulation never dials.
 - 🔬 **Diagnostics.** A live dashboard of the call in progress: the sound of both sides,
   what the assistant is doing, the conversation, and buttons to listen, give a hint or
   speak yourself. Charts show the delay of each reply by recognition, model and voice,
-  and the week's late replies, repeated requests and broken calls. **Reply log** shows every reply and the latest model request.
+  and the week's late replies, repeated requests and broken calls. Between calls it
+  shows the latest call, or any call you choose. **Reply log** shows every reply and the latest model request.
 
 In Compose, Asterisk reaches AudioSocket at `core:9092` by default. For a
 separate PBX, set a host it can reach in `AIDOVOX_AUDIOSOCKET_HOST` and
