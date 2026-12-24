@@ -1702,3 +1702,53 @@ def test_reply_is_dropped_until_its_first_sound():
     push_frames(runtime, speech(20) + silence(30))
     assert lines(runtime)[-1] == ("agent", "Good morning to everyone.")
     assert runtime.poll()
+
+
+def interrupted_voice(interrupt, **options):
+    """A call whose replies come in two parts, with ``interrupt(runtime)`` between them."""
+
+    def stream(_text):
+        yield array("h", [500] * 24000)
+        interrupt(runtime)
+        yield array("h", [500] * 24000)
+
+    runtime = CallRuntime(
+        transcribe=lambda _: "Hello.",
+        reply=lambda _: "A long reply in two parts.",
+        synthesize=lambda _: array("h"),
+        synthesize_stream=stream,
+        **options,
+    )
+    return runtime
+
+
+def pause_and_resume(runtime):
+    runtime.pause()
+    runtime.resume()
+
+
+def take_over_and_hand_back(runtime):
+    runtime.set_takeover(True)
+    runtime.set_takeover(False)
+
+
+def test_a_quick_pause_and_resume_does_not_continue_the_phrase():
+    interrupts = [pause_and_resume, lambda _: None]
+    runtime = interrupted_voice(lambda runtime: interrupts.pop(0)(runtime))
+    phrase = array("h", [900] * 1600)
+    runtime._take_turn(phrase)
+    assert runtime.take_frame() is None
+    runtime._take_turn(phrase)  # the pause concerns only the reply it cut
+    assert len(runtime.poll()) == 100
+
+
+@pytest.mark.parametrize("interrupt", [pause_and_resume, take_over_and_hand_back])
+@pytest.mark.parametrize("begin", ["start", "greet"])
+def test_an_interrupted_greeting_does_not_continue(interrupt, begin):
+    runtime = interrupted_voice(interrupt, greeting="Hello, this is the assistant.")
+    if begin == "start":
+        runtime.start(drain=False)
+    else:
+        runtime.greeting_pending = True
+        runtime.greet()
+    assert runtime.take_frame() is None

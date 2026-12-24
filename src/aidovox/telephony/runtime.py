@@ -514,6 +514,7 @@ class CallRuntime:
         self._lock = threading.Lock()
         self._hand_back_lock = threading.Lock()  # one hand-back at a time
         self._pending_metrics: dict | None = None
+        self._pause_count = 0
         self.metric_context = metric_context or {}
         self._turn_index = 0
         self._stage = "listening"
@@ -581,12 +582,13 @@ class CallRuntime:
 
     def start(self, *, drain: bool = True) -> list[bytes]:
         self._started = self.clock()
+        epoch = self._epoch
         if self.greeting and not self.greet_on_answer:
             self.greeting_pending = True
         elif self.greeting:
             self._stage = "tts"
             try:
-                self._speak(self.greeting)
+                self._speak(self.greeting, epoch=epoch)
             finally:
                 self._stage = "listening"
         return self.poll() if drain else []
@@ -595,6 +597,7 @@ class CallRuntime:
         """Stop playback and ignore caller turns until ``resume``."""
         self.paused = True
         with self._lock:
+            self._pause_count += 1
             self._outgoing.clear()
             self._pending_metrics = None
 
@@ -679,6 +682,7 @@ class CallRuntime:
 
     def greet(self) -> None:
         """Speak the pending opening line as its own agent turn."""
+        epoch = self._epoch  # a takeover from now on ends the greeting for good
         if not self.greeting_pending or not self.greeting:
             return
         self.greeting_pending = False
@@ -688,7 +692,7 @@ class CallRuntime:
             self.on_turn(self.turns[-1])
         self._stage = "tts"
         try:
-            self._speak(self.greeting)
+            self._speak(self.greeting, epoch=epoch)
         finally:
             self._stage = "listening"
 
@@ -1462,12 +1466,13 @@ class CallRuntime:
         block = 0 if uneven else FRAME_SAMPLES * ratio  # source samples of one line frame
         record: dict | None = None
         silenced = False  # paused meanwhile: never resume in the middle of a phrase
+        pauses = 0  # before the first sound
         queued = 0
         pending = array("h")
 
         def queue(samples: array, last: bool) -> bool:
             """Append audio; False once the operator took over or the call ended."""
-            nonlocal record, silenced, queued
+            nonlocal record, silenced, queued, pauses
             line = resample_pcm16(samples, self.tts_rate, self.sample_rate)
             frames = pcm_frames(line, FRAME_SAMPLES)
             with self._lock:
@@ -1475,7 +1480,10 @@ class CallRuntime:
                     return False
                 if frames and not queued and not begin():
                     return False
-                silenced = silenced or self.paused
+                if not queued:
+                    pauses = self._pause_count
+                # The pause may already be over by the time the next part is ready.
+                silenced = silenced or self.paused or self._pause_count != pauses
                 if not silenced and frames:
                     if record is None and metrics is not None:
                         waited = round((self.clock() - synth_started) * 1000)
