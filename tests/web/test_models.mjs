@@ -3,33 +3,34 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const source = readFileSync(new URL("../../src/aidovox/web/static/decision.js", import.meta.url), "utf8");
+const source = readFileSync(new URL("../../src/aidovox/web/static/models.js", import.meta.url), "utf8");
 
 function element(tag) {
   return {
     tag, isConnected: true, hidden: false, children: [], attributes: {}, textContent: "", className: "", value: "",
     append(...items) { this.children.push(...items); },
+    replaceChildren(...items) { this.children = items; },
     prepend(...items) { this.children.unshift(...items); },
     setAttribute(name, value) { this.attributes[name] = value; },
   };
 }
 const all = (root, tag) => [root, ...root.children.flatMap((item) => all(item, null))].filter((item) => !tag || item.tag === tag);
 
-function page(health = { ok: true }) {
+function page(health = { ok: true }, names = []) {
   const sent = [], reloads = [], panel = { hidden: false };
   const context = vm.createContext({
-    document: { createElement: element }, language: "en", window: {}, $: () => panel, t: (key) => key,
+    document: { createElement: element }, language: "en", URL, window: { Bridge: { own: (address) => address.startsWith("http://127.0.0.1"), models: async () => names, help: () => "", offline: () => "" } }, $: () => panel, t: (key) => key,
     run: (action) => action(), loadModels: async () => reloads.push(1),
     api: async (path, body, method = "POST") => { sent.push([method, path, body]); return { health }; },
   });
   vm.runInContext(source, context);
-  return { ...context.window.Decision, sent, reloads, panel };
+  return { ...context.window.Models, sent, reloads, panel };
 }
-const empty = { state: "draft", active: false, model_id: "", base_url: null };
+const empty = { component: "decision", state: "draft", active: false, model_id: "", base_url: null };
 
 function form(card) {
   const [service] = all(card, "select"), [address, model, token] = all(card, "input");
-  return { service, address, model, token, buttons: all(card, "button") };
+  return { card, service, address, model, token, buttons: all(card, "button") };
 }
 
 test("a local model is saved, checked and turned on without a key", async () => {
@@ -78,7 +79,7 @@ test("a model that fails its check stays off and says why", async () => {
 
 test("an active model can be turned off and keeps an unknown address", async () => {
   const { card, sent } = page();
-  const { service, address, buttons } = form(card({ state: "active", active: true, model_id: "own", base_url: "http://192.0.2.1/v1" }));
+  const { service, address, buttons } = form(card({ component: "decision", state: "active", active: true, model_id: "own", base_url: "http://192.0.2.1/v1" }));
   assert.equal(service.value, "4");
   assert.equal(address.value, "http://192.0.2.1/v1");
   await buttons[1].onclick();
@@ -87,7 +88,7 @@ test("an active model can be turned off and keeps an unknown address", async () 
 
 test("saving and turning off cannot overlap", async () => {
   const { card } = page();
-  const { buttons: [on, off] } = form(card({ state: "active", active: true, model_id: "own", base_url: "http://192.0.2.1/v1" }));
+  const { buttons: [on, off] } = form(card({ component: "decision", state: "active", active: true, model_id: "own", base_url: "http://192.0.2.1/v1" }));
   const saving = on.onclick();
   assert.equal(off.disabled, true);
   await saving;
@@ -96,6 +97,36 @@ test("saving and turning off cannot overlap", async () => {
   assert.equal(on.disabled, true);
   await stopping;
   assert.equal(on.disabled, false);
+});
+
+const fresh = (component) => ({ component, state: "missing", active: false, model_id: null, base_url: null });
+
+test("speech, dialogue and synthesis are set up in the same card", async () => {
+  const { card, sent } = page({ ok: true }, ["chat-small"]);
+  const cloud = form(card(fresh("tts")));
+  const [address, model, voice, token] = all(cloud.card, "input");
+  assert.deepEqual([address.value, model.value, voice.value], ["https://openrouter.ai/api/v1", "elevenlabs/eleven-flash-v2.5", "george"]);
+  token.value = "synthetic-key";
+  await cloud.buttons[0].onclick();
+  assert.equal(sent[0][1], "/api/voice/profiles/tts");
+  const { adapter, source_kind, voice: speaker } = sent[0][2];
+  assert.deepEqual([adapter, source_kind, speaker], ["openai_compatible", "external_endpoint", "george"]);
+  assert.equal(cloud.buttons[1].hidden, true);
+
+  // A local server names its only model itself.
+  const local = form(card(fresh("llm")));
+  local.service.value = "1";
+  local.service.onchange();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([local.address.value, local.model.value], ["http://127.0.0.1:11434/v1", "chat-small"]);
+});
+
+test("an active conversation model is replaced, not turned off, and keeps its own timeout", async () => {
+  const { card, sent } = page();
+  const { buttons } = form(card({ component: "llm", state: "active", active: true, model_id: "own", base_url: "https://models.example/v1", timeout_seconds: 25 }));
+  assert.equal(buttons[1].hidden, true);
+  await buttons[0].onclick();
+  assert.equal(sent[0][2].timeout_seconds, 25);
 });
 
 test("the call page shows each criterion, a failed check or nothing", () => {
@@ -109,7 +140,7 @@ test("the call page shows each criterion, a failed check or nothing", () => {
 
 test("a failed save shows that a working model is now off", async () => {
   const { card, reloads } = page({ ok: false, code: "connect" });
-  const box = card({ state: "active", active: true, model_id: "nimble", base_url: "http://127.0.0.1:11434/v1" });
+  const box = card({ component: "decision", state: "active", active: true, model_id: "nimble", base_url: "http://127.0.0.1:11434/v1" });
   const { buttons } = form(box);
   await buttons[0].onclick();
   assert.equal(buttons[1].hidden, true);

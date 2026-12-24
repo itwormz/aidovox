@@ -8,6 +8,7 @@ from ..tasks.schema import StrictModel
 
 # "decision" is optional: it answers yes/no questions about a finished call.
 Component = Literal["stt", "llm", "tts", "decision"]
+# "local_worker" is only for the synthetic models of tests and demos.
 SourceKind = Literal["local_worker", "local_endpoint", "external_endpoint"]
 ProfileState = Literal["missing", "saved_untested", "testing", "tested", "failed", "active"]
 HealthCode = Literal[

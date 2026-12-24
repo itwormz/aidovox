@@ -18,7 +18,7 @@ send a hint, pause the call, resume it or end it.
 > 🚧 **Preview release.** Text simulation and the voice loop over Asterisk
 > AudioSocket work. An outgoing call through Telnyx has been verified.
 > Scheduled attempts are not yet linked to real call results. A clean install
-> on macOS, Linux with CUDA and WSL2 still needs verification.
+> on macOS and WSL2 still needs verification.
 
 ## ✨ Features
 
@@ -190,10 +190,8 @@ You can configure each profile separately in **Settings → Models**.
 | LLM · Claude Haiku 5.5 | `anthropic/claude-haiku-5.5` | Leave empty |
 | TTS · Eleven Flash v2.5 | `elevenlabs/eleven-flash-v2.5` | `george` |
 
-To configure a profile by hand, choose the **External endpoint** source, the
-`openai_compatible` adapter, Base URL `https://openrouter.ai/api/v1` and a
-timeout of `60`. Enter the model ID and the OpenRouter key, then press
-**Save**, **Test** and **Activate**. OpenRouter may bill the check.
+To configure a model by hand, open its card, choose the service **OpenRouter**, enter the
+model ID and the key and press **Check and turn on**. OpenRouter may bill the check.
 
 **Settings → Balances** shows what is left on Telnyx, ElevenLabs and
 OpenRouter. An ordinary OpenRouter key reports only its spending, so either enter your
@@ -218,13 +216,13 @@ requests, so nothing needs to be exposed to the internet:
    turn on CORS in the server settings.
 3. In **Settings → Models**, press **Connect** and allow access to local devices if the
    browser asks.
-4. In a model's settings choose the source **This computer, through the tab**, then
-   the server and the model. Press **Save**, **Test** and **Activate**.
+4. In a model's card choose the service on this computer, **through the tab**, and the
+   model, then press **Check and turn on**.
 
 Keep the tab open and the computer awake during a call: without them the assistant cannot
 hear, think or speak. A call does not start while the computer is not connected.
 
-**Next to AidoVox.** With Docker Compose, choose **External endpoint** and reach Ollama on
+**Next to AidoVox.** With Docker Compose, choose **Another server** and reach Ollama on
 the same computer at `http://host.docker.internal:11434/v1`. Start it with
 `OLLAMA_HOST=0.0.0.0` and keep that port closed to other networks.
 
@@ -490,10 +488,10 @@ To build both images from source and run them:
 docker compose -f compose.yaml -f compose.build.yaml up -d --build
 ```
 
-- 🧩 **Models.** Connect OpenAI-compatible APIs or set up local speech
-  recognition with Whisper and synthesis with OmniVoice.
+- 🧩 **Models.** AidoVox runs no models itself: it connects to servers with the
+  OpenAI API, in the cloud or [your own](#local-models).
   [Checking the voice loop without a call](docs/operations/local-run.md)
-- 🖥️ **Platforms.** Linux with CUDA, macOS and WSL2 are covered in the
+- 🖥️ **Platforms.** Linux, macOS and WSL2 are covered in the
   [installation guide](docs/operations/install.md).
 - 📄 **Scenario format.** See the [call task template](templates/call-task.yaml).
 
@@ -524,6 +522,5 @@ AidoVox is released under the [Apache License 2.0](LICENSE).
 - Asterisk is distributed under GPLv2 or a commercial license from its vendor.
   When you distribute the Asterisk image, follow the applicable license.
   [Asterisk licensing](https://docs.asterisk.org/About-the-Project/License-Information/)
-- OmniVoice code is released under Apache-2.0 and its pretrained weights under
-  CC BY-NC. For commercial use, choose a speech synthesis model whose terms
-  allow it. [OmniVoice terms](https://github.com/k2-fsa/OmniVoice/issues/211)
+- Models have licenses of their own. For commercial use, choose ones whose terms
+  allow it.

@@ -1,0 +1,262 @@
+"use strict";
+// Settings → Models: one card per model, and what the decision model found in a finished call.
+window.Models = (() => {
+  const tr = (ru, en) => (language === "ru" ? ru : en);
+  const el = (tag, text, cls) => {
+    const item = document.createElement(tag);
+    if (text != null) item.textContent = text;
+    if (cls) item.className = cls;
+    return item;
+  };
+  const router = (model, voice) => ["OpenRouter", "https://openrouter.ai/api/v1", model, false, voice];
+  const other = [() => tr("Другой сервер", "Another server"), "", ""];
+  const speech = [() => tr("Сервер на этом компьютере, через вкладку", "A server on this computer, through the tab"), "http://127.0.0.1:8000/v1", "", true];
+  // Name, address, model, through the tab, voice. Any other server with the same API works too.
+  const KINDS = {
+    stt: {
+      icon: ["mic", "accent"],
+      title: () => tr("Распознавание речи", "Speech recognition"),
+      about: () => tr("Превращает слова собеседника в текст.", "Turns what the other side says into text."),
+      services: [router("inworld/inworld-stt-1.5"), speech, other],
+    },
+    llm: {
+      icon: ["cpu", "violet"],
+      title: () => tr("Диалог", "Dialogue"),
+      about: () => tr("Решает, что ответить.", "Decides what to answer."),
+      services: [
+        router("anthropic/claude-haiku-5.5"),
+        [() => tr("Ollama на этом компьютере, через вкладку", "Ollama on this computer, through the tab"), "http://127.0.0.1:11434/v1", "", true],
+        [() => tr("LM Studio на этом компьютере, через вкладку", "LM Studio on this computer, through the tab"), "http://127.0.0.1:1234/v1", "", true],
+        other,
+      ],
+    },
+    tts: {
+      icon: ["message", "teal"],
+      title: () => tr("Синтез речи", "Speech synthesis"),
+      about: () => tr("Озвучивает ответы.", "Speaks the answers."),
+      services: [router("elevenlabs/eleven-flash-v2.5", "george"), speech, other],
+    },
+    decision: {
+      icon: ["list-checks", "warn"],
+      title: () => tr("Решения (decision-модель)", "Decisions (decision model)"),
+      about: () => tr(
+        "После звонка проверяет, достигнута ли цель. Без неё это решает модель диалога.",
+        "Checks after a call whether the goal was met. Without it the dialogue model decides.",
+      ),
+      services: [
+        ["TypeSafe · Jev", "https://api.typesafe.ai/v1", "jev-1.14.0"],
+        ["OpenRouter · Jev", "https://openrouter.ai/api/v1", "jev-latest"],
+        [() => tr("Ollama на этом компьютере, через вкладку", "Ollama on this computer, through the tab"), "http://127.0.0.1:11434/v1", "nimble", true],
+        [() => tr("Ollama рядом с AidoVox", "Ollama next to AidoVox"), "http://127.0.0.1:11434/v1", "nimble"],
+        other,
+      ],
+    },
+  };
+  const HINTS = {
+    auth: () => tr("Сервис не принял ключ.", "The service rejected the key."),
+    tab_connect: () => window.Bridge.help(),
+    tab_browser: () => window.Bridge.offline(),
+    connect: () => tr("Сервер не отвечает по этому адресу.", "No answer at this address."),
+    container: () => tr(
+      "Сервер не отвечает. Модель на вашем компьютере подключайте через вкладку. Если она рядом с AidoVox в Docker, укажите host.docker.internal вместо 127.0.0.1, а Ollama запустите с OLLAMA_HOST=0.0.0.0.",
+      "No answer. Connect a model on your own computer through the tab. If it runs next to AidoVox in Docker, use host.docker.internal instead of 127.0.0.1 and start Ollama with OLLAMA_HOST=0.0.0.0.",
+    ),
+    model: () => tr("У сервера нет такой модели.", "The server has no such model."),
+    timeout: () => tr("Модель не ответила вовремя.", "The model did not answer in time."),
+    protocol: () =>
+      tr("Сервер не ответил на пробный вопрос: проверьте адрес, модель и голос.", "The server did not answer a test question: check the address, the model and the voice."),
+  };
+  const loopback = (address) => /^http:\/\/(localhost|127(\.\d+){3}|\[::1\])(:|\/|$)/i.test(address);
+  const origin = (address) => { try { return new URL(address).origin; } catch { return null; } };
+  const place = (services, address, tab) => services.findIndex(([, url, , through]) => url === address && Boolean(through) === Boolean(tab));
+
+  function badge(profile) {
+    if (profile.state === "active") return [tr("Включена", "On"), "ok"];
+    if (profile.placeholder) return [t("modelPlaceholder"), "warn"];
+    if (profile.state === "failed") return [tr("Ошибка", "Failed"), "bad"];
+    if (["tested", "saved_untested"].includes(profile.state)) return [tr("Выключена", "Off"), ""];
+    return profile.component === "decision" ? [tr("По желанию", "Optional"), ""] : [tr("Не подключена", "Not connected"), ""];
+  }
+
+  function card(profile) {
+    const kind = KINDS[profile.component], optional = profile.component === "decision";
+    const [first] = kind.services, saved = profile.placeholder ? {} : profile;
+    const box = el("details", null, "card model-card decision-card");
+    const head = el("summary", null, "model-head");
+    const title = el("h3", kind.title());
+    if (window.Calls) title.prepend(window.Calls.mark(...kind.icon));
+    const state = el("span");
+    const mark = (current) => {
+      const [text, tone] = badge(current);
+      state.textContent = text;
+      state.className = ("badge " + tone).trim();
+    };
+    mark(profile);
+    head.append(state, title, el("p", kind.about(), "muted"));
+    const known = place(kind.services, saved.base_url || first[1], saved.via_browser);
+    const chosen = kind.services[known < 0 ? kind.services.length - 1 : known];
+    const nameOf = ([name]) => typeof name === "function" ? name() : name;
+    if (saved.model_id) head.append(el("span", [saved.model_id, saved.voice, chosen[1] ? nameOf(chosen) : saved.base_url].filter(Boolean).join(" · "), "muted"));
+    head.append(el("span", saved.model_id ? t("modelEdit") : tr("Подключить", "Connect"), "model-open"));
+
+    const body = el("div", null, "model-body");
+    const field = (label, control) => {
+      const line = el("label");
+      line.append(el("span", label), control);
+      body.append(line);
+      return control;
+    };
+    const service = el("select");
+    for (const [index, item] of kind.services.entries()) {
+      const option = el("option", nameOf(item));
+      option.value = String(index);
+      service.append(option);
+    }
+    service.value = String(kind.services.indexOf(chosen));
+    field(tr("Сервис", "Service"), service);
+    const address = field(tr("Адрес", "Address"), el("input"));
+    const model = field(tr("Модель", "Model"), el("input"));
+    const offered = el("datalist");
+    offered.id = "models-" + profile.component;
+    model.setAttribute("list", offered.id);
+    body.append(offered);
+    const voice = el("input");
+    if (profile.component === "tts") field(tr("Голос", "Voice"), voice);
+    const tab = el("input"), tabLine = el("label", null, "check-line");
+    tab.type = "checkbox";
+    tab.checked = Boolean(saved.via_browser);
+    tabLine.append(tab, el("span", tr("Модель на этом компьютере, через вкладку", "The model is on this computer, through the tab")));
+    const token = field(tr("Ключ", "Key"), el("input"));
+    body.append(tabLine);
+    token.type = "password";
+    token.autocomplete = "off";
+    address.value = saved.base_url || first[1];
+    model.value = saved.model_id || first[2];
+    voice.value = (saved.model_id ? saved.voice : first[4]) || "";
+    address.placeholder = "http://127.0.0.1:8000/v1";
+    const adapt = () => {
+      const local = loopback(address.value.trim());
+      tabLine.hidden = !local;
+      const kept = saved.credential_configured && origin(address.value) === origin(saved.base_url) && tab.checked === Boolean(saved.via_browser);
+      token.placeholder = kept ? tr("Ключ сохранён", "Key saved") : loopback(address.value.trim()) ? tr("Обычно не нужен", "Usually not needed") : "";
+    };
+    // Asks a server on this computer what it has, so nobody types model names by hand.
+    let search = 0;
+    const suggest = async () => {
+      const turn = ++search;
+      offered.replaceChildren();
+      result.textContent = "";
+      if (!tab.checked || optional || !window.Bridge.own(address.value.trim())) return;
+      try {
+        const names = await window.Bridge.models(address.value.trim());
+        if (turn !== search) return;
+        for (const name of names) {
+          const option = el("option");
+          option.value = name;
+          offered.append(option);
+        }
+        if (!model.value && names.length === 1) model.value = names[0];
+      } catch {
+        if (turn === search) result.textContent = window.Bridge.help();
+      }
+    };
+    service.onchange = () => {
+      const [, url, name, through, speaker] = kind.services[Number(service.value)];
+      address.value = url; model.value = name; tab.checked = Boolean(through); voice.value = speaker || "";
+      adapt();
+      suggest();
+    };
+    address.oninput = adapt;
+    address.onchange = suggest;
+    tab.onchange = () => { adapt(); suggest(); };
+    adapt();
+    body.append(el("p", optional
+      ? tr(
+          "Подойдёт любая decision-модель с API /v1/systemone, в том числе локальная. Внешний сервис получает цель и текст разговора.",
+          "Any decision model with the /v1/systemone API works, local ones included. An external service receives the goal and the conversation.",
+        )
+      : tr(
+          "Подойдёт любой сервер с OpenAI API. Проверка отправляет короткий запрос, облачный сервис может взять за него плату.",
+          "Any server with the OpenAI API works. The check sends one short request, which a cloud service may bill.",
+        ), "muted"));
+
+    // Another screen may be open by the time the check ends.
+    const reload = async () => { if (box.isConnected && !$("models-panel").hidden) await loadModels(); };
+    const result = el("p");
+    result.setAttribute("role", "status");
+    // Saving and turning off never overlap, or a late save would turn the model on again.
+    const alone = (button, other, action) => run(async () => {
+      other.disabled = true;
+      try { await action(); } finally { other.disabled = false; }
+    }, button);
+    const on = el("button", profile.active ? tr("Сохранить", "Save") : tr("Проверить и включить", "Check and turn on"), "primary");
+    on.onclick = () => alone(on, off, async () => {
+      const url = address.value.trim(), path = "/api/voice/profiles/" + profile.component;
+      const payload = {
+        source_kind: loopback(url) ? "local_endpoint" : "external_endpoint",
+        adapter: optional ? "systemone" : "openai_compatible", model_id: model.value.trim(), base_url: url, via_browser: tab.checked && loopback(url), timeout_seconds: saved.timeout_seconds || (optional ? 10 : 60), headers: {},
+      };
+      if (voice.value.trim()) payload.voice = voice.value.trim();
+      if (token.value.trim()) payload.token = token.value.trim();
+      result.textContent = tr("Проверяем…", "Checking…");
+      let stored = false;
+      // Saving turns the model off until it passes the check again.
+      const stopped = () => {
+        mark({ state: "failed" });
+        off.hidden = true;
+        on.textContent = tr("Проверить и включить", "Check and turn on");
+      };
+      try {
+        await api(path, payload, "PUT");
+        stored = true;
+        token.value = "";
+        const { health } = await api(path + "/test", {});
+        if (!health.ok) {
+          stopped();
+          const code = payload.via_browser && ["connect", "browser"].includes(health.code) ? "tab_" + health.code
+            : health.code === "connect" && loopback(url) ? "container" : health.code;
+          result.textContent = (HINTS[code]?.() || t("voiceHealth_" + code)) + " " + tr("Модель выключена.", "The model is off.");
+          return;
+        }
+        await api(path + "/activate", {});
+      } catch (error) {
+        if (stored) stopped();
+        result.textContent = "";
+        throw error;
+      }
+      await reload();
+    });
+    const actions = el("div", null, "actions");
+    actions.append(on);
+    const off = el("button", tr("Выключить", "Turn off"));
+    off.hidden = !profile.active || !optional; // the others are replaced, not turned off
+    off.onclick = () => alone(off, on, async () => {
+      await api("/api/voice/profiles/decision/deactivate", {});
+      await reload();
+    });
+    actions.append(off);
+    body.append(actions, result);
+    box.append(head, body);
+    return box;
+  }
+
+  // The success criteria of a call with what the model found, or nothing to show.
+  function checks(summary) {
+    if (summary?.goal_check === "failed")
+      return [el("p", tr("Decision-модель не ответила, исход указала модель диалога.", "The decision model did not answer; the dialogue model gave the outcome."), "muted")];
+    if (!summary?.criteria?.length) return [];
+    const list = el("ul", null, "criteria");
+    for (const { text, met } of summary.criteria) {
+      const [sign, tone, meaning] = met === true ? ["✓", "ok", tr("выполнено", "met")] : met === false ? ["✗", "bad", tr("не выполнено", "not met")] : ["?", "warn", tr("неясно", "unclear")];
+      const mark = el("span", sign, "tone-" + tone), line = el("li");
+      mark.title = meaning;
+      mark.setAttribute("aria-label", meaning);
+      mark.setAttribute("role", "img");
+      line.append(mark, el("span", text));
+      list.append(line);
+    }
+    return [el("h3", tr("Признаки успеха", "Success criteria")), list];
+  }
+
+  return { card, checks };
+})();

@@ -274,7 +274,7 @@ window.Calls = (() => {
     };
     drawHead();
     const side = node("div", null, "call-side");
-    if (item.outcome) side.append(panel(tr("Итог", "Result"), facts(resultFacts(item.outcome)), ...window.Decision.checks(item.outcome)));
+    if (item.outcome) side.append(panel(tr("Итог", "Result"), facts(resultFacts(item.outcome)), ...window.Models.checks(item.outcome)));
     if (item.audio) side.append(audioPanel(item));
     const scenario =
       item.task_id && item.scenario
