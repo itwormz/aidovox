@@ -318,11 +318,20 @@ class ReplySpeech:
             # Synthesized. Without any sound there is nothing to wait for either.
             self.settled.set()
 
+    def cancel(self) -> None:
+        if self.task is not None:
+            self.task.cancel()
+
     async def close(self) -> None:
         """No more parts; wait until everything is synthesized."""
         if self.task is not None:
             self.parts.put_nowait(None)
-            await self.task
+            try:
+                await self.task
+            except asyncio.CancelledError:
+                this = asyncio.current_task()
+                if this is None or this.cancelling():
+                    raise  # not only the speech: whoever waits for it was cancelled too
 
     async def finish(self, answer: str, end_call: bool) -> None:
         """Speak what is left of the whole ``answer``."""
@@ -532,6 +541,8 @@ class CallRuntime:
         self._partial_ms = 0
         self._partial_busy = False
         self._utterance = 0
+        self._answering: asyncio.Task | None = None
+        self.closed = False  # the other side is no longer on the line
 
     def spawn(self, work: Coroutine) -> asyncio.Task:
         """Run ``work`` beside the call; whatever is left ends with ``finish_background``."""
@@ -660,7 +671,7 @@ class CallRuntime:
     async def greet(self) -> None:
         """Speak the pending opening line as its own agent turn."""
         epoch = self._epoch  # a takeover from now on ends the greeting for good
-        if not self.greeting_pending or not self.greeting:
+        if not self.greeting_pending or not self.greeting or self.closed:
             return
         self.greeting_pending = False
         self.turns.append({"role": "agent", "text": self.greeting, "turn": self._turn_index})
@@ -1204,7 +1215,7 @@ class CallRuntime:
         reason = describe_failure(error)
         logger.warning("A call turn failed: %s", reason)
         self._cut_off = self.paused and not self.takeover
-        if self.finished or self._ending or self.takeover or self.paused:
+        if self.finished or self._ending or self.takeover or self.paused or self.closed:
             return
         if self._failures == 1:
             self._raise_alert("service", reason)
@@ -1371,16 +1382,37 @@ class CallRuntime:
             "silence_ms": self.segmenter.ended_silence_ms if utterance else target,
             "vad_rms_threshold": self.segmenter.speech_rms,
         }
-        speech = self._speech = ReplySpeech(epoch, self.clock(), self._pause_count, dict(metrics))
+        await self._respond(text, user, epoch, self._pause_count, metrics)
+
+    async def _respond(self, text: str, user: dict, epoch: int, pauses: int, metrics: dict) -> None:
+        """Answer while there is someone on the line; ``line_closed`` cuts it short."""
+        if self.closed:
+            return
+        speech = self._speech = ReplySpeech(epoch, self.clock(), pauses, dict(metrics))
+        self._answering = asyncio.create_task(self._answer(text, user, speech, metrics))
         try:
-            await self._answer(text, user, speech, metrics)
+            await self._answering
+        except asyncio.CancelledError:
+            speech.cancel()
+            this = asyncio.current_task()
+            if not self.closed or (this is not None and this.cancelling()):
+                raise
+            if speech.audible and self._turn_index < user["turn"]:  # its beginning was spoken
+                said = {"role": "agent", "text": speech.text.strip(), "turn": user["turn"]}
+                self.turns.append(said)
         finally:
-            self._speech = None
+            self._speech = self._answering = None
             await speech.close()
+
+    def line_closed(self) -> None:
+        """The other side is gone: nobody waits for the reply being prepared."""
+        self.closed = True
+        if self._answering is not None:
+            self._answering.cancel()
 
     async def _go_on(self) -> None:
         """Continue the conversation after a pause; the other side said nothing."""
-        if self.paused or self.takeover or self.finished or self._ending:
+        if self.paused or self.takeover or self.finished or self._ending or self.closed:
             return
         opening = self._opening_cut
         self._cut_off = self._opening_cut = False
@@ -1406,13 +1438,8 @@ class CallRuntime:
             "silence_ms": 0,  # nobody asked anything: the quiet second is not a slow reply
             "vad_rms_threshold": self.segmenter.speech_rms,
         }
-        speech = self._speech = ReplySpeech(epoch, started, pauses, dict(metrics))
         silent = {"role": "user", "text": "", "turn": self._turn_index + 1}
-        try:
-            await self._answer("", silent, speech, metrics)
-        finally:
-            self._speech = None
-            await speech.close()
+        await self._respond("", silent, epoch, pauses, metrics)
 
     async def _answer(self, text: str, user: dict, speech: ReplySpeech, metrics: dict) -> None:
         """Get the reply, apply its decisions and speak it."""
@@ -1875,6 +1902,7 @@ class AudioSocketServer:
             except (ConnectionError, RuntimeError):
                 pass
             finally:
+                runtime.line_closed()
                 incoming.put_nowait(None)
 
         async def sender() -> None:

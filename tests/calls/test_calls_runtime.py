@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
-from support.scripted_call import CallRuntime, Voice, VoiceCallRuntime, collected, drive
+from support.scripted_call import CallRuntime, Voice, VoiceCallRuntime, collected, drive, until
 
 from aidovox.app import create_app
 from aidovox.calls.prompts import load_prompts
@@ -320,9 +320,11 @@ def test_real_audio_session_saves_redacted_transcript_to_history(calls, agent_ha
             writer.write(encode_frame(TYPE_UUID, bytes(16)))
             for frame in [speech] * 20 + [silence] * 31:
                 writer.write(encode_frame(TYPE_PCM_8K, frame))
-            if not agent_hangs_up:
-                writer.write(encode_frame(TYPE_TERMINATE))
             await writer.drain()
+            if not agent_hangs_up:
+                registry = app.state.runtime_registry
+                await until(lambda: any(len(c.turns) == 2 for c in registry._runtimes.values()))
+                writer.write(encode_frame(TYPE_TERMINATE))
             data = await asyncio.wait_for(reader.read(), timeout=3)
             if agent_hangs_up:
                 spoken = [payload for _, payload in FrameBuffer().feed(data) if any(payload)]

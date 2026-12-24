@@ -38,6 +38,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Taking over a call while the model was still preparing its reply could leave the call
   hanging: the assistant stayed silent after the hand-back, the call was not saved and no
   new call could start.
+- A call is saved at once when the other side hangs up while a reply is being prepared,
+  and the transcript no longer shows the reply nobody heard.
 - The model check names a wrong server address and a bad certificate again instead of a
   general connection failure.
 - The first translation of a saved call after a restart no longer pays for lines that are

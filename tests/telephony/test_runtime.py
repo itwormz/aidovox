@@ -1400,6 +1400,47 @@ def test_a_slow_report_leaves_no_time_for_the_goal_check(monkeypatch, with_model
     assert saved[0].get("goal_check") == ("failed" if with_model else None)
 
 
+@pytest.mark.parametrize("stage", ["llm", "tts"])
+def test_a_call_is_saved_at_once_when_they_hang_up_before_the_reply(stage):
+    saved, asked = [], []
+
+    async def slow(name: str, answer):
+        asked.append(name)
+        if name == stage:
+            await asyncio.sleep(30)
+        return answer
+
+    runtime = make_runtime(
+        reply=lambda _: slow("llm", SpokenReply("Too late.")),
+        synthesize=lambda _: slow("tts", speech(5)),
+    )
+    runtime.on_finish = lambda turns, _summary: saved.append([turn["text"] for turn in turns])
+
+    async def scenario() -> None:
+        server = AudioSocketServer("127.0.0.1", 0, lambda _session: runtime)
+        await server.start()
+        port = server.sockets[0].getsockname()[1]
+        _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(encode_frame(TYPE_UUID, bytes(16)))
+        for frame in [speech(1)] * 20 + [silence(1)] * 40:
+            writer.write(encode_frame(TYPE_PCM_8K, to_bytes(frame)))
+        await until(lambda: stage in asked)
+        writer.close()
+        await until(lambda: saved)
+        await server.stop()
+
+    asyncio.run(scenario())
+    assert saved == [["hello"] if stage == "llm" else ["hello", "Too late."]]
+
+
+def test_the_last_words_before_the_hang_up_are_kept_without_a_reply():
+    asked = []
+    runtime = make_runtime(reply=lambda text: asked.append(text) or "Too late.")
+    runtime.line_closed()  # their phrase still waits to be recognized
+    push_frames(runtime, speech(20) + silence(40))
+    assert [role for role, _ in lines(runtime)] == ["user"] and asked == []
+
+
 def test_stopping_the_server_waits_for_the_report_of_a_call_that_has_hung_up():
     reporting, saved = asyncio.Event(), []
 
@@ -1612,6 +1653,19 @@ def test_hand_back_does_not_wait_long_for_recognition_that_hangs(monkeypatch):
 
     drive(hand_back())
     assert runtime.takeover is False
+
+
+def test_hanging_up_during_a_streamed_reply_keeps_its_spoken_beginning():
+    async def pieces(runtime, _voice):
+        yield '{"text": "Good morning to everyone. And'
+        await until(lambda: runtime._outgoing)
+        runtime.line_closed()
+        await asyncio.sleep(30)
+        yield ' more", "end_call": false}'
+
+    runtime, _voice = make_streaming_call(pieces)
+    push_frames(runtime, speech(20) + silence(30))
+    assert lines(runtime)[-1] == ("agent", "Good morning to everyone.")
 
 
 def test_takeover_during_a_streamed_reply_keeps_its_spoken_beginning():
