@@ -13,6 +13,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
   server with the `/v1/systemone` API work. Without it, or when it fails or is unsure, the
   dialogue model decides as before.
 - The call page lists the success criteria that were met, missed or left unclear.
+- Sections in **People and data** can be dragged or moved with the arrow keys.
 - `compose.yaml` lets the app reach a model server on the same computer through
   `host.docker.internal` and gives a call that ends during a stop time to be saved.
 
@@ -26,6 +27,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
   repeated service failures.
 - After such a pause the assistant no longer stays silent until the other side speaks: a
   second after **Resume** it goes on by itself, taking the operator's hint into account.
+- Parallel requests in a call could read each other's settings from the database, which
+  failed a reply, and stopping the app during a call could crash it.
+- A call that ended while the app was stopping was lost and recorded as not connected. The
+  app now waits for its report and saves it.
 
 ## [0.0.5] - 2026-12-23
 

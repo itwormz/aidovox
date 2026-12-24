@@ -2439,10 +2439,10 @@ button.ui-select.ui-invalid {
 #workspace .grip:is(:hover, :focus-visible) { opacity: 1; }
 /* With a mouse the row's own actions show up when they are needed. */
 @media (hover: hover) {
-  .row-tools, #workspace .section-head > .icon-button { opacity: 0; transition: opacity .12s; }
-  :is(.value-row, .section-head):is(:hover, :focus-within) > :is(.row-tools, .icon-button) { opacity: 1 !important; }
+  .row-tools, #workspace .section-head > .icon-button:not(.grip) { opacity: 0; transition: opacity .12s; }
+  :is(.value-row, .section-head):is(:hover, :focus-within) > :is(.row-tools, .icon-button:not(.grip)) { opacity: 1 !important; }
 }
-.value-row.dragging { opacity: .35; }
+:is(.value-row, .data-section).dragging { opacity: .35; }
 .drop-line { height: 2px; margin: -1px 0; border-radius: 2px; background: var(--accent); }
 .drag-ghost { position: fixed; top: 0; left: 0; z-index: 50; max-width: 240px; padding: 5px 12px; overflow: hidden; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--surface); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }

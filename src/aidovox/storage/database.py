@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, Self
 
 from .filesystem import ensure_private_directory, ensure_private_file
 
@@ -631,7 +633,53 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
             ON voice_latency_samples(account_id, component, metric, created_at);
         """,
     ),
+    (
+        28,
+        # The user's order of sections; equal positions keep the order of creation.
+        "ALTER TABLE data_groups ADD COLUMN position INTEGER NOT NULL DEFAULT 0;",
+    ),
 )
+
+
+class _Rows(sqlite3.Cursor):
+    """Holds the whole result, so nothing is read from the connection later."""
+
+    def execute(self, sql: str, parameters: Any = (), /) -> Self:
+        super().execute(sql, parameters)
+        self._rows = deque(super().fetchall())
+        return self
+
+    def fetchone(self) -> Any:
+        return self._rows.popleft() if self._rows else None
+
+    def fetchall(self) -> list[Any]:
+        rows = list(self._rows)
+        self._rows.clear()
+        return rows
+
+    def __next__(self) -> Any:
+        if not self._rows:
+            raise StopIteration
+        return self._rows.popleft()
+
+
+class _SharedConnection(sqlite3.Connection):
+    """One connection for all threads: a statement runs and is read by one at a time.
+
+    Without that two threads could get each other's rows, and closing the connection
+    under a running statement crashes the process. A reader also waits for a transaction
+    of another thread instead of seeing its unfinished changes.
+    """
+
+    lock: threading.RLock
+
+    def execute(self, sql: str, parameters: Any = (), /) -> sqlite3.Cursor:
+        with self.lock:
+            return self.cursor(_Rows).execute(sql, parameters)
+
+    def executemany(self, sql: str, parameters: Any, /) -> sqlite3.Cursor:
+        with self.lock:
+            return super().executemany(sql, parameters)
 
 
 class Database:
@@ -643,7 +691,8 @@ class Database:
 
     def open(self) -> None:
         ensure_private_directory(self.path.parent)
-        connection = sqlite3.connect(self.path, check_same_thread=False)
+        connection = sqlite3.connect(self.path, check_same_thread=False, factory=_SharedConnection)
+        connection.lock = self._lock
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA journal_mode = WAL")
@@ -657,9 +706,10 @@ class Database:
             raise
 
     def close(self) -> None:
-        if self._connection is not None:
-            self._connection.close()
-            self._connection = None
+        with self._lock:  # never under a statement of a background thread
+            if self._connection is not None:
+                self._connection.close()
+                self._connection = None
 
     @property
     def connection(self) -> sqlite3.Connection:

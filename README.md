@@ -30,6 +30,7 @@ send a hint, pause the call, resume it or end it.
 - 🔢 **Phone menus and holds**: the assistant recognises a menu, presses keys (DTMF) and waits through holds and transfers.
 - 🌐 **Live translation**: read every line of the call in your language.
 - 🎧 **Live listening and takeover**: hear the call in the browser and speak into it yourself.
+- 🎯 **Goal check**: after the call you see which success criteria were met, if you connect an optional decision model.
 - 🔒 **Your data stays with you**: accounts, keys and recordings remain on your server.
 - 🤖 **AI agent workflow**: Claude Code, Codex and other MCP clients prepare the call for you.
 
@@ -64,6 +65,9 @@ services:
     volumes:
       - aidovox-data:/data
       - aidovox-asterisk-config:/asterisk-config
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    stop_grace_period: 45s
     restart: unless-stopped
   asterisk:
     image: ghcr.io/itwormz/aidovox-asterisk:${AIDOVOX_TAG:-latest}
@@ -195,8 +199,8 @@ timeout of `60`. Enter the model ID and the OpenRouter key, then press
 OpenRouter. An ordinary OpenRouter key reports only its spending, so either enter your
 balance to count down from or add an optional management key.
 
-An optional **decision model** in the same place checks after a call whether its goal was
-met. Use Jev from TypeSafe or OpenRouter, a local model in Ollama, or any other server
+An optional **decision model** in **Settings → Models** checks after a call whether its
+goal was met. Use Jev from TypeSafe or OpenRouter, a local model in Ollama, or any other server
 with the `/v1/systemone` API. An external service receives the goal and the conversation,
 with protected details removed. Without it the dialogue model decides. With Docker
 Compose, reach Ollama on the same computer at `http://host.docker.internal:11434/v1` and
@@ -227,6 +231,9 @@ Text simulation never dials.
   notes in "Scenario memory", so keep secrets out of them: the exact-match
   filter does not prevent paraphrasing. The instructions follow the interface
   language, English or Russian; texts you changed stay as you wrote them.
+- 🗂️ **People and data.** Names, contacts and numbers live in sections you name
+  yourself. A scenario may share a whole section or single values. Drag values and
+  sections by the handle or move them with the arrow keys.
 - 🔁 **Instruction changes.** Changing the shared instructions requires a new
   scenario review. A running conversation keeps its instructions. Until the
   selected scenario passes a new review, the voice server rejects new connections.
@@ -266,6 +273,10 @@ Text simulation never dials.
   from there. The browser allows the microphone only over HTTPS or on
   `localhost`, for example through an SSH tunnel. Listening stores nothing; the
   recording rules stay the same.
+- ⏸️ **Pause.** A pause stops the assistant at once, even during its goodbye, and the
+  call goes on. After **Resume** it waits a second and continues by itself if a person is
+  on the line and the pause cut its words or hid theirs, following your hint if you gave
+  one. If the other side speaks first, it answers them.
 - 🏁 **Outcome.** The assistant reports how the call ended: resolved, partly
   resolved, callback promised, another channel or the account holder required,
   refused to talk to AI, voicemail, closed, wrong number and so on. It also
@@ -274,7 +285,8 @@ Text simulation never dials.
   reason it stopped is used instead. The live call header and **Calls → History**
   show the outcome; the result follows the scenario's result retention or, by
   default, the transcript rule. It is filtered by the disclosure rules, but case
-  and phone numbers stay readable.
+  and phone numbers stay readable. With a decision model the
+  call page also lists the success criteria: met, missed or unclear.
 - ⭐ **Satisfaction surveys.** A request to rate the call is recognised. The
   scenario setting **Request to rate the call** declines it and hangs up (the
   default) or rates honestly by the outcome, with a few key presses of its own.

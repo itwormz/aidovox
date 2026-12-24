@@ -584,11 +584,11 @@ class AuthService:
             return None
         if datetime.fromisoformat(row["expires_at"]) <= utc_now():
             return None
-        self.database.connection.execute(
-            "UPDATE web_sessions SET last_used_at = ? WHERE id = ?",
-            (timestamp(), row["session_id"]),
-        )
-        self.database.connection.commit()
+        with self.database.transaction() as connection:
+            connection.execute(
+                "UPDATE web_sessions SET last_used_at = ? WHERE id = ?",
+                (timestamp(), row["session_id"]),
+            )
         return Principal(
             account_id=row["account_id"],
             username=row["username"],
@@ -614,10 +614,10 @@ class AuthService:
             return None
         if row["expires_at"] and datetime.fromisoformat(row["expires_at"]) <= utc_now():
             return None
-        self.database.connection.execute(
-            "UPDATE api_keys SET last_used_at = ? WHERE id = ?", (timestamp(), row["key_id"])
-        )
-        self.database.connection.commit()
+        with self.database.transaction() as connection:
+            connection.execute(
+                "UPDATE api_keys SET last_used_at = ? WHERE id = ?", (timestamp(), row["key_id"])
+            )
         return Principal(
             account_id=row["account_id"],
             username=row["username"],

@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 import uuid
+from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -79,6 +80,7 @@ class DataGroup:
     field_ids: tuple[str, ...]
     version: int
     missing_fields: dict[str, str] = field(default_factory=dict)
+    created_at: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -540,8 +542,10 @@ class IdentityVault:
                     """
                     INSERT INTO data_groups(
                         id, account_id, person_id, reference_key, name, description,
-                        search_tags, version, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                        search_tags, version, created_at, updated_at, position
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, (
+                        SELECT COALESCE(MAX(position), 0) + 1 FROM data_groups WHERE person_id = ?
+                    ))
                     """,
                     (
                         group_id,
@@ -553,6 +557,7 @@ class IdentityVault:
                         json.dumps(sorted(set(search_tags))),
                         now,
                         now,
+                        person_id,
                     ),
                 )
                 self._replace_group_members(connection, group_id, field_ids)
@@ -586,7 +591,7 @@ class IdentityVault:
     def list_groups(self, account_id: str, person_id: str | None = None) -> tuple[DataGroup, ...]:
         if person_id is None:
             rows = self.database.connection.execute(
-                "SELECT * FROM data_groups WHERE account_id = ? ORDER BY rowid",
+                "SELECT * FROM data_groups WHERE account_id = ? ORDER BY position, rowid",
                 (account_id,),
             ).fetchall()
         else:
@@ -594,7 +599,7 @@ class IdentityVault:
             rows = self.database.connection.execute(
                 """
                 SELECT * FROM data_groups
-                WHERE account_id = ? AND person_id = ? ORDER BY rowid
+                WHERE account_id = ? AND person_id = ? ORDER BY position, rowid
                 """,
                 (account_id, person_id),
             ).fetchall()
@@ -645,6 +650,18 @@ class IdentityVault:
             self._invalidate(connection, account_id, "group", group_id)
         return self.get_group(account_id, group_id)
 
+    def order_groups(self, account_id: str, person_id: str, group_ids: Sequence[str]) -> None:
+        """Show the person's sections in this order. Scenarios do not depend on it."""
+        with self.database.transaction() as connection:
+            connection.executemany(
+                "UPDATE data_groups SET position = ? "
+                "WHERE id = ? AND account_id = ? AND person_id = ?",
+                [
+                    (position, group_id, account_id, person_id)
+                    for position, group_id in enumerate(group_ids, 1)
+                ],
+            )
+
     def delete_group(
         self, account_id: str, group_id: str, *, connection: sqlite3.Connection | None = None
     ) -> None:
@@ -660,7 +677,7 @@ class IdentityVault:
                 (group_id, account_id),
             )
 
-    def _group_from_row(self, row: object) -> DataGroup:
+    def _group_from_row(self, row: sqlite3.Row) -> DataGroup:
         members = self.database.connection.execute(
             """
             SELECT field_id FROM data_group_members
@@ -687,6 +704,7 @@ class IdentityVault:
             field_ids=tuple(member["field_id"] for member in members) + tuple(missing),
             missing_fields=missing,
             version=row["version"],
+            created_at=row["created_at"],
         )
 
     def _validate_group_fields(

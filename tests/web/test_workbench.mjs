@@ -558,6 +558,53 @@ test("values keep the order they were given, and moving one back is not a change
   assert.equal(ui.execute("Library.hasChanges()"), false);
 });
 
+test("sections move with their values, and only the new order is sent", async () => {
+  const ui = await library();
+  ui.execute("Library.reset()");
+  ui.saved = { ...PEOPLE, groups: [{ ...PEOPLE.groups[0], field_ids: ["phone"] }, { ...PEOPLE.groups[0], id: "h", name: "Documents", field_ids: ["ref"] }] };
+  await ui.execute("Library.open('people')");
+  const ids = prefix => ui.element("library-panel").querySelectorAll("*").map(e => String(e.id)).filter(id => id.startsWith(prefix));
+  const press = (id, key) => ui.find(`library-drag-section-${id}`).onkeydown({ key, preventDefault() {} });
+  press("g", "ArrowUp");
+  assert.equal(ui.execute("Library.hasChanges()"), false);
+  press("g", "ArrowDown");
+  assert.deepEqual(ids("library-section-"), ["library-section-h", "library-section-g"]);
+  assert.deepEqual(ids("library-value-"), ["library-value-ref", "library-value-phone"]);
+  press("g", "ArrowUp");
+  assert.equal(ui.execute("Library.hasChanges()"), false);
+  press("h", "ArrowUp");
+  await ui.find("library-save").onclick();
+  const { groups, fields, group_order } = ui.calls.at(-1).body;
+  assert.deepEqual([groups, fields, [...group_order]], [[], [], ["h", "g"]]);
+});
+
+test("a value in two sections stays where it was shown when they change places", async () => {
+  const ui = await library();
+  const groups = [{ ...PEOPLE.groups[0], field_ids: ["ref", "phone"], created_at: "2030-01-01" }, { ...PEOPLE.groups[0], id: "h", name: "Documents", field_ids: ["phone"], created_at: "2030-01-02" }];
+  const chips = async order => {
+    ui.execute("Library.reset()");
+    ui.saved = { ...PEOPLE, groups: order };
+    await ui.execute("Library.open('people')");
+    return ui.element("library-panel").querySelectorAll("*").map(e => String(e.id)).filter(id => id.startsWith("library-also-"));
+  };
+  assert.deepEqual(await chips(groups), ["library-also-h-phone"]);
+  assert.deepEqual(await chips([...groups].reverse()), ["library-also-h-phone"]);
+});
+
+test("adding or deleting a section does not send an order the user did not touch", async () => {
+  const ui = await library();
+  ui.execute("Library.reset()");
+  ui.saved = { ...PEOPLE, groups: [{ ...PEOPLE.groups[0] }, { ...PEOPLE.groups[0], id: "h", name: "Documents", field_ids: [] }] };
+  await ui.execute("Library.open('people')");
+  await ui.find("library-remove-section-h").onclick();
+  ui.find("library-add-section").onclick();
+  const key = ui.element("library-panel").querySelectorAll("*").map(e => String(e.id)).find(id => id.startsWith("library-section-new-")).slice("library-section-".length);
+  ui.type(`library-section-${key}`, "Spare");
+  await ui.find("library-save").onclick();
+  assert.equal(ui.calls.at(-1).body.group_order, undefined);
+  assert.equal(ui.calls.at(-1).body.groups.at(-1).key, key);
+});
+
 test("deleting a section moves its values to another one", async () => {
   const ui = await library();
   ui.find("library-add-section").onclick();

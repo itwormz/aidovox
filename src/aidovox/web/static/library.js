@@ -79,8 +79,11 @@ const Library = (() => {
     epoch++; view = "person"; personId = id; wrong = {};
     const person = people().find(p => p.id === id);
     const groups = (catalog?.groups || []).filter(g => g.person_id === id).map(g => ({ key: g.id, id: g.id, name: g.name, also: g.field_ids.filter(x => !(g.missing_fields || {})[x]), missing: Object.entries(g.missing_fields || {}).map(([id, label]) => ({ id, label })) }));
+    // A value in several sections is shown in the oldest one, whatever order they stand in.
+    const born = key => (catalog?.groups || []).find(g => g.id === key)?.created_at || "";
+    const byAge = [...groups].sort((a, b) => born(a.key) < born(b.key) ? -1 : born(a.key) > born(b.key) ? 1 : 0);
     const section = field => {
-      const home = groups.find(g => g.also.includes(field.id));
+      const home = byAge.find(g => g.also.includes(field.id));
       if (home) { home.also = home.also.filter(x => x !== field.id); return home.key; }
       // A value outside every section gets one by its kind; it is stored with the next save.
       const name = sectionFor(field);
@@ -202,26 +205,44 @@ const Library = (() => {
     const next = draft.groups[draft.groups.findIndex(g => g.key === item.section) + (down ? 1 : -1)];
     if (next) place(item, next.key, down ? draft.fields.find(x => x.section === next.key) : null);
   }
-  function drag(event, item, row) {
+  function placeSection(group, before) {
+    const rest = draft.groups.filter(x => x !== group);
+    rest.splice(before ? rest.indexOf(before) : rest.length, 0, group); draft.groups = rest;
+    arrange(); draw(); $(`library-drag-section-${group.key}`)?.focus();
+  }
+  function stepSection(group, down) {
+    const all = draft.groups, at = all.indexOf(group);
+    if (down ? at < all.length - 1 : at > 0) placeSection(group, down ? all[at + 2] : all[at - 1]);
+  }
+  const boxesOf = () => [...$("library-panel").querySelectorAll(".data-section")];
+  const below = (nodes, y) => nodes.find(node => { const place = node.getBoundingClientRect(); return y < place.top + place.height / 2; });
+  // Where a value or a section would land: inside `box`, before `next` or, without one, before `end`.
+  function valueSpot(y) {
+    const boxes = boxesOf(), box = boxes.find(b => y < b.getBoundingClientRect().bottom) || boxes.at(-1);
+    return { box, next: below([...box.querySelectorAll(".value-row")], y), end: box.querySelector(".section-also, .menu") };
+  }
+  function sectionSpot(y) {
+    const boxes = boxesOf();
+    return { box: boxes[0].parentNode, next: below(boxes, y), end: boxes.at(-1).nextSibling };
+  }
+  function drag(event, title, row, spot, drop) {
     if (busy || event.button) return;
     event.preventDefault();
-    const version = epoch, panel = $("library-panel"), line = el("div", null, "drop-line"), ghost = el("div", item.label, "drag-ghost");
+    const version = epoch, line = el("div", null, "drop-line"), ghost = el("div", title, "drag-ghost");
     let x = event.clientX, y = event.clientY, frame = 0, target = null;
     const follow = () => {
       const edge = 90, over = y < edge ? y - edge : Math.max(0, y - (window.innerHeight - edge));
       if (over) window.scrollBy(0, over / 5);
-      const boxes = [...panel.querySelectorAll(".data-section")], box = boxes.find(b => y < b.getBoundingClientRect().bottom) || boxes.at(-1);
-      const next = [...box.querySelectorAll(".value-row")].find(r => { const place = r.getBoundingClientRect(); return y < place.top + place.height / 2; });
-      if (target?.box !== box || target.next !== next) { target = { box, next }; box.insertBefore(line, next || box.querySelector(".section-also, .menu")); }
+      line.remove(); // it must not be taken for the end
+      target = spot(y); target.box.insertBefore(line, target.next || target.end);
       ghost.style.transform = `translate(${x + 14}px, ${y - 14}px)`;
       frame = requestAnimationFrame(follow);
     };
     const move = e => { x = e.clientX; y = e.clientY; };
-    const end = drop => {
+    const end = done => {
       cancelAnimationFrame(frame); line.remove(); ghost.remove(); row.classList.remove("dragging"); document.body.classList.remove("sorting");
       for (const [name, handler] of Object.entries(handlers)) document.removeEventListener(name, handler);
-      if (!drop || !target || version !== epoch || busy || target.next === row) return;
-      place(item, target.box.dataset.key, draft.fields.find(f => f.key === target.next?.dataset.key));
+      if (done && target && version === epoch && !busy && target.next?.dataset.key !== row.dataset.key) drop(target);
     };
     const handlers = { pointermove: move, pointerup: () => end(true), pointercancel: () => end(false), keydown: e => { if (e.key === "Escape") end(false); } };
     for (const [name, handler] of Object.entries(handlers)) document.addEventListener(name, handler);
@@ -239,6 +260,12 @@ const Library = (() => {
       draft.fields.push({ key, id: null, section: group.key, type: item.key, label: typeLabel(item), value: "", expires: null, reviewed: false });
       draw(); $(`library-value-${key}`).focus();
     }));
+    if (draft.groups.length > 1) {
+      const grip = iconButton("grip", `${group.name}. ${text("move")}`, `library-drag-section-${group.key}`, null); grip.className += " grip"; grip.title = text("move");
+      grip.onpointerdown = event => drag(event, group.name, box, sectionSpot, ({ next }) => placeSection(group, draft.groups.find(g => g.key === next?.dataset.key)));
+      grip.onkeydown = event => { if (["ArrowUp", "ArrowDown"].includes(event.key)) { event.preventDefault(); stepSection(group, event.key === "ArrowDown"); } };
+      head.append(grip);
+    }
     head.append(name);
     if (draft.groups.length > 1) head.append(iconButton("trash", `${text("removeSection")}: ${group.name}`, `library-remove-section-${group.key}`, () => removeSection(group)));
     box.append(head);
@@ -271,7 +298,7 @@ const Library = (() => {
     if (validator === "phone") value.inputMode = "tel";
     if (validator === "email") value.inputMode = "email";
     const grip = iconButton("grip", `${item.label}. ${text("move")}`, `library-drag-${item.key}`, null); grip.className += " grip"; grip.title = text("move");
-    grip.onpointerdown = event => drag(event, item, row);
+    grip.onpointerdown = event => drag(event, item.label, row, valueSpot, ({ box, next }) => place(item, box.dataset.key, draft.fields.find(f => f.key === next?.dataset.key)));
     grip.onkeydown = event => { if (["ArrowUp", "ArrowDown"].includes(event.key)) { event.preventDefault(); step(item, event.key === "ArrowDown"); } };
     const tools = el("div", null, "row-tools"), showExpiry = item.expires || item.open; row.dataset.key = item.key;
     if (!showExpiry) tools.append(iconButton("clock", `${text("expiry")}: ${item.label}`, `library-expiry-toggle-${item.key}`, () => { item.open = true; draw(); $(`library-expiry-${item.key}`)?.focus(); }));
@@ -359,11 +386,16 @@ const Library = (() => {
     const version = (list, id) => list.find(x => x.id === id)?.version;
     const removed = (list, now, all) => list.filter(x => x.id && !now.some(y => y.id === x.id)).map(x => ({ id: x.id, version: version(all, x.id) }));
     const person = people().find(p => p.id === personId);
+    // The server puts new sections last by itself: an order is sent only if the user changed it.
+    const keysOf = list => list.map(item => item.id || item.key), order = keysOf(draft.groups);
+    const stayed = keysOf(before.groups.filter(x => x.id && draft.groups.some(y => y.id === x.id))), added = order.filter(key => !stayed.includes(key));
+    const moved = plain(order) !== plain([...stayed, ...added]);
     return {
       expected_version: person.version,
       display_name: person.kind === "owner" ? person.display_name : draft.name.trim(),
       fields: draft.fields.filter(item => !item.id || !same(item)).map(item => ({ key: item.key, label: item.label.trim(), value: tidy(item), expires_at: item.expires, ...(item.id ? { id: item.id, version: version(catalog.fields, item.id) } : { field_type: item.type }) })),
-      groups: draft.groups.filter(item => !kept(item)).map(item => ({ name: item.name.trim(), fields: members(draft, item), missing: item.missing.map(gone => gone.id), ...(item.id ? { id: item.id, version: version(catalog.groups, item.id) } : {}) })),
+      groups: draft.groups.filter(item => !kept(item)).map(item => ({ name: item.name.trim(), fields: members(draft, item), missing: item.missing.map(gone => gone.id), ...(item.id ? { id: item.id, version: version(catalog.groups, item.id) } : { key: item.key }) })),
+      ...(moved ? { group_order: order } : {}),
       removed_fields: removed(before.fields, draft.fields, catalog.fields),
       removed_groups: removed(before.groups, draft.groups, catalog.groups),
     };
