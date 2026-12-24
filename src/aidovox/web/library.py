@@ -77,6 +77,7 @@ class CardField(Body):
 
 
 class CardGroup(Body):
+    key: str | None = Field(default=None, max_length=80)  # names a new section in `group_order`
     id: str | None = None
     version: int = Field(default=1, ge=1)
     name: str = Field(min_length=1, max_length=200)
@@ -96,6 +97,9 @@ class PersonCard(Body):
     display_name: str = Field(min_length=1, max_length=200)
     fields: tuple[CardField, ...] = Field(default=(), max_length=500)
     groups: tuple[CardGroup, ...] = Field(default=(), max_length=200)
+    # Ids of all sections, or keys of the new ones, when their order changed.
+    # A person may have more sections than one save can change.
+    group_order: tuple[str, ...] = Field(default=(), max_length=5000)
     removed_fields: tuple[Removed, ...] = Field(default=(), max_length=500)
     removed_groups: tuple[Removed, ...] = Field(default=(), max_length=200)
 
@@ -408,6 +412,7 @@ def save_person_card(vault: IdentityVault, p: Principal, person_id: str, body: P
                 **common,
             )
         ids[item.key] = saved.id
+    sections = {}
     for item in body.groups:
         members = tuple(ids.get(key, key) for key in item.fields)
         if item.id:
@@ -423,13 +428,18 @@ def save_person_card(vault: IdentityVault, p: Principal, person_id: str, body: P
                 expected_version=item.version,
             )
         else:
-            vault.create_group(
+            created = vault.create_group(
                 account,
                 person_id,
                 reference_key="group_" + uuid.uuid4().hex,
                 name=item.name,
                 field_ids=members,
             )
+            if item.key:
+                sections[item.key] = created.id
+    if body.group_order:
+        order = [sections.get(key, key) for key in body.group_order]
+        vault.order_groups(account, person_id, order)
     for item in body.removed_groups:
         own(item, vault.get_group(account, item.id))
         vault.delete_group(account, item.id)

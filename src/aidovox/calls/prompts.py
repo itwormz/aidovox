@@ -64,6 +64,26 @@ PENDING_OPENING = {
     ),
 }
 
+AFTER_PAUSE = {
+    "en": (
+        "[Not the other side's words: the call was paused and now goes on; they are waiting. "
+        "Your last reply was cut off or not heard, and anything they said meanwhile was lost. "
+        "Go on in one or two short sentences: say what matters from that reply again; if you "
+        "were waiting for an answer, ask them to repeat it; if you were saying goodbye, ask if "
+        "there is anything else. Never ask again about what is already agreed. If the operator "
+        "gave a new instruction that is not carried out yet, do that first. Do not greet them "
+        "again or mention the pause.]"
+    ),
+    "ru": (
+        "[Это не слова собеседника: звонок стоял на паузе и теперь продолжается, собеседник "
+        "ждёт. Твоя последняя реплика оборвалась или не прозвучала, а сказанное за это время "
+        "не услышано. Продолжи одной-двумя короткими фразами: повтори главное из этой реплики; "
+        "если ждал ответа, попроси его повторить; если прощался, спроси, нужно ли что-то ещё. "
+        "Не переспрашивай о том, что уже согласовано. Если есть новое, ещё не выполненное "
+        "указание оператора, сначала выполни его. Не здоровайся заново и не упоминай паузу.]"
+    ),
+}
+
 
 class Prompts(BaseModel):
     model_config = ConfigDict(
@@ -158,6 +178,10 @@ class Prompts(BaseModel):
     @property
     def pending_opening(self) -> str:
         return PENDING_OPENING[self.text_language or "en"]
+
+    @property
+    def after_pause(self) -> str:
+        return AFTER_PAUSE[self.text_language or "en"]
 
     def compose(self, system: str, language: str) -> str:
         language_rule = self.language.replace("{language}", self.named(language))

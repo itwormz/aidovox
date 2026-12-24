@@ -23,6 +23,7 @@ from .contracts import (
     Component,
     ComponentProfileView,
     Health,
+    HealthCode,
     LatencyMetric,
     ProbeResult,
     VoiceError,
@@ -33,12 +34,15 @@ SYNTHETIC_ADAPTERS: dict[Component, frozenset[str]] = {
     "stt": frozenset({"fake_stt", "whisper_stt"}),
     "llm": frozenset({"fake_llm"}),
     "tts": frozenset({"fake_tts"}),
+    "decision": frozenset(),
 }
 # Local model adapters (run in-process on the operator's machine).
 LOCAL_STT_ADAPTERS = frozenset({"faster_whisper", "mlx_whisper"})
 LOCAL_TTS_ADAPTER = "omnivoice"
 # OpenAI-compatible endpoints cover OpenRouter, LM Studio, OpenAI and similar.
 OPENAI_COMPATIBLE = "openai_compatible"
+# Decision models share the /v1/systemone format: TypeSafe, OpenRouter, Ollama, vLLM and others.
+SYSTEM_ONE = "systemone"
 
 
 class VoiceAdapter(Protocol):
@@ -47,7 +51,7 @@ class VoiceAdapter(Protocol):
     def probe(self) -> ProbeResult: ...
 
 
-def _error_code(error: Exception) -> str:
+def _error_code(error: Exception) -> HealthCode:
     cause: BaseException | None = error
     while cause is not None:
         if isinstance(cause, socket.gaierror):
@@ -60,7 +64,7 @@ def _error_code(error: Exception) -> str:
     return "connect"
 
 
-def _status_code(status: int) -> str:
+def _status_code(status: int) -> HealthCode:
     if status in (401, 403):
         return "auth"
     if status in (408, 504):
@@ -460,6 +464,83 @@ class OpenAICompatibleAdapter:
         ]
 
 
+class SystemOneAdapter:
+    """A decision model: typed questions about a text, answered with probabilities."""
+
+    def __init__(
+        self,
+        profile: ComponentProfileView,
+        token: str | None = None,
+        transport: httpx.BaseTransport | None = None,
+    ):
+        self.component: Component = "decision"
+        self.profile = profile
+        self.token = token
+        self._transport = transport
+
+    def _url(self) -> str:
+        """The address may be given with or without the version."""
+        base = (self.profile.base_url or "").rstrip("/")
+        return f"{base}/systemone" if base.endswith("/v1") else f"{base}/v1/systemone"
+
+    def decide(self, state: dict[str, object], questions: dict[str, dict]) -> dict[str, float]:
+        """The probability of "yes" for each yes/no question."""
+        headers = dict(self.profile.headers)
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        with httpx.Client(
+            timeout=float(self.profile.timeout_seconds or 30),
+            trust_env=False,
+            follow_redirects=False,
+            headers=headers,
+            transport=self._transport,
+        ) as client:
+            response = client.post(
+                self._url(),
+                json={"model": self.profile.model_id, "state": state, "questions": questions},
+            )
+            response.raise_for_status()
+        try:
+            answers = response.json()["answers"]
+            values = {name: float(answers[name]["noul"]) for name in questions}
+        except (ValueError, KeyError, TypeError) as error:
+            raise VoiceError("protocol") from error
+        if not all(0 <= value <= 1 for value in values.values()):
+            raise VoiceError("protocol")
+        return values
+
+    def probe(self) -> ProbeResult:
+        if not self.profile.base_url:
+            return ProbeResult(health=Health(ok=False, code="not_configured"))
+        question = {"type": "noul", "instructions": "Does `text` say when the shop closes?"}
+        start = time.monotonic()
+        try:
+            self.decide({"text": "The shop is open until six."}, {"closing": question})
+        except VoiceError:
+            return ProbeResult(health=Health(ok=False, code="protocol"))
+        except httpx.HTTPStatusError as error:
+            code = _status_code(error.response.status_code)
+            return ProbeResult(health=Health(ok=False, code=code))
+        except Exception as error:  # noqa: BLE001 - mapped to a safe code, never exposed
+            return ProbeResult(health=Health(ok=False, code=_error_code(error)))
+        elapsed = round((time.monotonic() - start) * 1000, 1)
+        return ProbeResult(
+            capability=Capability(
+                model=self.profile.model_id or "",
+                device="remote",
+                streaming=False,
+                formats=[],
+                languages=[],
+            ),
+            health=Health(ok=True, code="ok", latency_ms=elapsed),
+            latency=[
+                LatencyMetric(
+                    name="decision_total", current_ms=elapsed, p95_ms=elapsed, target_ms=1000.0
+                )
+            ],
+        )
+
+
 def _module_available(name: str) -> bool:
     return importlib.util.find_spec(name) is not None
 
@@ -488,11 +569,11 @@ class LocalWhisperAdapter:
     def _load(self):
         if self._model is None:
             if self.profile.adapter == "mlx_whisper":
-                import mlx_whisper
+                import mlx_whisper  # pyright: ignore[reportMissingImports]
 
                 self._model = ("mlx", mlx_whisper)
             else:
-                from faster_whisper import WhisperModel
+                from faster_whisper import WhisperModel  # pyright: ignore[reportMissingImports]
 
                 model = WhisperModel(
                     self.profile.model_id or "large-v3-turbo",
@@ -554,8 +635,8 @@ class OmniVoiceAdapter:
 
     def _load(self):
         if self._model is None:
-            import torch
-            from omnivoice import OmniVoice
+            import torch  # pyright: ignore[reportMissingImports]
+            from omnivoice import OmniVoice  # pyright: ignore[reportMissingImports]
 
             dtype = torch.float16 if torch.cuda.is_available() else torch.float32
             self._model = OmniVoice.from_pretrained(
@@ -616,6 +697,10 @@ def build_adapter(
     token: str | None = None,
     transport: httpx.BaseTransport | None = None,
 ) -> VoiceAdapter | None:
+    if component == "decision":
+        if profile.adapter != SYSTEM_ONE:
+            return None
+        return SystemOneAdapter(profile, token, transport=transport)
     if profile.adapter in SYNTHETIC_ADAPTERS[component]:
         return FakeVoiceAdapter(component, profile)
     if profile.adapter in LOCAL_STT_ADAPTERS:

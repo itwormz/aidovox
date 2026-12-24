@@ -6,6 +6,34 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.6] - 2026-12-24
+
+### Added
+
+- An optional decision model in **Settings → Models** checks each success criterion after
+  a call and settles whether the goal was met. TypeSafe, OpenRouter, Ollama and any other
+  server with the `/v1/systemone` API work. Without it, or when it fails or is unsure, the
+  dialogue model decides as before.
+- The call page lists the success criteria that were met, missed or left unclear.
+- Sections in **People and data** can be dragged or moved with the arrow keys.
+- `compose.yaml` lets the app reach a model server on the same computer through
+  `host.docker.internal` and gives a call that ends during a stop time to be saved.
+
+### Fixed
+
+- After a quick pause and resume during a long reply or the greeting, the assistant no
+  longer goes on from the middle of the phrase. The same holds for the greeting after a
+  takeover that is handed back at once.
+- Pausing the assistant while it says goodbye no longer ends the call: the operator
+  decides how it goes on. A pause or a takeover also cancels the hang-up planned after
+  repeated service failures.
+- After such a pause the assistant no longer stays silent until the other side speaks: a
+  second after **Resume** it goes on by itself, taking the operator's hint into account.
+- Parallel requests in a call could read each other's settings from the database, which
+  failed a reply, and stopping the app during a call could crash it.
+- A call that ended while the app was stopping was lost and recorded as not connected. The
+  app now waits for its report and saves it.
+
 ## [0.0.5] - 2026-12-23
 
 ### Added
@@ -218,7 +246,8 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.5...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.6...dev
+[0.0.6]: https://github.com/itwormz/aidovox/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/itwormz/aidovox/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/itwormz/aidovox/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/itwormz/aidovox/compare/v0.0.2...v0.0.3

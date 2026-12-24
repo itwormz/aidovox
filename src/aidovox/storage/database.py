@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, Self
 
 from .filesystem import ensure_private_directory, ensure_private_file
 
@@ -576,7 +578,108 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         ALTER TABLE artifacts ADD COLUMN revision_id TEXT;
         """,
     ),
+    (
+        27,
+        # SQLite cannot change a CHECK: the tables are copied to allow "decision".
+        """
+        CREATE TABLE voice_component_profiles_new (
+            account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            component TEXT NOT NULL CHECK (component IN ('stt', 'llm', 'tts', 'decision')),
+            source_kind TEXT NOT NULL
+                CHECK (source_kind IN ('local_worker', 'local_endpoint', 'external_endpoint')),
+            adapter TEXT NOT NULL,
+            model_id TEXT NOT NULL,
+            base_url TEXT,
+            timeout_seconds INTEGER NOT NULL,
+            headers TEXT NOT NULL DEFAULT '{}',
+            credential_ref TEXT,
+            credential_hint TEXT,
+            state TEXT NOT NULL DEFAULT 'saved_untested',
+            active INTEGER NOT NULL DEFAULT 0,
+            capability TEXT,
+            health TEXT,
+            latency TEXT,
+            tested_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            voice TEXT,
+            PRIMARY KEY (account_id, component)
+        );
+        INSERT INTO voice_component_profiles_new
+            (account_id, component, source_kind, adapter, model_id, base_url, timeout_seconds,
+            headers, credential_ref, credential_hint, state, active, capability, health,
+            latency, tested_at, created_at, updated_at, voice)
+            SELECT account_id, component, source_kind, adapter, model_id, base_url, timeout_seconds,
+            headers, credential_ref, credential_hint, state, active, capability, health,
+            latency, tested_at, created_at, updated_at, voice
+            FROM voice_component_profiles;
+        DROP TABLE voice_component_profiles;
+        ALTER TABLE voice_component_profiles_new RENAME TO voice_component_profiles;
+        CREATE TABLE voice_latency_samples_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            component TEXT NOT NULL CHECK (component IN ('stt', 'llm', 'tts', 'decision')),
+            metric TEXT NOT NULL,
+            value_ms REAL NOT NULL,
+            created_at REAL NOT NULL
+        );
+        INSERT INTO voice_latency_samples_new
+            (id, account_id, component, metric, value_ms, created_at)
+            SELECT id, account_id, component, metric, value_ms, created_at
+            FROM voice_latency_samples;
+        DROP TABLE voice_latency_samples;
+        ALTER TABLE voice_latency_samples_new RENAME TO voice_latency_samples;
+        CREATE INDEX voice_latency_samples_lookup
+            ON voice_latency_samples(account_id, component, metric, created_at);
+        """,
+    ),
+    (
+        28,
+        # The user's order of sections; equal positions keep the order of creation.
+        "ALTER TABLE data_groups ADD COLUMN position INTEGER NOT NULL DEFAULT 0;",
+    ),
 )
+
+
+class _Rows(sqlite3.Cursor):
+    """Holds the whole result, so nothing is read from the connection later."""
+
+    def execute(self, sql: str, parameters: Any = (), /) -> Self:
+        super().execute(sql, parameters)
+        self._rows = deque(super().fetchall())
+        return self
+
+    def fetchone(self) -> Any:
+        return self._rows.popleft() if self._rows else None
+
+    def fetchall(self) -> list[Any]:
+        rows = list(self._rows)
+        self._rows.clear()
+        return rows
+
+    def __next__(self) -> Any:
+        if not self._rows:
+            raise StopIteration
+        return self._rows.popleft()
+
+
+class _SharedConnection(sqlite3.Connection):
+    """One connection for all threads: a statement runs and is read by one at a time.
+
+    Without that two threads could get each other's rows, and closing the connection
+    under a running statement crashes the process. A reader also waits for a transaction
+    of another thread instead of seeing its unfinished changes.
+    """
+
+    lock: threading.RLock
+
+    def execute(self, sql: str, parameters: Any = (), /) -> sqlite3.Cursor:
+        with self.lock:
+            return self.cursor(_Rows).execute(sql, parameters)
+
+    def executemany(self, sql: str, parameters: Any, /) -> sqlite3.Cursor:
+        with self.lock:
+            return super().executemany(sql, parameters)
 
 
 class Database:
@@ -588,7 +691,8 @@ class Database:
 
     def open(self) -> None:
         ensure_private_directory(self.path.parent)
-        connection = sqlite3.connect(self.path, check_same_thread=False)
+        connection = sqlite3.connect(self.path, check_same_thread=False, factory=_SharedConnection)
+        connection.lock = self._lock
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA journal_mode = WAL")
@@ -602,9 +706,10 @@ class Database:
             raise
 
     def close(self) -> None:
-        if self._connection is not None:
-            self._connection.close()
-            self._connection = None
+        with self._lock:  # never under a statement of a background thread
+            if self._connection is not None:
+                self._connection.close()
+                self._connection = None
 
     @property
     def connection(self) -> sqlite3.Connection:

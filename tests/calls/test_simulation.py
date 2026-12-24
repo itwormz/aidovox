@@ -550,6 +550,36 @@ def test_person_card_saves_everything_together_or_nothing(instance):
     client.headers["X-CSRF-Token"] = csrf
 
 
+def test_sections_keep_the_order_the_user_gave_them(instance):
+    app, client, account, task, snapshot = instance
+    vault = app.state.identity_vault
+    owner = vault.owner(account)
+    path = f"/api/library/people/{owner.id}/card"
+    names = lambda: [g.name for g in vault.list_groups(account, owner.id)]  # noqa: E731
+    card = {"expected_version": owner.version, "display_name": owner.display_name}
+    created = [{"key": f"new-{n}", "name": n, "fields": []} for n in ("First", "Second")]
+    old = [g.id for g in vault.list_groups(account, owner.id)]
+    before = names()
+    body = {**card, "groups": created, "group_order": ["new-Second", *old, "new-First"]}
+    assert client.put(path, json=body).status_code == 200
+    assert names() == ["Second", *before, "First"]
+
+    groups = vault.list_groups(account, owner.id)
+    other = client.post("/api/library/people", json={"display_name": "Synthetic friend"}).json()
+    foreign = vault.create_group(account, other["id"], reference_key="x", name="Foreign")
+    body = {**card, "group_order": [foreign.id, "unknown", *(g.id for g in reversed(groups))]}
+    assert client.put(path, json=body).status_code == 200
+    assert names() == ["First", *reversed(before), "Second"]
+    # Only the order changed: no new versions, so no scenario needs another review.
+    assert {g.id: g.version for g in vault.list_groups(account, owner.id)} == {
+        g.id: g.version for g in groups
+    }
+    body = {**card, "group_order": [*(g.id for g in groups), *(f"gone-{n}" for n in range(300))]}
+    assert client.put(path, json=body).status_code == 200
+    vault.create_group(account, owner.id, reference_key="y", name="Last")
+    assert names()[-1] == "Last"
+
+
 def test_library_requires_human_session_csrf_and_does_not_leak_errors(instance):
     app, client, account, task, snapshot = instance
     owner = app.state.identity_vault.owner(account)
