@@ -29,6 +29,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   second after **Resume** it goes on by itself, taking the operator's hint into account.
 - Parallel requests in a call could read each other's settings from the database, which
   failed a reply, and stopping the app during a call could crash it.
+- A call that ended while the app was stopping was lost and recorded as not connected. The
+  app now waits for its report and saves it.
 
 ## [0.0.5] - 2026-12-23
 

@@ -1407,6 +1407,33 @@ def test_a_goal_check_that_hangs_is_reported_and_the_call_is_saved(monkeypatch):
     assert saved[0]["goal_check"] == "failed" and "criteria" not in saved[0]
 
 
+def test_stopping_the_server_waits_for_the_report_of_a_call_that_has_hung_up():
+    reporting, saved = threading.Event(), []
+
+    def judge(outcome: str):
+        reporting.set()
+        time.sleep(0.4)
+        return outcome, []
+
+    runtime = make_runtime(judge=judge)
+    runtime.turns.append({"role": "user", "text": "Hello", "turn": 1})
+    runtime.on_finish = lambda _turns, summary: saved.append(summary)
+
+    async def scenario() -> None:
+        server = AudioSocketServer("127.0.0.1", 0, lambda _session: runtime)
+        await server.start()
+        port = server.sockets[0].getsockname()[1]
+        _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(encode_frame(TYPE_UUID, bytes(16)) + encode_frame(TYPE_TERMINATE))
+        await writer.drain()
+        writer.close()
+        assert await asyncio.to_thread(reporting.wait, 3)
+        await server.stop()
+        assert len(saved) == 1
+
+    asyncio.run(scenario())
+
+
 def make_streaming_call(pieces, guard=None, reply_samples=9600):
     """A voice call whose model writes its reply piece by piece."""
     voice = FakeVoice()

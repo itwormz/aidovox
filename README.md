@@ -199,8 +199,8 @@ timeout of `60`. Enter the model ID and the OpenRouter key, then press
 OpenRouter. An ordinary OpenRouter key reports only its spending, so either enter your
 balance to count down from or add an optional management key.
 
-An optional **decision model** in the same place checks after a call whether its goal was
-met. Use Jev from TypeSafe or OpenRouter, a local model in Ollama, or any other server
+An optional **decision model** in **Settings → Models** checks after a call whether its
+goal was met. Use Jev from TypeSafe or OpenRouter, a local model in Ollama, or any other server
 with the `/v1/systemone` API. An external service receives the goal and the conversation,
 with protected details removed. Without it the dialogue model decides. With Docker
 Compose, reach Ollama on the same computer at `http://host.docker.internal:11434/v1` and
@@ -274,9 +274,9 @@ Text simulation never dials.
   `localhost`, for example through an SSH tunnel. Listening stores nothing; the
   recording rules stay the same.
 - ⏸️ **Pause.** A pause stops the assistant at once, even during its goodbye, and the
-  call goes on. After **Resume** it waits a second and continues by itself if the pause
-  cut its words or hid what the other side said, following your hint if you gave one.
-  If the other side speaks first, it answers them.
+  call goes on. After **Resume** it waits a second and continues by itself if a person is
+  on the line and the pause cut its words or hid theirs, following your hint if you gave
+  one. If the other side speaks first, it answers them.
 - 🏁 **Outcome.** The assistant reports how the call ended: resolved, partly
   resolved, callback promised, another channel or the account holder required,
   refused to talk to AI, voicemail, closed, wrong number and so on. It also

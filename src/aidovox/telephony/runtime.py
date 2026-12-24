@@ -1791,15 +1791,19 @@ class AudioSocketServer:
         self.registry = registry
         self.dtmf_sender = dtmf_sender
         self._server: asyncio.AbstractServer | None = None
+        self._calls: set[asyncio.Task] = set()
 
     async def start(self) -> None:
-        self._server = await asyncio.start_server(self._handle, self.host, self.port)
+        self._server = await asyncio.start_server(self._serve, self.host, self.port)
 
     async def stop(self) -> None:
         if self._server is not None:
             self._server.close()
             await self._server.wait_closed()
             self._server = None
+        # A call hangs up first and prepares its report after that: let it be saved.
+        if self._calls:
+            await asyncio.wait(self._calls)
 
     @property
     def sockets(self) -> list:
@@ -1830,6 +1834,14 @@ class AudioSocketServer:
             return KeypadJob.schedule(keys, send, loop)
 
         return queue
+
+    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        call = asyncio.create_task(self._handle(reader, writer))
+        self._calls.add(call)
+        try:
+            await call
+        finally:
+            self._calls.discard(call)
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         session = MediaSession()
