@@ -21,6 +21,8 @@ jobs:
     name: Python
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      coverage: ${{ steps.coverage.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,6 +36,7 @@ jobs:
       - run: uv sync --frozen
       - run: uv run pytest --cov=aidovox --cov-report=xml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: coverage
         with:
           name: coverage
           path: coverage.xml
@@ -57,6 +60,11 @@ jobs:
   coverage:
     name: Coverage report
     needs: python
+    # Pull requests into dev are checked by diff-cover above. A failed check after the tests
+    # is no reason to hide the untested lines.
+    if: >-
+      ${{ !cancelled() && needs.python.outputs.coverage == 'success'
+      && (github.event_name == 'push' || github.base_ref == 'main') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -70,12 +78,12 @@ jobs:
         with:
           name: coverage
       - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        continue-on-error: true # an outage of Codecov must not stop a release
         with:
           use_oidc: true
           files: coverage.xml
           disable_search: true
-          # An outage of Codecov must not stop a release.
-          fail_ci_if_error: false
+          fail_ci_if_error: true # otherwise a CLI with a wrong signature would still run
 
   web:
     name: Web UI

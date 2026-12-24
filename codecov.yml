@@ -1,17 +1,18 @@
-# The coverage history and the review of release pull requests. Pull requests into dev are
-# checked by diff-cover in the Tests workflow.
+# The coverage history and the review of release pull requests. The Tests workflow sends no
+# report from pull requests into dev, so Codecov stays silent there: diff-cover checks them.
+codecov:
+  max_report_age: 168h # an upload can be repeated while its artifact is kept
 coverage:
   status:
     project:
       default:
         target: auto # not lower than the last release
         threshold: 1%
-        branches: [main]
+        only_pulls: true
     patch:
       default:
         target: 80%
-        branches: [main]
+        only_pulls: true
 comment:
   layout: "diff, files"
   require_changes: "coverage_drop OR uncovered_patch"
-  branches: [main]
