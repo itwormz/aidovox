@@ -1,19 +1,13 @@
 from __future__ import annotations
 
 import base64
-import importlib.util
 import io
 import ipaddress
 import json
-import os
 import socket
 import ssl
-import tempfile
 import time
 import wave
-from array import array
-from contextlib import suppress
-from pathlib import Path
 from typing import Protocol
 from urllib.parse import urlsplit
 
@@ -38,9 +32,6 @@ SYNTHETIC_ADAPTERS: dict[Component, frozenset[str]] = {
     "tts": frozenset({"fake_tts"}),
     "decision": frozenset(),
 }
-# Local model adapters (run in-process on the operator's machine).
-LOCAL_STT_ADAPTERS = frozenset({"faster_whisper", "mlx_whisper"})
-LOCAL_TTS_ADAPTER = "omnivoice"
 # OpenAI-compatible endpoints cover OpenRouter, LM Studio, OpenAI and similar.
 OPENAI_COMPATIBLE = "openai_compatible"
 # Decision models share the /v1/systemone format: TypeSafe, OpenRouter, Ollama, vLLM and others.
@@ -561,156 +552,6 @@ class SystemOneAdapter:
         )
 
 
-def _module_available(name: str) -> bool:
-    return importlib.util.find_spec(name) is not None
-
-
-def _wav_tempfile(audio: bytes) -> str:
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
-        handle.write(audio)
-        return handle.name
-
-
-def _float32_to_pcm16(samples) -> bytes:
-    """Convert float32 samples in [-1, 1] to 16-bit PCM without numpy."""
-    return array(
-        "h", (int(max(-1.0, min(1.0, float(value))) * 32767) for value in samples)
-    ).tobytes()
-
-
-class LocalWhisperAdapter:
-    """Local Whisper STT via faster-whisper (CUDA/CPU) or mlx-whisper (Apple Silicon)."""
-
-    def __init__(self, component: Component, profile: ComponentProfileView):
-        self.component = component
-        self.profile = profile
-        self._model = None
-
-    def _load(self):
-        if self._model is None:
-            if self.profile.adapter == "mlx_whisper":
-                import mlx_whisper  # pyright: ignore[reportMissingImports]
-
-                self._model = ("mlx", mlx_whisper)
-            else:
-                from faster_whisper import WhisperModel  # pyright: ignore[reportMissingImports]
-
-                model = WhisperModel(
-                    self.profile.model_id or "large-v3-turbo",
-                    device="auto",
-                    compute_type="auto",
-                )
-                self._model = ("faster", model)
-        return self._model
-
-    def capability(self) -> Capability:
-        return Capability(
-            model=self.profile.model_id or "whisper",
-            device="local",
-            streaming=False,
-            formats=["wav"],
-            languages=["ru", "en", "es"],
-        )
-
-    def health(self) -> Health:
-        module = "mlx_whisper" if self.profile.adapter == "mlx_whisper" else "faster_whisper"
-        if not _module_available(module):
-            return Health(ok=False, code="not_configured")
-        return Health(ok=True, code="ok")
-
-    def metrics(self) -> list[LatencyMetric]:
-        return [LatencyMetric(name="stt_final", current_ms=300.0, p95_ms=600.0, target_ms=700.0)]
-
-    def probe(self) -> ProbeResult:
-        return ProbeResult(
-            capability=self.capability(), health=self.health(), latency=self.metrics()
-        )
-
-    def transcribe(self, audio: bytes, audio_format: str = "wav", language: str = "") -> str:
-        path = _wav_tempfile(audio)
-        try:
-            kind, model = self._load()
-            hint = {"language": language} if language else {}
-            if kind == "mlx":
-                result = model.transcribe(path, path_or_hf_repo=self.profile.model_id, **hint)
-                return str(result.get("text", "")).strip()
-            segments, _info = model.transcribe(path, beam_size=1, vad_filter=True, **hint)
-            return " ".join(segment.text for segment in segments).strip()
-        except VoiceError:
-            raise
-        except Exception as error:  # noqa: BLE001 - mapped to a safe code
-            raise VoiceError("stt_failed") from error
-        finally:
-            with suppress(OSError):
-                os.unlink(path)
-
-
-class OmniVoiceAdapter:
-    """Local OmniVoice TTS with zero-shot voice cloning from a reference clip."""
-
-    def __init__(self, component: Component, profile: ComponentProfileView):
-        self.component = component
-        self.profile = profile
-        self._model = None
-
-    def _load(self):
-        if self._model is None:
-            import torch  # pyright: ignore[reportMissingImports]
-            from omnivoice import OmniVoice  # pyright: ignore[reportMissingImports]
-
-            dtype = torch.float16 if torch.cuda.is_available() else torch.float32
-            self._model = OmniVoice.from_pretrained(
-                self.profile.model_id or "k2-fsa/OmniVoice",
-                device_map="auto",
-                dtype=dtype,
-            )
-        return self._model
-
-    def _reference(self) -> tuple[str | None, str | None]:
-        reference = self.profile.voice
-        if not reference:
-            return None, None
-        text_path = Path(reference).with_suffix(".txt")
-        if text_path.is_file():
-            reference_text = text_path.read_text(encoding="utf-8").strip()
-        else:
-            reference_text = None
-        return reference, reference_text
-
-    def capability(self) -> Capability:
-        return Capability(
-            model=self.profile.model_id or "k2-fsa/OmniVoice",
-            device="local",
-            streaming=False,
-            formats=["pcm", "wav"],
-            languages=["ru", "en", "es"],
-        )
-
-    def health(self) -> Health:
-        if not _module_available("omnivoice") or not _module_available("torch"):
-            return Health(ok=False, code="not_configured")
-        return Health(ok=True, code="ok")
-
-    def metrics(self) -> list[LatencyMetric]:
-        return [
-            LatencyMetric(name="tts_first_audio", current_ms=400.0, p95_ms=900.0, target_ms=1200.0),
-            LatencyMetric(name="tts_total", current_ms=1500.0, p95_ms=3000.0, target_ms=4000.0),
-        ]
-
-    def probe(self) -> ProbeResult:
-        return ProbeResult(
-            capability=self.capability(), health=self.health(), latency=self.metrics()
-        )
-
-    def synthesize(self, text: str, response_format: str = "pcm") -> bytes:
-        reference, reference_text = self._reference()
-        try:
-            audio = self._load().generate(text=text, ref_audio=reference, ref_text=reference_text)
-        except Exception as error:  # noqa: BLE001 - mapped to a safe code
-            raise VoiceError("tts_failed") from error
-        return _float32_to_pcm16(audio[0])
-
-
 def build_adapter(
     component: Component,
     profile: ComponentProfileView,
@@ -723,10 +564,6 @@ def build_adapter(
         return SystemOneAdapter(profile, token, transport=transport)
     if profile.adapter in SYNTHETIC_ADAPTERS[component]:
         return FakeVoiceAdapter(component, profile)
-    if profile.adapter in LOCAL_STT_ADAPTERS:
-        return LocalWhisperAdapter(component, profile)
-    if profile.adapter == LOCAL_TTS_ADAPTER:
-        return OmniVoiceAdapter(component, profile)
     if profile.adapter == OPENAI_COMPATIBLE:
         return OpenAICompatibleAdapter(component, profile, token, transport=transport)
     return None

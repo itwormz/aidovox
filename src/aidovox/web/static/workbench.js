@@ -138,16 +138,16 @@ const messages = {
 
 
 
-    component_stt: "Распознавание речи (STT)", component_llm: "Диалог (LLM)", component_tts: "Синтез речи (TTS)",
-    voiceStateLabel: "Состояние", voiceState_missing: "Не настроено", voiceState_saved_untested: "Сохранено, не проверено", voiceState_testing: "Проверка", voiceState_tested: "Проверено", voiceState_failed: "Ошибка", voiceState_active: "Активно",
+
+   
     voiceHealth_ok: "Работает", voiceHealth_not_configured: "Не настроено", voiceHealth_unsupported_source: "Неподдерживаемый источник", voiceHealth_dns: "Ошибка DNS", voiceHealth_connect: "Нет соединения", voiceHealth_tls: "Ошибка TLS", voiceHealth_auth: "Ошибка авторизации", voiceHealth_protocol: "Ошибка протокола", voiceHealth_model: "Модель недоступна", voiceHealth_capability: "Не хватает возможностей", voiceHealth_timeout: "Тайм-аут",
 
-    modelsTitle: "Модели", modelsHelp: "Отдельные профили STT, LLM и TTS. Токен вводится только для записи и не отображается после сохранения. Проверка и активация выполняются отдельно.",
-    modelConfigured: "Настроено", modelNotConfigured: "Не настроено", modelEdit: "Изменить",
-    otherServer: "Другой сервер", serverLabel: "Сервер", sourceLabel: "Источник", source_local_worker: "Локальный worker", source_local_endpoint: "Локальный endpoint", source_external_endpoint: "Внешний endpoint",
-    adapterLabel: "Адаптер", modelIdLabel: "Модель", baseUrlLabel: "Base URL", timeoutLabel: "Тайм-аут, с", voiceLabel: "Голос (TTS)", tokenLabel: "API-токен (только запись)", tokenConfigured: "Токен сохранён", tokenNotConfigured: "Токен не задан",
-    saveProfile: "Сохранить", testProfile: "Проверить", activateProfile: "Активировать", voiceProfileSaved: "Профиль сохранён и не проверен.", voiceProfileActivated: "Профиль активирован.", voiceProfileNotTested: "Сначала успешно проверьте профиль.", voiceNotConfigured: "Сначала настройте профиль.",
-    local_worker_must_not_have_url: "Для локального worker URL не нужен.", base_url_required: "Укажите Base URL.", invalid_base_url: "Укажите корректный Base URL.", local_endpoint_must_be_loopback_http: "Локальный endpoint должен быть http на loopback.", secret_header_not_allowed: "Секретные заголовки недопустимы — используйте поле токена.", invalid_header_value: "Недопустимое значение заголовка.", credential_required_for_external_endpoint: "Для внешнего endpoint укажите API-токен.", profile_not_configured: "Сначала настройте профиль.", profile_not_tested: "Сначала успешно проверьте профиль.",
+    modelsTitle: "Модели", modelsHelp: "Для звонка нужны распознавание, диалог и синтез речи. Модель включается после успешной проверки, сохранённый ключ больше не показывается.",
+    modelNotConfigured: "Не настроено", modelEdit: "Изменить",
+
+    tokenLabel: "API-токен (только запись)", tokenConfigured: "Токен сохранён", tokenNotConfigured: "Токен не задан",
+    saveProfile: "Сохранить", voiceProfileSaved: "Профиль сохранён и не проверен.",
+    base_url_required: "Укажите Base URL.", invalid_base_url: "Укажите корректный Base URL.", local_endpoint_must_be_loopback_http: "Локальный endpoint должен быть http на loopback.", secret_header_not_allowed: "Секретные заголовки недопустимы — используйте поле токена.", invalid_header_value: "Недопустимое значение заголовка.", credential_required_for_external_endpoint: "Для внешнего endpoint укажите API-токен.", profile_not_configured: "Сначала настройте профиль.", profile_not_tested: "Сначала успешно проверьте профиль.",
     voicesTitle: "Голоса", voicesHelp: "Профили голоса: создайте профиль, добавьте образец (файл или запись), проверьте распознавание и активируйте. Исходные записи и производные данные остаются локально.",
     voiceName: "Название", voiceConsent: "Подтверждаю право использовать этот голос", voiceCreate: "Создать профиль",
     voiceAddReference: "Добавить образец", voiceRecord: "Записать", voiceStopRecording: "Остановить запись", voiceVerify: "Проверить", voicePlay: "Прослушать", voiceActivate: "Активировать", voiceDelete: "Удалить",
@@ -333,16 +333,16 @@ const messages = {
 
 
 
-    component_stt: "Speech recognition (STT)", component_llm: "Dialogue (LLM)", component_tts: "Speech synthesis (TTS)",
-    voiceStateLabel: "State", voiceState_missing: "Not configured", voiceState_saved_untested: "Saved, not tested", voiceState_testing: "Testing", voiceState_tested: "Tested", voiceState_failed: "Failed", voiceState_active: "Active",
+
+   
     voiceHealth_ok: "Working", voiceHealth_not_configured: "Not configured", voiceHealth_unsupported_source: "Unsupported source", voiceHealth_dns: "DNS failure", voiceHealth_connect: "Connection failed", voiceHealth_tls: "TLS failure", voiceHealth_auth: "Authentication failed", voiceHealth_protocol: "Protocol failure", voiceHealth_model: "Model unavailable", voiceHealth_capability: "Capability missing", voiceHealth_timeout: "Timed out",
 
-    modelsTitle: "Models", modelsHelp: "Separate STT, LLM and TTS profiles. The token is write-only and is never shown after saving. Test and activation are separate steps.",
-    modelConfigured: "Configured", modelNotConfigured: "Not configured", modelEdit: "Edit",
-    otherServer: "Another server", serverLabel: "Server", sourceLabel: "Source", source_local_worker: "Local worker", source_local_endpoint: "Local endpoint", source_external_endpoint: "External endpoint",
-    adapterLabel: "Adapter", modelIdLabel: "Model", baseUrlLabel: "Base URL", timeoutLabel: "Timeout, s", voiceLabel: "Voice (TTS)", tokenLabel: "API token (write-only)", tokenConfigured: "Token saved", tokenNotConfigured: "No token",
-    saveProfile: "Save", testProfile: "Test", activateProfile: "Activate", voiceProfileSaved: "Profile saved and not tested.", voiceProfileActivated: "Profile activated.", voiceProfileNotTested: "Test the profile successfully first.", voiceNotConfigured: "Configure the profile first.",
-    local_worker_must_not_have_url: "A local worker does not use a URL.", base_url_required: "Enter a Base URL.", invalid_base_url: "Enter a valid Base URL.", local_endpoint_must_be_loopback_http: "A local endpoint must be loopback http.", secret_header_not_allowed: "Secret headers are not allowed — use the token field.", invalid_header_value: "Invalid header value.", credential_required_for_external_endpoint: "An external endpoint requires an API token.", profile_not_configured: "Configure the profile first.", profile_not_tested: "Test the profile successfully first.",
+    modelsTitle: "Models", modelsHelp: "A call needs speech recognition, dialogue and speech synthesis. A model turns on after a successful check; a saved key is never shown again.",
+    modelNotConfigured: "Not configured", modelEdit: "Edit",
+
+    tokenLabel: "API token (write-only)", tokenConfigured: "Token saved", tokenNotConfigured: "No token",
+    saveProfile: "Save", voiceProfileSaved: "Profile saved and not tested.",
+    base_url_required: "Enter a Base URL.", invalid_base_url: "Enter a valid Base URL.", local_endpoint_must_be_loopback_http: "A local endpoint must be loopback http.", secret_header_not_allowed: "Secret headers are not allowed — use the token field.", invalid_header_value: "Invalid header value.", credential_required_for_external_endpoint: "An external endpoint requires an API token.", profile_not_configured: "Configure the profile first.", profile_not_tested: "Test the profile successfully first.",
     voicesTitle: "Voices", voicesHelp: "Voice profiles: create a profile, add a sample (file or recording), verify recognition and activate. Source recordings and derived data stay local.",
     voiceName: "Name", voiceConsent: "I confirm the right to use this voice", voiceCreate: "Create profile",
     voiceAddReference: "Add sample", voiceRecord: "Record", voiceStopRecording: "Stop recording", voiceVerify: "Verify", voicePlay: "Play", voiceActivate: "Activate", voiceDelete: "Delete",
@@ -1611,142 +1611,6 @@ function voiceField(labelKey, control) {
   return label;
 }
 
-// What a check said about a model, shown in its card after the screen is redrawn.
-const modelNotice = new Map();
-
-function voiceProfileCard(profile) {
-  const card = document.createElement("details");
-  const configured = Boolean(profile.state && profile.state !== "missing" && !profile.placeholder);
-  const statusClass = !configured ? (profile.placeholder ? "info" : "missing") : profile.state === "active" ? "ok" : profile.state === "failed" ? "bad" : "info";
-  card.className = `card model-card model-${statusClass}`;
-  const head = document.createElement("summary"); head.className = "model-head";
-  const badge = document.createElement("span");
-  badge.className = "badge " + (profile.placeholder ? "warn" : statusClass === "ok" ? "ok" : statusClass === "bad" ? "bad" : statusClass === "info" ? "info" : "");
-  badge.textContent = t(profile.placeholder ? "modelPlaceholder" : configured ? "modelConfigured" : "modelNotConfigured");
-  const heading = document.createElement("h3"); heading.textContent = t("component_" + profile.component);
-  const look = { stt: ["mic", "accent"], llm: ["cpu", "violet"], tts: ["message", "teal"] }[profile.component];
-  if (look && window.Calls) heading.prepend(window.Calls.mark(...look));
-  head.append(badge, heading);
-
-  const summary = document.createElement("div"); summary.className = "model-summary";
-  const rows = [
-    ["sourceLabel", profile.source_kind ? t("source_" + (profile.via_browser ? "browser" : profile.source_kind)) : "—"],
-    ["modelIdLabel", profile.model_id || "—"],
-    ["voiceStateLabel", t("voiceState_" + (profile.state || "missing"))],
-  ];
-  if (profile.voice) rows.push(["voiceLabel", profile.voice]);
-  rows.push(["tokenLabel", profile.credential_configured ? t("tokenConfigured") : t("tokenNotConfigured")]);
-  for (const [key, value] of rows) {
-    const line = document.createElement("div"); line.className = "kv";
-    const name = document.createElement("span"); name.textContent = t(key);
-    const text = document.createElement("span"); text.textContent = value;
-    line.append(name, text); summary.append(line);
-  }
-  const openHint = document.createElement("span"); openHint.className = "model-open"; openHint.textContent = t("modelEdit");
-  head.append(summary, openHint);
-  card.append(head);
-
-  const body = document.createElement("div"); body.className = "model-body";
-  const source = document.createElement("select");
-  for (const kind of ["external_endpoint", "browser", "local_endpoint", "local_worker"]) {
-    const option = document.createElement("option");
-    option.value = kind; option.textContent = t("source_" + kind); source.append(option);
-  }
-  source.value = profile.via_browser ? "browser" : profile.source_kind || "external_endpoint";
-  const adapter = document.createElement("input"); adapter.value = profile.adapter || "";
-  const model = document.createElement("input"); model.value = profile.model_id || "";
-  const baseUrl = document.createElement("input"); baseUrl.value = profile.base_url || "";
-  const timeout = document.createElement("input"); timeout.type = "number"; timeout.value = profile.timeout_seconds ?? 30;
-  const voice = document.createElement("input"); voice.value = profile.voice || "";
-  const token = document.createElement("input"); token.type = "password"; token.autocomplete = "off";
-  const tokenState = document.createElement("small");
-  tokenState.textContent = profile.credential_configured ? t("tokenConfigured") : t("tokenNotConfigured");
-  body.append(
-    voiceField("sourceLabel", source), voiceField("adapterLabel", adapter),
-    voiceField("modelIdLabel", model), voiceField("baseUrlLabel", baseUrl),
-    voiceField("timeoutLabel", timeout), voiceField("voiceLabel", voice),
-    voiceField("tokenLabel", token), tokenState,
-  );
-  const server = document.createElement("select");
-  for (const [name, address] of window.Bridge?.SERVERS || []) {
-    const option = document.createElement("option"); option.value = address; option.textContent = name; server.append(option);
-  }
-  const custom = document.createElement("option"); custom.value = ""; custom.textContent = t("otherServer"); server.append(custom);
-  const serverField = voiceField("serverLabel", server);
-  source.parentElement?.after?.(serverField);
-  const offered = document.createElement("datalist"); offered.id = `models-${profile.component}`;
-  model.setAttribute("list", offered.id); body.append(offered);
-  const result = document.createElement("p"); result.setAttribute("role", "status");
-  let search = 0;
-  // Asks the server on this computer what it has, so nobody types model names by hand.
-  async function findModels() {
-    const turn = ++search;
-    offered.replaceChildren(); result.textContent = "";
-    if (source.value !== "browser" || !baseUrl.value) return;
-    try {
-      const names = await window.Bridge.models(baseUrl.value);
-      if (turn !== search) return;
-      for (const name of names) { const option = document.createElement("option"); option.value = name; offered.append(option); }
-      if (names.length && !names.includes(model.value)) model.placeholder = names[0];
-    } catch { if (turn === search) result.textContent = window.Bridge.help(); }
-  }
-  server.onchange = () => { if (server.value) baseUrl.value = server.value; else baseUrl.focus(); findModels(); };
-  // The list shows the known server at this address, or "another".
-  const matchServer = () => {
-    const known = window.Bridge?.SERVERS.some(([, address]) => address === baseUrl.value);
-    server.value = known ? baseUrl.value : "";
-    for (const option of server.children) option.toggleAttribute?.("selected", option.value === server.value); // redraws the styled list
-  };
-  baseUrl.onchange = () => { matchServer(); findModels(); };
-  function adaptSource(){
-    const browser=source.value==="browser";
-    serverField.hidden=!browser;
-    if(adapter.parentElement) adapter.parentElement.hidden=browser;
-    if(browser&&!window.Bridge.own(baseUrl.value)) baseUrl.value=server.value||window.Bridge.SERVERS[0][1];
-    matchServer();
-    const local=source.value==="local_worker";
-    for(const input of [baseUrl,token]) if(input.parentElement) input.parentElement.hidden=local;
-    tokenState.hidden=local;if(local)token.value="";
-    if(voice.parentElement) voice.parentElement.hidden=profile.component!=="tts";
-  }
-  source.onchange=()=>{adaptSource();findModels();};adaptSource();
-  const actions = document.createElement("div"); actions.className = "actions";
-  const save = document.createElement("button"); save.textContent = t("saveProfile");
-  const test = document.createElement("button"); test.textContent = t("testProfile");
-  const activate = document.createElement("button"); activate.textContent = t("activateProfile");
-  actions.append(save, test, activate); body.append(actions);
-  body.append(result);
-  if (modelNotice.has(profile.component)) {
-    result.textContent = modelNotice.get(profile.component);
-    modelNotice.delete(profile.component); card.open = true;
-  }
-  card.append(body);
-
-  save.onclick = () => run(async () => {
-    const browser = source.value === "browser";
-    const payload = {
-      source_kind: browser ? "local_endpoint" : source.value, via_browser: browser,
-      adapter: browser ? "openai_compatible" : adapter.value, model_id: model.value,
-      base_url: source.value==="local_worker"?null:baseUrl.value || null, timeout_seconds: Number(timeout.value) || 30,
-      voice: profile.component==="tts"?voice.value || null:null, headers: {},
-    };
-    if (token.value) payload.token = token.value;
-    await api(`/api/voice/profiles/${profile.component}`, payload, "PUT");
-    token.value = ""; note("voiceProfileSaved"); await loadModels();
-  }, save);
-  test.onclick = () => run(async () => {
-    const status = await api(`/api/voice/profiles/${profile.component}/test`, {});
-    const advice = !profile.via_browser ? "" : status.health.code === "connect" ? window.Bridge.help() : status.health.code === "browser" ? window.Bridge.offline() : "";
-    modelNotice.set(profile.component, [`${t("voiceState_" + status.state)} · ${t("voiceHealth_" + status.health.code)}.`, advice].filter(Boolean).join(" "));
-    await loadModels();
-  }, test);
-  activate.onclick = () => run(async () => {
-    await api(`/api/voice/profiles/${profile.component}/activate`, {});
-    note("voiceProfileActivated"); await loadModels();
-  }, activate);
-  return card;
-}
-
 let integrationAdd = null, openIntegration = null;
 
 function integrationCard(kind, open) {
@@ -2103,7 +1967,7 @@ async function loadModels() {
   const parent = $("models-components"); parent.replaceChildren();
   if (window.Bridge) parent.append(window.Bridge.card());
   for (const profile of profiles)
-    parent.append(profile.component === "decision" ? window.Decision.card(profile) : voiceProfileCard(profile));
+    parent.append(window.Models.card(profile));
   show("models-panel");
 }
 

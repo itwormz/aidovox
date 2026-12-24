@@ -191,3 +191,29 @@ def test_migration_keeps_profiles_and_samples(tmp_path, monkeypatch):
     assert after[0].pop("via_browser") == 0
     assert after == before
     new.close()
+
+
+def test_migration_turns_off_models_the_app_used_to_run_itself(tmp_path, monkeypatch):
+    path = tmp_path / "old.sqlite3"
+    old = Database(path)
+    with monkeypatch.context() as patch:
+        kept = tuple(m for m in MIGRATIONS if m[0] < 30)
+        patch.setattr("aidovox.storage.database.MIGRATIONS", kept)
+        old.open()
+    with old.transaction() as connection:
+        connection.execute(ACCOUNT)
+        for component, adapter in (("stt", "faster_whisper"), ("llm", "openai_compatible")):
+            connection.execute(
+                "INSERT INTO voice_component_profiles(account_id, component, source_kind, "
+                "adapter, model_id, timeout_seconds, state, active, created_at, updated_at) "
+                "VALUES ('a', ?, 'local_worker', ?, 'm', 30, 'active', 1, 'c', 'u')",
+                (component, adapter),
+            )
+    old.close()
+    new = Database(path)
+    new.open()
+    voice = VoiceService(new, tmp_path / "secrets")
+    assert (voice.is_active("a", "stt"), voice.is_active("a", "llm")) == (False, True)
+    status = next(c for c in voice.status("a").components if c.component == "stt")
+    assert (status.state, status.health.code) == ("failed", "unsupported_source")
+    new.close()

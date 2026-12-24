@@ -2,8 +2,7 @@
 
 OpenRouter — внешний OpenAI-совместимый provider, который закрывает LLM, STT и TTS
 одним ключом и позволяет проверять real voice pipeline без загрузки локальных моделей.
-Это профиль `external_endpoint`; `local_worker`/`local_endpoint` остаются
-вариантами для локального запуска.
+Локальные модели подключаются отдельно, см. README, раздел «Локальные модели».
 
 ## 1. Endpoints
 
@@ -34,8 +33,8 @@ curl "https://openrouter.ai/api/v1/models?output_modalities=speech"
   `python scripts/openrouter/openrouter_provision_key.py --name aidovox --limit 5`
   (idempotent: удаляет одноимённый ключ и создаёт заново). Секрет сохраняется как
   `secret_dir/openrouter-inference-key` и не печатается.
-- В product UI ключ вводится в Models → LLM/STT/TTS profile → `external_endpoint` →
-  password-поле; после сохранения API возвращает только `credential_configured`.
+- В интерфейсе ключ вводится в «Настройки → Модели»: карточка модели, сервис
+  **OpenRouter**, поле **Ключ**; после сохранения API возвращает только `credential_configured`.
 - Ключ не выводится, не логируется, не попадает в export/diagnostics.
 - Base URL для профиля: `https://openrouter.ai/api/v1`.
 
@@ -58,7 +57,7 @@ LLM) и печатает только capability/health/latency. Значени�
 | LLM | `openai_compatible` (chat completions) | по выбору в Models |
 | TTS | `openai_compatible` (audio speech) | `openai/gpt-4o-mini-tts-*` или иной speech-модель |
 
-Для проверки клонирования голоса используйте [локальный прогон](../operations/local-run.md).
+Проверка всего контура без звонка: [local-run.md](../operations/local-run.md).
 
 ## 4. Ограничения и безопасность
 
@@ -66,6 +65,6 @@ LLM) и печатает только capability/health/latency. Значени�
 - TTS тарифицируется по символам, STT — по секундам/токенам, LLM — по токенам.
   Стенд должен учитывать стоимость; реальные звонки не запускаются автоматически.
 - Один upstream-запрос ограничен ~60 секундами; длинные фрагменты делить.
-- OpenRouter — внешний сервис: это `external_endpoint`, а не локальный worker.
+- OpenRouter — внешний сервис.
   Отсутствие сети/ключа должно давать безопасный health-код, а не «AI unavailable».
 - Проверка ключа и моделей не является разрешением на реальные звонки или PSTN.

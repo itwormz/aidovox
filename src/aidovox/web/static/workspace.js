@@ -129,7 +129,6 @@ window.Workspace = (() => {
     runtime_disabled: ["Голосовой сервер выключен.", "Voice server is disabled."],
     model_check_running: ["Идёт проверка модели. Повторите через несколько секунд.", "A model is being checked. Try again in a few seconds."],
     browser_endpoint_must_be_loopback_http: ["Для модели на этом компьютере нужен адрес вида http://127.0.0.1:11434/v1.", "A model on this computer needs an address like http://127.0.0.1:11434/v1."],
-    source_browser: ["Этот компьютер, через вкладку", "This computer, through the tab"],
     voiceHealth_browser: ["Компьютер с моделью не подключён", "The computer with the model is not connected"],
     readinessState_browser_offline: ["компьютер не подключён", "computer not connected"],
     call_active: ["Идёт разговор. Повторите после завершения.", "Wait until the call ends."],

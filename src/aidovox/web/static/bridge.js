@@ -3,7 +3,6 @@
 window.Bridge = (() => {
   const tr = (ru, en) => (language === "ru" ? ru : en);
   const KEY = "aidovox-bridge", BUSY = 4009;
-  const SERVERS = [["Ollama", "http://127.0.0.1:11434/v1"], ["LM Studio", "http://127.0.0.1:1234/v1"]];
   // off · insecure · waiting (another tab of this browser) · busy (another computer) · connecting · on
   let state = "off", socket = null, stop = null, usedAt = 0;
   const active = new Map(), watchers = new Set();
@@ -156,5 +155,5 @@ window.Bridge = (() => {
     return box;
   }
 
-  return { start, leave, card, models, help, offline, own, SERVERS, get state() { return state; } };
+  return { start, leave, card, models, help, offline, own, get state() { return state; } };
 })();
