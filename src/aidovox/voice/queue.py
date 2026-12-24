@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from .audio import split_sentences
@@ -17,20 +17,20 @@ class SegmentedTtsQueue:
 
     def __init__(
         self,
-        synthesize: Callable[[str], bytes],
+        synthesize: Callable[[str], Awaitable[bytes]],
         splitter: Callable[[str], list[str]] = split_sentences,
     ):
         self._synthesize = synthesize
         self._splitter = splitter
 
-    def run(self, text: str, should_stop: Callable[[], bool] | None = None) -> TtsQueueResult:
+    async def run(self, text: str, should_stop: Callable[[], bool] | None = None) -> TtsQueueResult:
         stop = should_stop or (lambda: False)
         result = TtsQueueResult()
         for segment in self._splitter(text):
             if stop():
                 result.interrupted = True
                 break
-            result.segments.append(self._synthesize(segment))
+            result.segments.append(await self._synthesize(segment))
             if stop():
                 result.interrupted = True
                 break

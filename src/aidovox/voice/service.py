@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import copy
 import hashlib
 import ipaddress
@@ -8,7 +9,8 @@ import logging
 import math
 import os
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import aclosing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -18,7 +20,8 @@ import httpx
 
 from ..storage.database import Database
 from ..storage.filesystem import ensure_private_directory, ensure_private_file
-from .adapters import SystemOneAdapter, build_adapter
+from .adapters import SystemOneAdapter, build_adapter, is_local_host
+from .bridge import BrowserBridge
 from .contracts import (
     Capability,
     Component,
@@ -56,7 +59,13 @@ def _timestamp() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def _validate_source(source_kind: str, base_url: str | None) -> None:
+def _validate_source(source_kind: str, base_url: str | None, via_browser: bool = False) -> None:
+    if via_browser:
+        # A page may only reach plain HTTP on its own computer, and the page's security
+        # policy names just these two hosts.
+        host = urlsplit(base_url or "").hostname
+        if source_kind != "local_endpoint" or host not in ("localhost", "127.0.0.1"):
+            raise VoiceError("browser_endpoint_must_be_loopback_http")
     if source_kind == "local_worker":
         if base_url:
             raise VoiceError("local_worker_must_not_have_url")
@@ -95,13 +104,6 @@ CALL_TIMEOUT_SECONDS = 10
 CALL_MAX_TOKENS = 1500
 
 
-def _is_local(host: str) -> bool:
-    try:
-        return not ipaddress.ip_address(host).is_global
-    except ValueError:
-        return "." not in host or host.endswith((".local", ".lan", ".internal"))
-
-
 def is_transient(error: Exception) -> bool:
     if isinstance(error, httpx.HTTPStatusError):
         return error.response.status_code in TRANSIENT_STATUSES
@@ -116,8 +118,10 @@ class VoiceService:
         database: Database,
         secret_dir: Path,
         clock: Callable[[], float] = time.time,
+        bridge: BrowserBridge | None = None,
     ):
         self.db = database
+        self.bridge = bridge or BrowserBridge()
         self.secret_dir = secret_dir
         self.clock = clock
         self.in_call = False
@@ -133,7 +137,9 @@ class VoiceService:
         service.on_repeat = on_repeat
         return service
 
-    def _attempts(self, code: str, request: Callable[[], object]) -> Iterator[Any]:
+    async def _attempts(
+        self, code: str, request: Callable[[], Awaitable[Any] | AsyncGenerator[Any]]
+    ) -> AsyncGenerator[Any]:
         """Run ``request``, again after passing failures, and yield its result.
 
         A generator so that a stream can be repeated until its first piece arrives.
@@ -144,12 +150,13 @@ class VoiceService:
             begun = False
             try:
                 result = request()
-                if not isinstance(result, Iterator):
-                    yield result
-                    return
-                for piece in result:
-                    begun = True
-                    yield piece
+                if isinstance(result, AsyncGenerator):
+                    async with aclosing(result) as pieces:
+                        async for piece in pieces:
+                            begun = True
+                            yield piece
+                else:
+                    yield await result
                 return
             except Exception as error:  # noqa: BLE001 - mapped to a safe code
                 late = time.monotonic() - started >= CALL_RETRY_WINDOW
@@ -160,7 +167,12 @@ class VoiceService:
                 logger.warning("Repeating a voice request: %s", describe_failure(error))
                 if self.on_repeat is not None:
                     self.on_repeat()
-            time.sleep(delay)
+            await asyncio.sleep(delay)
+
+    async def _ask(self, code: str, request: Callable[[], Awaitable[Any]]) -> Any:
+        """The one result of ``request``, repeated like a stream."""
+        async with aclosing(self._attempts(code, request)) as results:
+            return await anext(results)
 
     def list_profiles(self, account_id: str) -> list[ComponentProfileView]:
         rows = {
@@ -174,35 +186,37 @@ class VoiceService:
     def save_profile(
         self, account_id: str, component: Component, payload: ComponentProfileWrite
     ) -> ComponentProfileView:
-        _validate_source(payload.source_kind, payload.base_url)
+        _validate_source(payload.source_kind, payload.base_url, payload.via_browser)
         _validate_headers(payload.headers)
         now = _timestamp()
         dropped = None
         with self.db.transaction() as connection:
             existing = connection.execute(
-                "SELECT credential_ref, credential_hint, base_url FROM voice_component_profiles "
+                "SELECT credential_ref, credential_hint, base_url, via_browser "
+                "FROM voice_component_profiles "
                 "WHERE account_id = ? AND component = ?",
                 (account_id, component),
             ).fetchone()
             credential_ref = existing["credential_ref"] if existing else None
             hint = existing["credential_hint"] if existing else None
             host = urlsplit(payload.base_url or "").hostname or ""
-            if component == "decision" and existing:
+            if existing:
+                moved = bool(existing["via_browser"]) != payload.via_browser
                 old, new = urlsplit(existing["base_url"] or ""), urlsplit(payload.base_url or "")
-                if (old.scheme, old.netloc) != (new.scheme, new.netloc):
+                if moved or (old.scheme, old.netloc) != (new.scheme, new.netloc):
                     dropped = credential_ref
                     credential_ref = hint = None  # never send one service's key to another
             if payload.token:
                 credential_ref, hint = self._store_token(account_id, component, payload.token)
-            keyless = component == "decision" and _is_local(host)
+            keyless = is_local_host(host)
             if not credential_ref and payload.source_kind == "external_endpoint" and not keyless:
                 raise VoiceError("credential_required_for_external_endpoint")
             connection.execute(
                 """INSERT INTO voice_component_profiles
                 (account_id, component, source_kind, adapter, model_id, base_url, timeout_seconds,
-                 headers, voice, credential_ref, credential_hint, state, active, capability,
-                 health, latency, tested_at, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'saved_untested', 0,
+                 headers, voice, credential_ref, credential_hint, via_browser, state, active,
+                 capability, health, latency, tested_at, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'saved_untested', 0,
                         NULL, NULL, NULL, NULL, ?, ?)
                 ON CONFLICT(account_id, component) DO UPDATE SET
                     source_kind = excluded.source_kind,
@@ -214,6 +228,7 @@ class VoiceService:
                     voice = excluded.voice,
                     credential_ref = excluded.credential_ref,
                     credential_hint = excluded.credential_hint,
+                    via_browser = excluded.via_browser,
                     state = 'saved_untested',
                     active = 0,
                     capability = NULL,
@@ -233,6 +248,7 @@ class VoiceService:
                     payload.voice,
                     credential_ref,
                     hint,
+                    payload.via_browser,
                     now,
                     now,
                 ),
@@ -245,14 +261,13 @@ class VoiceService:
         row = self._row(account_id, component)
         return self._view(account_id, component, row)
 
-    def test_profile(self, account_id: str, component: Component) -> ComponentStatus:
+    async def test_profile(self, account_id: str, component: Component) -> ComponentStatus:
         row = self._row(account_id, component)
         if row is None:
             raise VoiceError("profile_not_configured", 404)
-        view = self._view(account_id, component, row)
-        adapter = build_adapter(component, view, self._read_token(row["credential_ref"]))
+        adapter = self._adapter(account_id, component, row)
         result = (
-            adapter.probe()
+            await adapter.probe()
             if adapter
             else ProbeResult(health=Health(ok=False, code="unsupported_source"))
         )
@@ -316,99 +331,106 @@ class VoiceService:
             )
         return self.get_profile(account_id, component)
 
-    def decide(
+    async def decide(
         self, account_id: str, state: dict[str, object], questions: dict[str, dict]
     ) -> dict[str, float]:
         """The probability of "yes" for each question about ``state``."""
         row = self._row(account_id, "decision")
         if row is None or row["state"] != "active":
             raise VoiceError("decision_not_active")
-        view = self._view(account_id, "decision", row)
-        adapter = build_adapter("decision", view, self._read_token(row["credential_ref"]))
+        adapter = self._adapter(account_id, "decision", row)
         if not isinstance(adapter, SystemOneAdapter):
             raise VoiceError("decision_not_active")
 
-        def ask() -> dict[str, float]:
+        async def ask() -> dict[str, float]:
             try:
-                return adapter.decide(state, questions)
+                return await adapter.decide(state, questions)
             except httpx.TimeoutException as error:
                 # There is no time for a second long wait after a call.
                 raise VoiceError("decision_failed") from error
 
-        answers: dict[str, float] = next(self._attempts("decision_failed", ask))
+        answers: dict[str, float] = await self._ask("decision_failed", ask)
         return answers
 
-    def transcribe(self, account_id: str, audio: bytes, language: str = "") -> str:
-        return self._transcribe(account_id, audio, detect_language=False, language=language)[0]
+    async def transcribe(self, account_id: str, audio: bytes, language: str = "") -> str:
+        heard = await self._transcribe(account_id, audio, detect_language=False, language=language)
+        return heard[0]
 
-    def transcribe_with_language(self, account_id: str, audio: bytes) -> tuple[str, str | None]:
-        return self._transcribe(account_id, audio, detect_language=True)
+    async def transcribe_with_language(
+        self, account_id: str, audio: bytes
+    ) -> tuple[str, str | None]:
+        return await self._transcribe(account_id, audio, detect_language=True)
 
-    def _transcribe(
+    async def _transcribe(
         self, account_id: str, audio: bytes, *, detect_language: bool, language: str = ""
     ) -> tuple[str, str | None]:
         row = self._row(account_id, "stt")
         if row is None or row["state"] != "active":
             raise VoiceError("stt_not_active")
-        view = self._view(account_id, "stt", row)
-        adapter = build_adapter("stt", view, self._read_token(row["credential_ref"]))
+        adapter = self._adapter(account_id, "stt", row)
         if not hasattr(adapter, "transcribe"):
             raise VoiceError("stt_not_active")
 
-        def request():
+        async def request() -> tuple[str, str | None]:
             if detect_language and hasattr(adapter, "transcribe_with_language"):
-                return adapter.transcribe_with_language(audio)
-            return adapter.transcribe(audio, language=language), None
+                return await adapter.transcribe_with_language(audio)
+            return await adapter.transcribe(audio, language=language), None
 
-        return next(self._attempts("stt_failed", request))
+        return await self._ask("stt_failed", request)
 
-    def chat(self, account_id: str, messages: list[dict[str, str]]) -> str:
+    async def chat(self, account_id: str, messages: list[dict[str, str]]) -> str:
         row = self._row(account_id, "llm")
         if row is None or row["state"] != "active":
             raise VoiceError("llm_not_active")
-        view = self._view(account_id, "llm", row)
-        adapter = build_adapter("llm", view, self._read_token(row["credential_ref"]))
+        adapter = self._adapter(account_id, "llm", row)
         if self.in_call and hasattr(adapter, "max_tokens"):
             adapter.max_tokens = CALL_MAX_TOKENS
         if not hasattr(adapter, "chat"):
             raise VoiceError("llm_not_active")
-        return next(self._attempts("llm_failed", lambda: adapter.chat(messages)))
+        return await self._ask("llm_failed", lambda: adapter.chat(messages))
 
-    def chat_stream(self, account_id: str, messages: list[dict[str, str]]):
+    async def chat_stream(
+        self, account_id: str, messages: list[dict[str, str]]
+    ) -> AsyncGenerator[str]:
         """Yield the reply as it is written; in one piece if the adapter cannot stream."""
         row = self._row(account_id, "llm")
         if row is None or row["state"] != "active":
             raise VoiceError("llm_not_active")
-        view = self._view(account_id, "llm", row)
-        adapter = build_adapter("llm", view, self._read_token(row["credential_ref"]))
+        adapter = self._adapter(account_id, "llm", row)
         if self.in_call and hasattr(adapter, "max_tokens"):
             adapter.max_tokens = CALL_MAX_TOKENS
         if not hasattr(adapter, "chat_stream"):
-            yield self.chat(account_id, messages)
+            yield await self.chat(account_id, messages)
             return
-        yield from self._attempts("llm_failed", lambda: adapter.chat_stream(messages))
+        attempts = self._attempts("llm_failed", lambda: adapter.chat_stream(messages))
+        async with aclosing(attempts) as pieces:
+            async for piece in pieces:
+                yield piece
 
-    def synthesize(self, account_id: str, text: str, response_format: str = "mp3") -> bytes:
+    async def synthesize(self, account_id: str, text: str, response_format: str = "mp3") -> bytes:
         row = self._row(account_id, "tts")
         if row is None or row["state"] != "active":
             raise VoiceError("tts_not_active")
-        view = self._view(account_id, "tts", row)
-        adapter = build_adapter("tts", view, self._read_token(row["credential_ref"]))
+        adapter = self._adapter(account_id, "tts", row)
         if not hasattr(adapter, "synthesize"):
             raise VoiceError("tts_not_active")
-        return next(self._attempts("tts_failed", lambda: adapter.synthesize(text, response_format)))
+        return await self._ask("tts_failed", lambda: adapter.synthesize(text, response_format))
 
-    def synthesize_stream(self, account_id: str, text: str, response_format: str = "pcm"):
+    async def synthesize_stream(
+        self, account_id: str, text: str, response_format: str = "pcm"
+    ) -> AsyncGenerator[bytes]:
         row = self._row(account_id, "tts")
         if row is None or row["state"] != "active":
             raise VoiceError("tts_not_active")
-        view = self._view(account_id, "tts", row)
-        adapter = build_adapter("tts", view, self._read_token(row["credential_ref"]))
+        adapter = self._adapter(account_id, "tts", row)
         if not hasattr(adapter, "synthesize_stream"):
             raise VoiceError("tts_not_active")
-        yield from self._attempts(
+        attempts = self._attempts(
             "tts_failed", lambda: adapter.synthesize_stream(text, response_format)
         )
+        async with aclosing(attempts) as pieces:
+            async for piece in pieces:
+                yield piece
 
     def cloud_accounts(self, account_id: str) -> list[tuple[str, str, str]]:
         """Component, host and key of every saved profile that uses a cloud provider."""
@@ -417,9 +439,19 @@ class VoiceService:
             row = self._row(account_id, component)
             host = urlsplit(row["base_url"] or "").hostname if row else None
             token = self._read_token(row["credential_ref"]) if row else None
-            if host and token and not _is_local(host):
+            if host and token and not is_local_host(host):
                 accounts.append((component, host, token))
         return accounts
+
+    def _adapter(self, account_id: str, component: Component, row) -> Any:
+        view = self._view(account_id, component, row)
+        transport = self.bridge.transport(account_id) if view.via_browser else None
+        return build_adapter(component, view, self._read_token(row["credential_ref"]), transport)
+
+    def browser_offline(self, account_id: str, component: Component) -> bool:
+        """The model is on the operator's computer and no open tab leads there."""
+        row = self._row(account_id, component)
+        return bool(row and row["via_browser"]) and not self.bridge.connected(account_id)
 
     def is_active(self, account_id: str, component: Component) -> bool:
         row = self._row(account_id, component)
@@ -480,6 +512,7 @@ class VoiceService:
             timeout_seconds=timeout,
             headers=json.loads(row["headers"]),
             voice=row["voice"],
+            via_browser=bool(row["via_browser"]),
             credential_configured=bool(row["credential_ref"]),
             credential_hint=row["credential_hint"],
             state=row["state"],

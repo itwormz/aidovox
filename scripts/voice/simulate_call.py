@@ -23,15 +23,16 @@ Input, one command per line:
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import math
 import random
 import re
 import sys
-import threading
 import time
 import wave
 from array import array
+from contextlib import aclosing
 from pathlib import Path
 
 import yaml
@@ -117,7 +118,9 @@ class Simulation:
         )
         self.runtime = builder.factory(None, clock=self.clock)
         self.runtime.send_dtmf = lambda keys: self.emit("keys", keys)
-        self.runtime.start()
+
+    async def start(self) -> None:
+        await self.runtime.start()
         self.runtime.prepare_phrases()
 
     def break_on_demand(self, service: VoiceService) -> None:
@@ -130,31 +133,34 @@ class Simulation:
                 self.failures[part] -= 1
                 raise VoiceError(f"{part}_failed")
 
-        def disturb_model() -> None:
+        async def disturb_model() -> None:
             check("llm")
             delay, self.delay = self.delay, 0.0
-            time.sleep(delay)
+            await asyncio.sleep(delay)
 
-        def chat_whole(account_id: str, messages: list[dict[str, str]]) -> str:
-            disturb_model()
-            self.answers.append(chat(account_id, messages))  # kept raw for the review
+        async def chat_whole(account_id: str, messages: list[dict[str, str]]) -> str:
+            await disturb_model()
+            self.answers.append(await chat(account_id, messages))  # kept raw for the review
             return self.answers[-1]
 
-        def chat_stream(account_id: str, messages: list[dict[str, str]]):
-            disturb_model()
+        async def chat_stream(account_id: str, messages: list[dict[str, str]]):
+            await disturb_model()
             answer = ""
-            for piece in streams[0](account_id, messages):
-                answer += piece
-                yield piece
+            async with aclosing(streams[0](account_id, messages)) as pieces:
+                async for piece in pieces:
+                    answer += piece
+                    yield piece
             self.answers.append(answer)
 
-        def synthesize_stream(account_id: str, text: str, response_format: str = "pcm"):
+        async def synthesize_stream(account_id: str, text: str, response_format: str = "pcm"):
             check("tts")
-            yield from streams[1](account_id, text, response_format)
+            async with aclosing(streams[1](account_id, text, response_format)) as chunks:
+                async for chunk in chunks:
+                    yield chunk
 
-        def transcribe_line(account_id: str, audio: bytes, language: str = "") -> str:
+        async def transcribe_line(account_id: str, audio: bytes, language: str = "") -> str:
             check("stt")
-            return transcribe(account_id, audio, language)
+            return await transcribe(account_id, audio, language)
 
         service.chat_stream, service.synthesize_stream = chat_stream, synthesize_stream
         service.transcribe, service.chat = transcribe_line, chat_whole
@@ -164,29 +170,29 @@ class Simulation:
         self.log.append(entry)
         print(json.dumps(entry, ensure_ascii=False), flush=True)
 
-    def speak(self, text: str) -> array:
+    async def speak(self, text: str) -> array:
         """The other side's voice; ``[1.2]`` in the text is a pause of 1.2 seconds."""
         phrase = array("h")
         for index, part in enumerate(PAUSE.split(text)):
             if index % 2:
                 phrase.extend([0] * int(float(part) * SAMPLE_RATE))
             elif part.strip():
-                phrase.extend(self.synthesize(part.strip()))
+                phrase.extend(await self.synthesize(part.strip()))
         return phrase
 
-    def synthesize(self, text: str) -> array:
+    async def synthesize(self, text: str) -> array:
         """Telephone audio with a little line noise."""
         row = self.service._row(self.account, "tts")
         view = self.service._view(self.account, "tts", row).model_copy(update={"voice": self.voice})
         adapter = build_adapter("tts", view, self.service._read_token(row["credential_ref"]))
-        samples = samples_from_pcm(adapter.synthesize(text, "pcm"))
+        samples = samples_from_pcm(await adapter.synthesize(text, "pcm"))
         phone = resample_pcm16(samples, DEFAULT_TTS_RATE, SAMPLE_RATE)
         return array("h", (max(-32768, min(32767, s + random.randint(-40, 40))) for s in phone))
 
-    def feed(self, samples: array) -> None:
+    async def feed(self, samples: array) -> None:
         """Push audio frame by frame; whatever the assistant says plays in between."""
         samples.extend([0] * (-len(samples) % FRAME_SAMPLES))
-        arrived, lock = 0, threading.Lock()
+        arrived = 0
 
         def arrive(end: int) -> None:
             nonlocal arrived
@@ -197,8 +203,7 @@ class Simulation:
         def continuing() -> bool:
             # What the other side said while the assistant was thinking.
             thinking = self.clock.spent + self.clock.live - before
-            with lock:
-                arrive(start + FRAME_SAMPLES + int(thinking * SAMPLE_RATE))
+            arrive(start + FRAME_SAMPLES + int(thinking * SAMPLE_RATE))
             return CallRuntime.continuing(self.runtime)
 
         self.runtime.continuing = continuing
@@ -207,13 +212,13 @@ class Simulation:
                 return
             arrive(start + FRAME_SAMPLES)
             if self.runtime.recognizing:
-                time.sleep(FRAME_SECONDS)  # recognition runs while the silence goes on
+                await asyncio.sleep(FRAME_SECONDS)  # recognition runs while the silence goes on
             frame = samples[start : start + FRAME_SAMPLES]
             self.left.extend(frame)
             self.right.extend([0] * FRAME_SAMPLES)
             before = self.clock.spent
             self.clock.start()
-            self.runtime.push(frame.tobytes())
+            await self.runtime.push(frame.tobytes())
             self.clock.stop()
             self.clock.advance(FRAME_SECONDS)
             waited = self.clock.spent - before
@@ -259,14 +264,14 @@ class Simulation:
             self.emit("heard" if turn["role"] == "user" else "agent", turn["text"], **extra)
         self.turns_seen = len(self.runtime.turns)
 
-    def command(self, line: str) -> bool:
+    async def command(self, line: str) -> bool:
         name, _, rest = line.partition(" ")
         if name == "/hangup":
             return False
         if name == "/voice":
             self.voice = rest.strip()
         elif name == "/silence":
-            self.feed(array("h", [0] * int(float(rest) * SAMPLE_RATE)))
+            await self.feed(array("h", [0] * int(float(rest) * SAMPLE_RATE)))
         elif name == "/fail":
             part, _, count = rest.partition(" ")
             self.failures[part] = int(count or 1)
@@ -274,20 +279,21 @@ class Simulation:
             self.delay = float(rest)
         elif name == "/music":
             self.emit("music", rest)
-            self.feed(music(float(rest)))
-            self.feed(array("h", [0] * int(TURN_SILENCE * SAMPLE_RATE)))
+            await self.feed(music(float(rest)))
+            await self.feed(array("h", [0] * int(TURN_SILENCE * SAMPLE_RATE)))
         else:
             text = rest if name == "/menu" else line
             self.emit("menu" if name == "/menu" else "says", text)
-            self.feed(self.speak(text))
-            self.feed(array("h", [0] * int(TURN_SILENCE * SAMPLE_RATE)))
+            await self.feed(await self.speak(text))
+            await self.feed(array("h", [0] * int(TURN_SILENCE * SAMPLE_RATE)))
         return not self.runtime.finished
 
-    def finish(self, out: Path) -> None:
+    async def finish(self, out: Path) -> None:
         if not self.runtime.finished:
             self.runtime.stop("hangup")
-        self.runtime.complete_report()
-        self.runtime.check_goal()
+        await self.runtime.complete_report()
+        await self.runtime.check_goal()
+        await self.runtime.finish_background()
         summary = self.runtime.summary()
         self.emit("summary", "", **summary)
         size = min(len(self.left), len(self.right))
@@ -311,6 +317,17 @@ def music(seconds: float) -> array:
         t = n / SAMPLE_RATE
         out.append(int(sum(1500 * math.sin(2 * math.pi * f * t) for f in chords[int(t) % 4])))
     return out
+
+
+async def play(service: VoiceService, account: str, scenario: dict, args) -> None:
+    simulation = Simulation(service, account, build_task(scenario, args.template), args)
+    await simulation.start()
+    simulation.emit("ready", simulation.runtime.greeting or "", model=args.llm or "active")
+    while line := await asyncio.to_thread(sys.stdin.readline):
+        if line.strip() and not await simulation.command(line.strip()):
+            break
+        simulation.emit("your-turn", "")
+    await simulation.finish(args.out)
 
 
 def main() -> int:
@@ -344,13 +361,7 @@ def main() -> int:
                 (args.llm, row["account_id"]),
             )
     service = VoiceService(database, args.data / "secrets")
-    simulation = Simulation(service, row["account_id"], build_task(scenario, args.template), args)
-    simulation.emit("ready", simulation.runtime.greeting or "", model=args.llm or "active")
-    for line in sys.stdin:
-        if line.strip() and not simulation.command(line.strip()):
-            break
-        simulation.emit("your-turn", "")
-    simulation.finish(args.out)
+    asyncio.run(play(service, row["account_id"], scenario, args))
     return 0
 
 

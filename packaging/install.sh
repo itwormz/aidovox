@@ -11,15 +11,11 @@ case "$MODE" in
     docker compose -f compose.yaml -f compose.build.yaml up -d --build
     echo "AidoVox started on http://127.0.0.1:${AIDOVOX_HOST_PORT:-8000}"
     ;;
-  cuda)
-    docker compose -f compose.yaml -f compose.build.yaml -f compose.cuda.yaml up -d --build
-    echo "AidoVox (CUDA) started on http://127.0.0.1:${AIDOVOX_HOST_PORT:-8000}"
-    ;;
   macos)
     exec packaging/macos/run.sh
     ;;
   *)
-    echo "usage: packaging/install.sh [cpu|cuda|macos|wsl2]" >&2
+    echo "usage: packaging/install.sh [cpu|macos|wsl2]" >&2
     exit 2
     ;;
 esac

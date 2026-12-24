@@ -1,23 +1,22 @@
 from __future__ import annotations
 
 import base64
-import importlib.util
 import io
+import ipaddress
 import json
-import os
 import socket
 import ssl
-import tempfile
 import time
 import wave
-from array import array
-from contextlib import suppress
-from pathlib import Path
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
+from functools import cache
 from typing import Protocol
 from urllib.parse import urlsplit
 
 import httpx
 
+from .bridge import BrowserOffline
 from .contracts import (
     Capability,
     Component,
@@ -36,9 +35,6 @@ SYNTHETIC_ADAPTERS: dict[Component, frozenset[str]] = {
     "tts": frozenset({"fake_tts"}),
     "decision": frozenset(),
 }
-# Local model adapters (run in-process on the operator's machine).
-LOCAL_STT_ADAPTERS = frozenset({"faster_whisper", "mlx_whisper"})
-LOCAL_TTS_ADAPTER = "omnivoice"
 # OpenAI-compatible endpoints cover OpenRouter, LM Studio, OpenAI and similar.
 OPENAI_COMPATIBLE = "openai_compatible"
 # Decision models share the /v1/systemone format: TypeSafe, OpenRouter, Ollama, vLLM and others.
@@ -48,17 +44,32 @@ SYSTEM_ONE = "systemone"
 class VoiceAdapter(Protocol):
     component: Component
 
-    def probe(self) -> ProbeResult: ...
+    async def probe(self) -> ProbeResult: ...
+
+
+@cache
+def _trusted() -> ssl.SSLContext:
+    """Loading the certificates takes longer than a frame of call audio, so do it once."""
+    return httpx.create_ssl_context(trust_env=False)
+
+
+def is_local_host(host: str) -> bool:
+    try:
+        return not ipaddress.ip_address(host).is_global
+    except ValueError:
+        return "." not in host or host.endswith((".local", ".lan", ".internal"))
 
 
 def _error_code(error: Exception) -> HealthCode:
+    if isinstance(error, BrowserOffline):
+        return "browser"
     cause: BaseException | None = error
     while cause is not None:
         if isinstance(cause, socket.gaierror):
             return "dns"
         if isinstance(cause, ssl.SSLError):
             return "tls"
-        cause = cause.__cause__
+        cause = cause.__cause__ or cause.__context__
     if isinstance(error, httpx.TimeoutException):
         return "timeout"
     return "connect"
@@ -118,29 +129,29 @@ class FakeVoiceAdapter:
             LatencyMetric(name="tts_total", current_ms=520.0, p95_ms=1300.0, target_ms=2500.0),
         ]
 
-    def probe(self) -> ProbeResult:
+    async def probe(self) -> ProbeResult:
         return ProbeResult(
             capability=self.capability(), health=self.health(), latency=self.metrics()
         )
 
-    def transcribe(self, audio: bytes, audio_format: str = "wav", language: str = "") -> str:
+    async def transcribe(self, audio: bytes, audio_format: str = "wav", language: str = "") -> str:
         return "synthetic transcript"
 
-    def chat(self, messages: list[dict[str, str]]) -> str:
+    async def chat(self, messages: list[dict[str, str]]) -> str:
         return "synthetic reply"
 
-    def synthesize(self, text: str, response_format: str = "mp3") -> bytes:
+    async def synthesize(self, text: str, response_format: str = "mp3") -> bytes:
         return b"\x00\x00" * 128
 
 
-def _stream_text(response: httpx.Response, patience: float):
+async def _stream_text(response: httpx.Response, patience: float) -> AsyncGenerator[str]:
     """Text pieces of a streamed chat completion.
 
     Failures look like those of a plain request, so a call can repeat them the same way.
     """
     finished = False
     heard = time.monotonic()
-    for line in response.iter_lines():
+    async for line in response.aiter_lines():
         if not line.startswith("data:"):
             # Keep-alive comments reset the read timeout, so silence is measured here.
             if time.monotonic() - heard > patience:
@@ -178,7 +189,7 @@ class OpenAICompatibleAdapter:
         component: Component,
         profile: ComponentProfileView,
         token: str | None = None,
-        transport: httpx.BaseTransport | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
     ):
         self.component = component
         self.profile = profile
@@ -192,11 +203,12 @@ class OpenAICompatibleAdapter:
     def _patience(self) -> float:
         return float(self.profile.timeout_seconds or 30)
 
-    def _client(self) -> httpx.Client:
+    def _client(self) -> httpx.AsyncClient:
         headers = dict(self.profile.headers)
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
-        return httpx.Client(
+        return httpx.AsyncClient(
+            verify=_trusted(),
             base_url=(self.profile.base_url or "").rstrip("/"),
             timeout=self._patience,
             trust_env=False,
@@ -230,16 +242,16 @@ class OpenAICompatibleAdapter:
             languages=["ru", "en"],
         )
 
-    def probe(self) -> ProbeResult:
+    async def probe(self) -> ProbeResult:
         if not self.profile.base_url:
             return ProbeResult(health=Health(ok=False, code="not_configured"))
-        if not self.token:
+        if not self.token and not is_local_host(urlsplit(self.profile.base_url).hostname or ""):
             return ProbeResult(health=Health(ok=False, code="auth"))
-        health = self._health()
+        health = await self._health()
         if not health.ok:
             return ProbeResult(health=health)
         try:
-            latency = self._warmup()
+            latency = await self._warmup()
         except VoiceError as error:
             return ProbeResult(health=Health(ok=False, code=error.code))
         except httpx.HTTPStatusError as error:
@@ -250,26 +262,41 @@ class OpenAICompatibleAdapter:
             return ProbeResult(health=Health(ok=False, code=_error_code(error)))
         return ProbeResult(capability=self.capability(), health=health, latency=latency)
 
-    def transcribe(self, audio: bytes, audio_format: str = "wav", language: str = "") -> str:
+    async def transcribe(self, audio: bytes, audio_format: str = "wav", language: str = "") -> str:
         """``language`` (ISO 639-1) stops Whisper from guessing it on short phrases, where
         it otherwise invents words or answers with a translation."""
-        return str(self._transcribe(audio, audio_format, language=language).get("text") or "")
+        heard = await self._transcribe(audio, audio_format, language=language)
+        return str(heard.get("text") or "")
 
-    def transcribe_with_language(self, audio: bytes) -> tuple[str, str | None]:
-        verbose = (
-            self.profile.model_id.startswith("openai/whisper-")
-            and urlsplit(self.profile.base_url or "").hostname == "openrouter.ai"
-        )
-        result = self._transcribe(audio, "wav", verbose=verbose)
+    async def transcribe_with_language(self, audio: bytes) -> tuple[str, str | None]:
+        verbose = (self.profile.model_id or "").startswith("openai/whisper-") and self._openrouter
+        result = await self._transcribe(audio, "wav", verbose=verbose)
         language = result.get("language")
         return str(result.get("text") or ""), language if isinstance(language, str) else None
 
-    def _transcribe(
+    @property
+    def _openrouter(self) -> bool:
+        return urlsplit(self.profile.base_url or "").hostname == "openrouter.ai"
+
+    async def _transcribe(
         self, audio: bytes, audio_format: str, *, verbose: bool = False, language: str = ""
     ) -> dict:
         if self.component != "stt":
             raise VoiceError("unsupported_source")
-        payload = {
+        if not self._openrouter:
+            # The OpenAI format is a file upload; only OpenRouter takes the audio as JSON.
+            form = {"model": self.profile.model_id or "", "response_format": "json"}
+            if language:
+                form["language"] = language
+            async with self._client() as client:
+                response = await client.post(
+                    "/audio/transcriptions",
+                    data=form,
+                    files={"file": (f"speech.{audio_format}", audio, f"audio/{audio_format}")},
+                )
+                response.raise_for_status()
+            return response.json()
+        payload: dict[str, object] = {
             "model": self.profile.model_id,
             "input_audio": {
                 "data": base64.b64encode(audio).decode("ascii"),
@@ -280,8 +307,8 @@ class OpenAICompatibleAdapter:
             payload["response_format"] = "verbose_json"
         if language:
             payload["language"] = language
-        with self._client() as client:
-            response = client.post("/audio/transcriptions", json=payload)
+        async with self._client() as client:
+            response = await client.post("/audio/transcriptions", json=payload)
             response.raise_for_status()
         return response.json()
 
@@ -295,7 +322,7 @@ class OpenAICompatibleAdapter:
             options["max_tokens"] = self.max_tokens
         return options
 
-    def chat(self, messages: list[dict[str, str]]) -> str:
+    async def chat(self, messages: list[dict[str, str]]) -> str:
         if self.component != "llm":
             raise VoiceError("unsupported_source")
         payload = {
@@ -303,13 +330,13 @@ class OpenAICompatibleAdapter:
             "messages": messages,
             **self._openrouter_options(),
         }
-        with self._client() as client:
-            response = client.post("/chat/completions", json=payload)
+        async with self._client() as client:
+            response = await client.post("/chat/completions", json=payload)
             response.raise_for_status()
         choices = response.json().get("choices") or [{}]
         return str((choices[0].get("message") or {}).get("content", ""))
 
-    def chat_stream(self, messages: list[dict[str, str]]):
+    async def chat_stream(self, messages: list[dict[str, str]]) -> AsyncGenerator[str]:
         """Yield the reply's text as the model writes it."""
         if self.component != "llm":
             raise VoiceError("unsupported_source")
@@ -319,12 +346,14 @@ class OpenAICompatibleAdapter:
             "stream": True,
             **self._openrouter_options(),
         }
-        with (
+        async with (
             self._client() as client,
             client.stream("POST", "/chat/completions", json=payload) as response,
         ):
             response.raise_for_status()
-            yield from _stream_text(response, self._patience)
+            async with aclosing(_stream_text(response, self._patience)) as pieces:
+                async for piece in pieces:
+                    yield piece
 
     def _speech_payload(self, text: str, response_format: str) -> dict[str, object]:
         payload: dict[str, object] = {
@@ -338,28 +367,31 @@ class OpenAICompatibleAdapter:
             payload["provider"] = {"options": {"elevenlabs": {"output_format": "pcm_24000"}}}
         return payload
 
-    def synthesize(self, text: str, response_format: str = "mp3") -> bytes:
+    async def synthesize(self, text: str, response_format: str = "mp3") -> bytes:
         if self.component != "tts":
             raise VoiceError("unsupported_source")
         payload = self._speech_payload(text, response_format)
-        with self._client() as client:
-            response = client.post("/audio/speech", json=payload)
+        async with self._client() as client:
+            response = await client.post("/audio/speech", json=payload)
             response.raise_for_status()
         return response.content
 
-    def synthesize_stream(self, text: str, response_format: str = "pcm"):
+    async def synthesize_stream(
+        self, text: str, response_format: str = "pcm"
+    ) -> AsyncGenerator[bytes]:
         """Yield TTS audio chunks as they arrive to cut time-to-first-audio."""
         if self.component != "tts":
             raise VoiceError("unsupported_source")
         payload = self._speech_payload(text, response_format)
-        with (
+        async with (
             self._client() as client,
             client.stream("POST", "/audio/speech", json=payload) as response,
         ):
             response.raise_for_status()
-            yield from response.iter_bytes()
+            async for chunk in response.aiter_bytes():
+                yield chunk
 
-    def _health(self) -> Health:
+    async def _health(self) -> Health:
         start = time.monotonic()
         params = {}
         if self.component == "stt":
@@ -367,18 +399,22 @@ class OpenAICompatibleAdapter:
         elif self.component == "tts":
             params = {"output_modalities": "speech"}
         try:
-            with self._client() as client:
-                response = client.get("/models", params=params)
+            async with self._client() as client:
+                response = await client.get("/models", params=params)
                 if response.status_code in (401, 403):
                     return Health(ok=False, code="auth")
-                if response.status_code != 200:
+                # Small speech servers have no list of models: the trial request decides.
+                listed = self._openrouter or response.status_code not in (404, 405, 501)
+                if listed and response.status_code != 200:
                     return Health(ok=False, code=_status_code(response.status_code))
-                models = response.json().get("data", [])
+                models = response.json().get("data") or [] if listed else []
                 ids = {item.get("id") for item in models}
-                if self.profile.model_id and ids and self.profile.model_id not in ids:
+                # Ollama lists "name:latest" for a model asked for as "name".
+                wanted = {self.profile.model_id, f"{self.profile.model_id}:latest"}
+                if self.profile.model_id and ids and not wanted & ids:
                     return Health(ok=False, code="model")
                 if "openrouter.ai" in (self.profile.base_url or ""):
-                    key = client.get("/key")
+                    key = await client.get("/key")
                     if key.status_code in (401, 403):
                         return Health(ok=False, code="auth")
                     if key.status_code != 200:
@@ -387,41 +423,32 @@ class OpenAICompatibleAdapter:
             return Health(ok=False, code=_error_code(error))
         return Health(ok=True, code="ok", latency_ms=round((time.monotonic() - start) * 1000, 1))
 
-    def _warmup(self) -> list[LatencyMetric]:
+    async def _warmup(self) -> list[LatencyMetric]:
         if self.component == "stt":
-            return self._warmup_stt()
+            return await self._warmup_stt()
         if self.component == "llm":
-            return self._warmup_llm()
-        return self._warmup_tts()
+            return await self._warmup_llm()
+        return await self._warmup_tts()
 
-    def _warmup_stt(self) -> list[LatencyMetric]:
-        payload = {
-            "model": self.profile.model_id,
-            "input_audio": {
-                "data": base64.b64encode(_silence_wav()).decode("ascii"),
-                "format": "wav",
-            },
-        }
+    async def _warmup_stt(self) -> list[LatencyMetric]:
         start = time.monotonic()
-        with self._client() as client:
-            response = client.post("/audio/transcriptions", json=payload)
-            response.raise_for_status()
+        await self._transcribe(_silence_wav(), "wav")
         elapsed = round((time.monotonic() - start) * 1000, 1)
         return [
             LatencyMetric(name="stt_final", current_ms=elapsed, p95_ms=elapsed, target_ms=400.0)
         ]
 
-    def _warmup_tts(self) -> list[LatencyMetric]:
+    async def _warmup_tts(self) -> list[LatencyMetric]:
         payload = self._speech_payload("ok", "pcm")
         start = time.monotonic()
         first_byte: float | None = None
         received = 0
-        with (
+        async with (
             self._client() as client,
             client.stream("POST", "/audio/speech", json=payload) as response,
         ):
             response.raise_for_status()
-            for chunk in response.iter_bytes():
+            async for chunk in response.aiter_bytes():
                 if chunk and first_byte is None:
                     first_byte = round((time.monotonic() - start) * 1000, 1)
                 received += len(chunk)
@@ -435,7 +462,7 @@ class OpenAICompatibleAdapter:
             LatencyMetric(name="tts_total", current_ms=elapsed, p95_ms=elapsed, target_ms=2500.0),
         ]
 
-    def _warmup_llm(self) -> list[LatencyMetric]:
+    async def _warmup_llm(self) -> list[LatencyMetric]:
         payload = {
             "model": self.profile.model_id,
             "messages": [{"role": "user", "content": "Reply with the single word ok."}],
@@ -445,14 +472,15 @@ class OpenAICompatibleAdapter:
         }
         start = time.monotonic()
         first_token: float | None = None
-        with (
+        async with (
             self._client() as client,
             client.stream("POST", "/chat/completions", json=payload) as response,
         ):
             response.raise_for_status()
-            for _ in _stream_text(response, self._patience):
-                first_token = round((time.monotonic() - start) * 1000, 1)
-                break
+            async with aclosing(_stream_text(response, self._patience)) as pieces:
+                async for _ in pieces:
+                    first_token = round((time.monotonic() - start) * 1000, 1)
+                    break
         if first_token is None:
             raise VoiceError("protocol")
         elapsed = round((time.monotonic() - start) * 1000, 1)
@@ -471,7 +499,7 @@ class SystemOneAdapter:
         self,
         profile: ComponentProfileView,
         token: str | None = None,
-        transport: httpx.BaseTransport | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
     ):
         self.component: Component = "decision"
         self.profile = profile
@@ -483,19 +511,22 @@ class SystemOneAdapter:
         base = (self.profile.base_url or "").rstrip("/")
         return f"{base}/systemone" if base.endswith("/v1") else f"{base}/v1/systemone"
 
-    def decide(self, state: dict[str, object], questions: dict[str, dict]) -> dict[str, float]:
+    async def decide(
+        self, state: dict[str, object], questions: dict[str, dict]
+    ) -> dict[str, float]:
         """The probability of "yes" for each yes/no question."""
         headers = dict(self.profile.headers)
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
-        with httpx.Client(
+        async with httpx.AsyncClient(
+            verify=_trusted(),
             timeout=float(self.profile.timeout_seconds or 30),
             trust_env=False,
             follow_redirects=False,
             headers=headers,
             transport=self._transport,
         ) as client:
-            response = client.post(
+            response = await client.post(
                 self._url(),
                 json={"model": self.profile.model_id, "state": state, "questions": questions},
             )
@@ -509,13 +540,13 @@ class SystemOneAdapter:
             raise VoiceError("protocol")
         return values
 
-    def probe(self) -> ProbeResult:
+    async def probe(self) -> ProbeResult:
         if not self.profile.base_url:
             return ProbeResult(health=Health(ok=False, code="not_configured"))
         question = {"type": "noul", "instructions": "Does `text` say when the shop closes?"}
         start = time.monotonic()
         try:
-            self.decide({"text": "The shop is open until six."}, {"closing": question})
+            await self.decide({"text": "The shop is open until six."}, {"closing": question})
         except VoiceError:
             return ProbeResult(health=Health(ok=False, code="protocol"))
         except httpx.HTTPStatusError as error:
@@ -541,161 +572,11 @@ class SystemOneAdapter:
         )
 
 
-def _module_available(name: str) -> bool:
-    return importlib.util.find_spec(name) is not None
-
-
-def _wav_tempfile(audio: bytes) -> str:
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
-        handle.write(audio)
-        return handle.name
-
-
-def _float32_to_pcm16(samples) -> bytes:
-    """Convert float32 samples in [-1, 1] to 16-bit PCM without numpy."""
-    return array(
-        "h", (int(max(-1.0, min(1.0, float(value))) * 32767) for value in samples)
-    ).tobytes()
-
-
-class LocalWhisperAdapter:
-    """Local Whisper STT via faster-whisper (CUDA/CPU) or mlx-whisper (Apple Silicon)."""
-
-    def __init__(self, component: Component, profile: ComponentProfileView):
-        self.component = component
-        self.profile = profile
-        self._model = None
-
-    def _load(self):
-        if self._model is None:
-            if self.profile.adapter == "mlx_whisper":
-                import mlx_whisper  # pyright: ignore[reportMissingImports]
-
-                self._model = ("mlx", mlx_whisper)
-            else:
-                from faster_whisper import WhisperModel  # pyright: ignore[reportMissingImports]
-
-                model = WhisperModel(
-                    self.profile.model_id or "large-v3-turbo",
-                    device="auto",
-                    compute_type="auto",
-                )
-                self._model = ("faster", model)
-        return self._model
-
-    def capability(self) -> Capability:
-        return Capability(
-            model=self.profile.model_id or "whisper",
-            device="local",
-            streaming=False,
-            formats=["wav"],
-            languages=["ru", "en", "es"],
-        )
-
-    def health(self) -> Health:
-        module = "mlx_whisper" if self.profile.adapter == "mlx_whisper" else "faster_whisper"
-        if not _module_available(module):
-            return Health(ok=False, code="not_configured")
-        return Health(ok=True, code="ok")
-
-    def metrics(self) -> list[LatencyMetric]:
-        return [LatencyMetric(name="stt_final", current_ms=300.0, p95_ms=600.0, target_ms=700.0)]
-
-    def probe(self) -> ProbeResult:
-        return ProbeResult(
-            capability=self.capability(), health=self.health(), latency=self.metrics()
-        )
-
-    def transcribe(self, audio: bytes, audio_format: str = "wav", language: str = "") -> str:
-        path = _wav_tempfile(audio)
-        try:
-            kind, model = self._load()
-            hint = {"language": language} if language else {}
-            if kind == "mlx":
-                result = model.transcribe(path, path_or_hf_repo=self.profile.model_id, **hint)
-                return str(result.get("text", "")).strip()
-            segments, _info = model.transcribe(path, beam_size=1, vad_filter=True, **hint)
-            return " ".join(segment.text for segment in segments).strip()
-        except VoiceError:
-            raise
-        except Exception as error:  # noqa: BLE001 - mapped to a safe code
-            raise VoiceError("stt_failed") from error
-        finally:
-            with suppress(OSError):
-                os.unlink(path)
-
-
-class OmniVoiceAdapter:
-    """Local OmniVoice TTS with zero-shot voice cloning from a reference clip."""
-
-    def __init__(self, component: Component, profile: ComponentProfileView):
-        self.component = component
-        self.profile = profile
-        self._model = None
-
-    def _load(self):
-        if self._model is None:
-            import torch  # pyright: ignore[reportMissingImports]
-            from omnivoice import OmniVoice  # pyright: ignore[reportMissingImports]
-
-            dtype = torch.float16 if torch.cuda.is_available() else torch.float32
-            self._model = OmniVoice.from_pretrained(
-                self.profile.model_id or "k2-fsa/OmniVoice",
-                device_map="auto",
-                dtype=dtype,
-            )
-        return self._model
-
-    def _reference(self) -> tuple[str | None, str | None]:
-        reference = self.profile.voice
-        if not reference:
-            return None, None
-        text_path = Path(reference).with_suffix(".txt")
-        if text_path.is_file():
-            reference_text = text_path.read_text(encoding="utf-8").strip()
-        else:
-            reference_text = None
-        return reference, reference_text
-
-    def capability(self) -> Capability:
-        return Capability(
-            model=self.profile.model_id or "k2-fsa/OmniVoice",
-            device="local",
-            streaming=False,
-            formats=["pcm", "wav"],
-            languages=["ru", "en", "es"],
-        )
-
-    def health(self) -> Health:
-        if not _module_available("omnivoice") or not _module_available("torch"):
-            return Health(ok=False, code="not_configured")
-        return Health(ok=True, code="ok")
-
-    def metrics(self) -> list[LatencyMetric]:
-        return [
-            LatencyMetric(name="tts_first_audio", current_ms=400.0, p95_ms=900.0, target_ms=1200.0),
-            LatencyMetric(name="tts_total", current_ms=1500.0, p95_ms=3000.0, target_ms=4000.0),
-        ]
-
-    def probe(self) -> ProbeResult:
-        return ProbeResult(
-            capability=self.capability(), health=self.health(), latency=self.metrics()
-        )
-
-    def synthesize(self, text: str, response_format: str = "pcm") -> bytes:
-        reference, reference_text = self._reference()
-        try:
-            audio = self._load().generate(text=text, ref_audio=reference, ref_text=reference_text)
-        except Exception as error:  # noqa: BLE001 - mapped to a safe code
-            raise VoiceError("tts_failed") from error
-        return _float32_to_pcm16(audio[0])
-
-
 def build_adapter(
     component: Component,
     profile: ComponentProfileView,
     token: str | None = None,
-    transport: httpx.BaseTransport | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> VoiceAdapter | None:
     if component == "decision":
         if profile.adapter != SYSTEM_ONE:
@@ -703,10 +584,6 @@ def build_adapter(
         return SystemOneAdapter(profile, token, transport=transport)
     if profile.adapter in SYNTHETIC_ADAPTERS[component]:
         return FakeVoiceAdapter(component, profile)
-    if profile.adapter in LOCAL_STT_ADAPTERS:
-        return LocalWhisperAdapter(component, profile)
-    if profile.adapter == LOCAL_TTS_ADAPTER:
-        return OmniVoiceAdapter(component, profile)
     if profile.adapter == OPENAI_COMPATIBLE:
         return OpenAICompatibleAdapter(component, profile, token, transport=transport)
     return None

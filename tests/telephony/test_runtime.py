@@ -2,15 +2,21 @@ from __future__ import annotations
 
 import asyncio
 import json
-import threading
-import time
 from array import array
 from types import SimpleNamespace
 
 import pytest
+from support.scripted_call import (
+    CallRuntime,
+    RuntimeRegistry,
+    VoiceCallRuntime,
+    drive,
+    until,
+    wait_for,
+)
 
 from aidovox.calls.dialogue import DisclosureGuard
-from aidovox.calls.voice_runtime import VoiceCallRuntime, ready_speech
+from aidovox.calls.voice_runtime import ready_speech
 from aidovox.telephony.audiosocket import (
     FRAME_SAMPLES,
     TYPE_PCM_8K,
@@ -19,12 +25,9 @@ from aidovox.telephony.audiosocket import (
     FrameBuffer,
     encode_frame,
 )
+from aidovox.telephony.keypad import KeypadError, KeypadJob
 from aidovox.telephony.runtime import (
     AudioSocketServer,
-    CallRuntime,
-    KeypadError,
-    KeypadJob,
-    RuntimeRegistry,
     SpeechSegmenter,
     SpokenReply,
     pcm16_to_wav,
@@ -385,15 +388,6 @@ def test_voice_call_runtime_ignores_malformed_or_protected_keys():
     assert sent == []
 
 
-def wait_for(condition, timeout: float = 2.0) -> None:
-    import time
-
-    deadline = time.monotonic() + timeout
-    while not condition():
-        assert time.monotonic() < deadline, "timed out"
-        time.sleep(0.01)
-
-
 def test_call_runtime_translates_lines_for_the_operator():
     calls: list[tuple[str, str]] = []
 
@@ -600,7 +594,7 @@ def test_operator_takeover_speaks_records_and_hands_back():
         remember=lambda role, text: remembered.append((role, text)),
     )
     runtime.start()
-    runtime.set_takeover(True)
+    runtime.take_over()
     assert runtime.status()["takeover"] is True
     # The other side is transcribed but not answered.
     runtime.push(to_bytes(speech(20) + silence(40)))
@@ -613,7 +607,7 @@ def test_operator_takeover_speaks_records_and_hands_back():
         ("operator", "Yes, I am calling about the refund."),
     ]
     assert remembered == [(t["role"], t["text"]) for t in runtime.turns]
-    runtime.set_takeover(False)
+    runtime.hand_back()
     runtime.speak_operator(to_bytes(speech(5)))
     assert runtime.poll() == []
     assert runtime.coach_notes == [
@@ -646,7 +640,7 @@ def test_a_reply_starts_playing_before_it_is_fully_synthesized():
 def test_a_takeover_during_synthesis_drops_the_rest_of_the_reply():
     def stream(_text):
         yield array("h", [1000] * (3 * FRAME_SAMPLES * 20))
-        runtime.set_takeover(True, owner=object())
+        runtime.take_over(owner=object())
         yield array("h", [1000] * (3 * FRAME_SAMPLES * 20))
 
     runtime = make_runtime(reply=lambda _: SpokenReply("Bye.", True), synthesize_stream=stream)
@@ -686,31 +680,17 @@ def test_a_late_hand_back_never_ends_the_next_takeover():
     runtime = make_runtime()
     runtime.start()
     first, second = object(), object()
-    assert runtime.set_takeover(True, owner=first)
-    releases = [threading.Event(), threading.Event()]
-    flushes: list[threading.Event] = []
+    assert runtime.take_over(owner=first)
 
-    class SlowSegmenter:
-        def flush(self):
-            # The operator's last phrase takes a while to close; each hand-back waits
-            # for its own release.
-            release = releases[len(flushes)]
-            flushes.append(release)
-            release.wait(2)
+    async def scenario() -> None:
+        async with runtime._hand_back_lock:  # another hand-back is finishing
+            late = asyncio.create_task(runtime.hand_back())
+            await asyncio.sleep(0)
+            runtime.takeover = False
+            assert runtime.take_over(owner=second)  # another tab takes over
+        await late
 
-    runtime._operator_segmenter = SlowSegmenter()
-    # The owner's "takeover:off" and its close each start a hand-back.
-    hand_backs = [threading.Thread(target=runtime.set_takeover, args=(False,)) for _ in range(2)]
-    for thread in hand_backs:
-        thread.start()
-    wait_for(lambda: flushes)
-    time.sleep(0.1)  # the other hand-back reaches the takeover it would end
-    releases[0].set()
-    wait_for(lambda: not runtime.takeover)
-    assert runtime.set_takeover(True, owner=second)  # another tab takes over
-    releases[1].set()  # the delayed hand-back finishes only now
-    for thread in hand_backs:
-        thread.join(2)
+    drive(scenario())
     assert runtime.takeover is True
     assert runtime.mic_owner is second
 
@@ -719,7 +699,7 @@ def test_a_hand_back_scheduled_for_one_takeover_never_ends_the_next():
     runtime = make_runtime()
     runtime.start()
     first, second = object(), object()
-    assert runtime.set_takeover(True, owner=first)
+    assert runtime.take_over(owner=first)
     # The owner's "takeover:off" fixes its takeover; its worker starts late.
     late = runtime.owned_takeover(first)
     assert late is not None
@@ -727,12 +707,12 @@ def test_a_hand_back_scheduled_for_one_takeover_never_ends_the_next():
     # The owner's close hands the call back first.
     closed = runtime.disconnect(first)
     assert closed == late
-    runtime.set_takeover(False, epoch=closed)
-    assert runtime.set_takeover(True, owner=second)  # another tab takes over
-    runtime.set_takeover(False, epoch=late)  # the delayed worker finally runs
+    runtime.hand_back(epoch=closed)
+    assert runtime.take_over(owner=second)  # another tab takes over
+    runtime.hand_back(epoch=late)  # the delayed worker finally runs
     assert runtime.takeover is True
     assert runtime.mic_owner is second
-    runtime.set_takeover(False, epoch=runtime.owned_takeover(second))
+    runtime.hand_back(epoch=runtime.owned_takeover(second))
     assert runtime.takeover is False
 
 
@@ -743,10 +723,10 @@ def test_hand_back_keeps_the_operators_last_phrase():
         remember=lambda role, text: remembered.append((role, text)),
     )
     runtime.start()
-    runtime.set_takeover(True)
+    runtime.take_over()
     # The operator hands back while still speaking: no closing silence reached the segmenter.
     runtime.speak_operator(to_bytes(speech(20)))
-    runtime.set_takeover(False)
+    runtime.hand_back()
     assert remembered == [("operator", "Thanks, the assistant continues.")]
     assert runtime.turns[-1]["role"] == "operator"
 
@@ -755,7 +735,7 @@ def test_a_reply_overtaken_by_the_operator_is_not_spoken():
     holder: dict[str, CallRuntime] = {}
 
     def reply(_text: str) -> SpokenReply:
-        holder["runtime"].set_takeover(True)  # the operator takes over while the model thinks
+        holder["runtime"].take_over()  # the operator takes over while the model thinks
         return SpokenReply("I will speak over the operator.", dtmf="1")
 
     runtime = make_runtime(reply=reply)
@@ -771,12 +751,10 @@ def test_a_reply_overtaken_by_the_operator_is_not_spoken():
 
 def failed_job(sent: int):
     """A keypad job whose first ``sent`` digits played before the line rejected the next."""
-    from concurrent.futures import Future
-
     from aidovox.telephony.ami import DtmfError
 
     def queue(keys: str) -> KeypadJob:
-        future: Future = Future()
+        future = asyncio.get_running_loop().create_future()
         future.set_exception(DtmfError(keys[:sent]))
         return KeypadJob(keys, future, sent=sent)
 
@@ -801,9 +779,6 @@ def test_keypad_presses_count_only_the_digits_that_went_through():
 
 
 def test_keypad_timeout_reports_the_uncertain_digit_and_stops_the_rest(monkeypatch):
-    import threading
-    import time
-
     import aidovox.telephony.runtime as module
 
     monkeypatch.setattr(module, "KEYPAD_SECONDS", 0.3)
@@ -815,27 +790,16 @@ def test_keypad_timeout_reports_the_uncertain_digit_and_stops_the_rest(monkeypat
         if digit == "2":
             await asyncio.sleep(5)  # the line stops answering mid-sequence
 
-    loop = asyncio.new_event_loop()
-    thread = threading.Thread(target=loop.run_forever, daemon=True)
-    thread.start()
-    try:
-        server = AudioSocketServer("127.0.0.1", 0, lambda _session: None, dtmf_sender=sender)
-        runtime = make_runtime()
-        runtime.send_dtmf = server._keypad("call-1", loop)
-        result = runtime.send_keys("123")
-        assert (result.sent, result.uncertain) == ("1", "2")
-        time.sleep(0.1)
-        assert played == ["1", "2"]  # the rest of the sequence never runs
-    finally:
-        loop.call_soon_threadsafe(loop.stop)
-        thread.join(1)
+    result = run_keypad(sender, "123")
+    assert (result.sent, result.uncertain) == ("1", "2")
+    assert played == ["1", "2"]  # the rest of the sequence never runs
 
 
 def test_a_reply_that_lost_the_call_changes_no_call_state():
     holder: dict[str, CallRuntime] = {}
 
     def reply(_text: str) -> SpokenReply:
-        holder["runtime"].set_takeover(True)
+        holder["runtime"].take_over()
         return SpokenReply(
             "", True, dtmf="1", line="hold", outcome="resolved", alert="code", result={"a": 1}
         )
@@ -859,26 +823,23 @@ def test_keys_are_not_dispatched_for_a_turn_the_operator_took_over():
     runtime.send_dtmf = pressed.append
     runtime.start()
     epoch = runtime._epoch
-    runtime.set_takeover(True)
+    runtime.take_over()
     assert runtime.send_keys("1", epoch=epoch) is None and pressed == []
     assert runtime.send_keys("1").sent == "1"  # the operator's own keys still go
 
 
 def run_keypad(sender, keys: str):
-    """Send ``keys`` through the AudioSocket keypad queue on a background loop."""
-    import threading
+    """Send ``keys`` through the AudioSocket keypad queue."""
 
-    loop = asyncio.new_event_loop()
-    thread = threading.Thread(target=loop.run_forever, daemon=True)
-    thread.start()
-    try:
+    async def scenario():
         server = AudioSocketServer("127.0.0.1", 0, lambda _session: None, dtmf_sender=sender)
         runtime = make_runtime()
-        runtime.send_dtmf = server._keypad("call-1", loop)
-        return runtime.send_keys(keys)
-    finally:
-        loop.call_soon_threadsafe(loop.stop)
-        thread.join(1)
+        runtime.send_dtmf = server._keypad("call-1")
+        result = await runtime.send_keys(keys)
+        await asyncio.sleep(0.05)  # nothing more may be sent
+        return result
+
+    return asyncio.run(scenario())
 
 
 def test_a_rejected_digit_is_not_played_but_an_unanswered_one_may_be():
@@ -911,7 +872,7 @@ def test_takeover_during_synthesis_cancels_the_assistants_hang_up():
     holder: dict[str, CallRuntime] = {}
 
     def synthesize(_text: str) -> array:
-        holder["runtime"].set_takeover(True)  # the operator takes over while the goodbye renders
+        holder["runtime"].take_over()  # the operator takes over while the goodbye renders
         return speech(5)
 
     runtime = make_runtime(reply=lambda _: SpokenReply("Goodbye.", True), synthesize=synthesize)
@@ -929,7 +890,7 @@ def test_takeover_cancels_a_hang_up_already_planned():
     runtime.start()
     runtime.poll()
     runtime.push(to_bytes(speech(20) + silence(40)))
-    runtime.set_takeover(True)
+    runtime.take_over()
     runtime.speak_operator(to_bytes(silence(2)))
     while runtime.take_frame() is not None:
         pass
@@ -948,7 +909,7 @@ def test_hangup_on_hold_is_dropped_even_after_an_outcome():
 
 def test_operator_audio_backlog_stays_short():
     runtime = make_runtime()
-    runtime.set_takeover(True)
+    runtime.take_over()
     runtime.speak_operator(to_bytes(silence(200)))
     assert len(runtime.poll()) == 50
 
@@ -1337,16 +1298,12 @@ def test_constant_noise_cannot_hold_replies_back_forever():
 
 
 def test_server_keeps_listening_while_a_reply_is_prepared():
-    noticed = threading.Event()
+    noticed = asyncio.Event()
 
-    def reply(_text: str) -> SpokenReply:
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
-            if runtime.continuing():
-                noticed.set()
-                return SpokenReply("", held_back=True)
-            time.sleep(0.01)
-        return SpokenReply("too early")
+    async def reply(_text: str) -> SpokenReply:
+        await until(runtime.continuing, 3)
+        noticed.set()
+        return SpokenReply("", held_back=True)
 
     runtime = make_runtime(reply=reply)
 
@@ -1363,7 +1320,7 @@ def test_server_keeps_listening_while_a_reply_is_prepared():
         for _ in range(20):
             writer.write(encode_frame(TYPE_PCM_8K, to_bytes(speech(1))))
         await writer.drain()
-        await asyncio.to_thread(noticed.wait, 4)
+        await asyncio.wait_for(noticed.wait(), 4)
         writer.write(encode_frame(TYPE_TERMINATE))
         await writer.drain()
         writer.close()
@@ -1375,10 +1332,10 @@ def test_server_keeps_listening_while_a_reply_is_prepared():
 
 def test_a_goal_check_that_hangs_is_reported_and_the_call_is_saved(monkeypatch):
     monkeypatch.setattr("aidovox.telephony.runtime.REPORT_SECONDS", 0.05)
-    release, saved = threading.Event(), []
+    saved = []
 
-    def judge(outcome: str):
-        release.wait(3)
+    async def judge(outcome: str):
+        await asyncio.sleep(3)
         return outcome, []
 
     runtime = make_runtime(judge=judge)
@@ -1399,26 +1356,11 @@ def test_a_goal_check_that_hangs_is_reported_and_the_call_is_saved(monkeypatch):
         writer.write(encode_frame(TYPE_UUID, bytes(16)) + encode_frame(TYPE_TERMINATE))
         await writer.drain()
         await asyncio.wait_for(done.wait(), 3)
-        release.set()
         writer.close()
         await server.stop()
 
     asyncio.run(scenario())
     assert saved[0]["goal_check"] == "failed" and "criteria" not in saved[0]
-
-
-def test_a_check_that_answers_after_its_time_changes_nothing():
-    def judge(_outcome: str):
-        runtime.give_up_goal_check()  # the time runs out while the model still thinks
-        return "resolved", [{"text": "Price", "met": True}]
-
-    runtime = make_runtime(judge=judge)
-    runtime.turns.append({"role": "user", "text": "Hello", "turn": 1})
-    runtime.outcome = "refused"
-    runtime.check_goal()
-    summary = runtime.summary()
-    assert (summary["outcome"], summary["goal_check"]) == ("refused", "failed")
-    assert "criteria" not in summary
 
 
 @pytest.mark.parametrize("with_model", [True, False])
@@ -1430,8 +1372,8 @@ def test_a_slow_report_leaves_no_time_for_the_goal_check(monkeypatch, with_model
         judged.append(outcome)
         return outcome, []
 
-    def report():
-        time.sleep(0.4)
+    async def report():
+        await asyncio.sleep(0.4)
         return "resolved", {}
 
     runtime = make_runtime(report=report, **({"judge": judge} if with_model else {}))
@@ -1458,12 +1400,125 @@ def test_a_slow_report_leaves_no_time_for_the_goal_check(monkeypatch, with_model
     assert saved[0].get("goal_check") == ("failed" if with_model else None)
 
 
-def test_stopping_the_server_waits_for_the_report_of_a_call_that_has_hung_up():
-    reporting, saved = threading.Event(), []
+@pytest.mark.parametrize("stage", ["llm", "tts"])
+def test_a_call_is_saved_at_once_when_they_hang_up_before_the_reply(monkeypatch, stage):
+    saved, asked = [], []
 
-    def judge(outcome: str):
+    async def slow(name: str, answer):
+        asked.append(name)
+        if name == stage:
+            await asyncio.sleep(30)
+        return answer
+
+    runtime = make_runtime(
+        reply=lambda _: slow("llm", SpokenReply("Too late.")),
+        synthesize=lambda _: slow("tts", speech(5)),
+    )
+    runtime.on_finish = lambda turns, _summary: saved.append([turn["text"] for turn in turns])
+    monkeypatch.setattr("aidovox.telephony.runtime.LAST_REPLY_SECONDS", 0.1)
+
+    async def scenario() -> None:
+        server = AudioSocketServer("127.0.0.1", 0, lambda _session: runtime)
+        await server.start()
+        port = server.sockets[0].getsockname()[1]
+        _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(encode_frame(TYPE_UUID, bytes(16)))
+        for frame in [speech(1)] * 20 + [silence(1)] * 40:
+            writer.write(encode_frame(TYPE_PCM_8K, to_bytes(frame)))
+        await until(lambda: stage in asked)
+        writer.close()
+        await until(lambda: saved)
+        await server.stop()
+
+    asyncio.run(scenario())
+    assert [text for text in saved[0] if text] == ["hello"]
+
+
+def hung_up_while_thinking(reply: SpokenReply, **state) -> CallRuntime:
+    """The other side says something and hangs up before the model answers."""
+
+    async def think(_text: str) -> SpokenReply:
+        runtime.line_closed()
+        await asyncio.sleep(0)
+        return reply
+
+    runtime = make_runtime(reply=think, synthesize=lambda _: pytest.fail("nobody listens"))
+    for name, value in state.items():
+        setattr(runtime, name, value)
+    push_frames(runtime, speech(20) + silence(40))
+    return runtime
+
+
+@pytest.mark.parametrize("line", ["", "hold"])
+def test_their_last_words_before_hanging_up_decide_the_outcome(line):
+    reply = SpokenReply("Thank you!", True, outcome="resolved", result={"ticket": "42"})
+    runtime = hung_up_while_thinking(
+        reply, line=line, outcome="callback_promised", result={"when": "Mon"}
+    )
+    summary = runtime.summary()
+    assert summary["outcome"] == "resolved"
+    assert summary["result"] == {"when": "Mon", "ticket": "42"}
+    assert "Thank you!" not in [text for _, text in lines(runtime)]
+    assert runtime.poll() == []
+
+
+def test_a_phrase_recognized_after_the_hang_up_still_counts():
+    runtime = make_runtime(
+        reply=lambda _: SpokenReply("Goodbye.", True, outcome="closed"),
+        synthesize=lambda _: pytest.fail("nobody listens"),
+    )
+    runtime.line_closed()
+    push_frames(runtime, speech(20) + silence(40))
+    assert lines(runtime)[0][0] == "user" and runtime.summary()["outcome"] == "closed"
+
+
+def test_a_hang_up_after_the_first_phrase_still_gets_the_final_report():
+    runtime = hung_up_while_thinking(SpokenReply("Thank you, goodbye."))
+    runtime._report = lambda: ("closed", {"opens": "Mon"})
+    runtime.complete_report()
+    summary = runtime.summary()
+    assert (summary["outcome"], summary["result"]) == ("closed", {"opens": "Mon"})
+
+
+def test_a_silent_end_after_the_hang_up_keeps_the_phrases_that_still_wait():
+    runtime = hung_up_while_thinking(SpokenReply("", True, line="survey", outcome="closed"))
+    push_frames(runtime, speech(20) + silence(40))  # it was already on its way to us
+    assert [role for role, _ in lines(runtime)].count("user") == 2
+    assert runtime.summary()["outcome"] == "closed"
+
+
+def test_a_failure_after_the_hang_up_is_reported_to_the_operator():
+    async def fail(_text: str) -> SpokenReply:
+        runtime.line_closed()
+        raise VoiceError("llm_failed")
+
+    runtime = make_runtime(reply=fail, phrases=lambda kind: kind)
+    push_frames(runtime, speech(20) + silence(40))
+    assert runtime.alerts == ["service"] and runtime.poll() == []
+
+
+def test_keys_pressed_before_the_menu_hung_up_stay_in_the_transcript():
+    async def scenario() -> CallRuntime:
+        async def sender(_channel: str, digit: str) -> None:
+            if digit == "2":
+                runtime.line_closed()
+
+        server = AudioSocketServer("127.0.0.1", 0, lambda _session: None, dtmf_sender=sender)
+        runtime = make_runtime(reply=lambda _: SpokenReply("One moment.", dtmf="123", line="ivr"))
+        runtime.send_dtmf = server._keypad("call-1")
+        await runtime.push(to_bytes(speech(20) + silence(40)))
+        return runtime
+
+    runtime = asyncio.run(scenario())
+    assert (runtime.turns[-1]["dtmf"], runtime.turns[-1]["text"]) == ("12", "")
+
+
+def test_stopping_the_server_waits_for_the_report_of_a_call_that_has_hung_up():
+    reporting, saved = asyncio.Event(), []
+
+    async def judge(outcome: str):
         reporting.set()
-        time.sleep(0.4)
+        await asyncio.sleep(0.4)
         return outcome, []
 
     runtime = make_runtime(judge=judge)
@@ -1478,7 +1533,7 @@ def test_stopping_the_server_waits_for_the_report_of_a_call_that_has_hung_up():
         writer.write(encode_frame(TYPE_UUID, bytes(16)) + encode_frame(TYPE_TERMINATE))
         await writer.drain()
         writer.close()
-        assert await asyncio.to_thread(reporting.wait, 3)
+        await asyncio.wait_for(reporting.wait(), 3)
         await server.stop()
         assert len(saved) == 1
 
@@ -1491,7 +1546,7 @@ def make_streaming_call(pieces, guard=None, reply_samples=9600):
     voice.spoken = []
 
     def chat_stream(_account: str, _messages: list[dict[str, str]]):
-        yield from pieces(runtime, voice) if callable(pieces) else pieces
+        return pieces(runtime, voice) if callable(pieces) else iter(pieces)
 
     def synthesize(_account: str, text: str, _fmt: str) -> bytes:
         voice.spoken.append(text)
@@ -1508,10 +1563,10 @@ def make_streaming_call(pieces, guard=None, reply_samples=9600):
 def test_first_sentence_plays_while_the_rest_is_written():
     played = []
 
-    def pieces(runtime, _voice):
+    async def pieces(runtime, _voice):
         yield '{"text": "Good morning to everyone. '
         yield "And"
-        wait_for(lambda: runtime._outgoing)
+        await until(lambda: runtime._outgoing)
         played.append(bool(runtime._outgoing))
         yield ' one more question?", "end_call": false, "line": "person"}'
 
@@ -1540,26 +1595,27 @@ def test_short_streamed_reply_does_not_block_the_call(reply_samples: int):
     runtime, voice = make_streaming_call(
         ['{"text": "Yes.", "end_', 'call": false}'], reply_samples=reply_samples
     )
-    turn = threading.Thread(target=push_frames, args=(runtime, speech(20) + silence(30)))
-    turn.daemon = True
-    turn.start()
-    turn.join(5)
-    assert not turn.is_alive()
+
+    async def turn() -> None:
+        async with asyncio.timeout(5):
+            await runtime.push(to_bytes(speech(20) + silence(30)))
+
+    drive(turn())
     assert voice.spoken == ["Yes."]
     assert lines(runtime)[-1] == ("agent", "Yes.")
 
 
 def test_takeover_before_the_first_sound_leaves_no_agent_turn():
-    def pieces(runtime, voice):
+    async def pieces(runtime, voice):
         yield '{"text": "Good morning to everyone. And'
-        wait_for(lambda: voice.spoken)
+        await until(lambda: voice.spoken)
         yield ' more", "end_call": false}'
 
     runtime, voice = make_streaming_call(pieces)
     synthesize = voice.synthesize
 
     def taken_over(*args) -> bytes:
-        runtime.set_takeover(True)
+        runtime.take_over()
         return synthesize(*args)
 
     voice.synthesize = taken_over
@@ -1617,11 +1673,165 @@ def test_broken_stream_keeps_what_was_already_said():
     assert lines(runtime)[-1] == ("agent", "Good morning to everyone.")
 
 
-def test_takeover_during_a_streamed_reply_keeps_its_spoken_beginning():
-    def pieces(runtime, _voice):
+@pytest.mark.parametrize("handed_back", [False, True])
+def test_takeover_before_the_first_sentence_does_not_hang_the_call(handed_back):
+    async def pieces(runtime, _voice):
+        runtime.take_over()
+        if handed_back:
+            await runtime.hand_back()
+        yield '{"text": "Good morning to everyone. And more", "end_call": true}'
+
+    runtime, voice = make_streaming_call(pieces)
+
+    async def turn() -> None:
+        async with asyncio.timeout(5):
+            await runtime.push(to_bytes(speech(20) + silence(30)))
+
+    drive(turn())
+    assert voice.spoken == [] and lines(runtime) == [("user", "hello there")]
+    assert not runtime._ending
+
+
+def test_hand_back_waits_for_every_phrase_of_the_operator(monkeypatch):
+    monkeypatch.setattr("aidovox.telephony.runtime.OPERATOR_NOTE_SECONDS", 0.3)
+    one_by_one = asyncio.Lock()
+
+    async def transcribe(_audio: array) -> str:
+        async with one_by_one:
+            await asyncio.sleep(0.2)
+        return "a phrase"
+
+    runtime = make_runtime(transcribe=transcribe)
+    runtime.take_over()
+    runtime.speak_operator(to_bytes((speech(20) + silence(40)) * 3))
+    runtime.hand_back()
+    assert lines(runtime) == [("operator", "a phrase")] * 3
+
+
+def test_hand_back_does_not_wait_long_for_recognition_that_hangs(monkeypatch):
+    monkeypatch.setattr("aidovox.telephony.runtime.OPERATOR_NOTE_SECONDS", 0.1)
+
+    async def transcribe(_audio: array) -> str:
+        await asyncio.sleep(60)
+        return ""
+
+    runtime = make_runtime(transcribe=transcribe)
+    runtime.take_over()
+    runtime.speak_operator(to_bytes((speech(20) + silence(40)) * 8))
+
+    async def hand_back() -> None:
+        async with asyncio.timeout(0.5):  # not once more for each phrase
+            await runtime.hand_back()
+
+    drive(hand_back())
+    assert runtime.takeover is False
+
+
+def test_hanging_up_during_a_streamed_reply_keeps_its_spoken_beginning():
+    async def pieces(runtime, _voice):
         yield '{"text": "Good morning to everyone. And'
-        wait_for(lambda: runtime._outgoing)
-        runtime.set_takeover(True)
+        await until(lambda: runtime._outgoing)
+        assert runtime.take_frame()
+        runtime.line_closed()
+        yield ' more. And", "end_call": false, "outcome": "resolved"}'
+
+    runtime, _voice = make_streaming_call(pieces)
+    push_frames(runtime, speech(20) + silence(30))
+    assert lines(runtime)[-1] == ("agent", "Good morning to everyone.")
+    assert runtime.outcome == "resolved"
+
+
+@pytest.mark.parametrize("written", [False, True])
+def test_a_sentence_still_without_sound_at_the_hang_up_is_not_in_the_transcript(written):
+    waiting = asyncio.Event()
+
+    async def pieces(runtime, _voice):
+        yield '{"text": "Good morning to everyone. And'
+        await until(lambda: runtime._outgoing)
+        assert runtime.take_frame()
+        yield " more is coming. And"
+        if not written:
+            await waiting.wait()
+            runtime.line_closed()
+        yield ' more", "end_call": false}'
+
+    runtime, voice = make_streaming_call(pieces)
+    sound = samples([1000] * 9600).tobytes()
+
+    async def synthesize(_account: str, text: str, _fmt: str) -> bytes:
+        if "coming" in text or "more" in text:
+            waiting.set()
+            await asyncio.sleep(30)
+        return sound
+
+    voice.synthesize = synthesize
+
+    async def hang_up() -> None:
+        await waiting.wait()
+        await asyncio.sleep(0.05)
+        runtime.line_closed()
+
+    async def scenario() -> None:
+        leaving = asyncio.create_task(hang_up()) if written else None
+        async with asyncio.timeout(5):
+            await runtime.push(to_bytes(speech(20) + silence(30)))
+        if leaving is not None:
+            await leaving
+
+    drive(scenario())
+    said = [text for role, text in lines(runtime) if role == "agent"]
+    assert said == ["Good morning to everyone."]
+
+
+@pytest.mark.parametrize(
+    ("end", "written"), [("line_closed", False), ("line_closed", True), ("take_over", False)]
+)
+@pytest.mark.parametrize(("played", "heard"), [(0, []), (1, ["Good morning to everyone."])])
+def test_a_sentence_still_waiting_to_be_played_is_not_in_the_transcript(
+    end, written, played, heard
+):
+    left = []
+
+    def leave(runtime) -> None:
+        getattr(runtime, end)()
+        left.append(end)
+
+    async def pieces(runtime, _voice):
+        yield '{"text": "Good morning to everyone. The second'
+        await until(lambda: len(runtime._outgoing) == 20)
+        yield " sentence is ready too. And"
+        await until(lambda: len(runtime._outgoing) == 40)
+        for _ in range(played):
+            assert runtime.take_frame()
+        if not written:
+            leave(runtime)
+        yield ' the third", "end_call": false}'
+
+    runtime, voice = make_streaming_call(pieces)
+
+    async def synthesize(_account: str, text: str, _fmt: str) -> bytes:
+        if "third" in text:
+            asyncio.get_running_loop().call_later(0.05, leave, runtime)
+            await asyncio.sleep(30)
+        return samples([1000] * 9600).tobytes()  # 20 frames
+
+    voice.synthesize = synthesize
+
+    async def scenario() -> None:
+        async with asyncio.timeout(5):
+            await runtime.push(to_bytes(speech(20) + silence(30)))
+
+    drive(scenario())
+    assert left == [end]
+    assert [text for role, text in lines(runtime) if role == "agent" and text] == heard
+
+
+def test_takeover_during_a_streamed_reply_keeps_its_spoken_beginning():
+    async def pieces(runtime, _voice):
+        yield '{"text": "Good morning to everyone. And'
+        await until(lambda: runtime._outgoing)
+        assert runtime.take_frame()
+        runtime.take_over()
         yield ' more", "end_call": true, "outcome": "resolved"}'
 
     runtime, _voice = make_streaming_call(pieces)
@@ -1657,90 +1867,12 @@ def test_ready_speech_gives_whole_sentences_only(raw: str, expected: tuple[str, 
     assert ready_speech(raw) == expected
 
 
-def make_failing_call(**overrides):
-    """A call with stock phrases whose services can be told to fail."""
-    failing: set[str] = set()
-
-    def service(name: str, result):
-        def call(*_args):
-            if name in failing:
-                raise VoiceError(f"{name}_failed")
-            return result
-
-        return call
-
-    runtime = make_runtime(
-        transcribe=service("stt", "hello"),
-        reply=service("llm", SpokenReply("hi", line="person")),
-        phrases=lambda kind: f"<{kind}>",
-        **overrides,
-    )
-    runtime.start()
-    runtime.line = "person"
-    return runtime, failing
-
-
-def say_phrase(runtime: CallRuntime) -> None:
-    runtime.poll()
-    runtime._echo_until = 0
-    push_frames(runtime, speech(20) + silence(30))
-
-
-@pytest.mark.parametrize("part", ["stt", "llm"])
-def test_failed_service_asks_to_repeat_and_alerts_the_operator(part: str):
-    runtime, failing = make_failing_call()
-    failing.add(part)
-    say_phrase(runtime)
-    assert lines(runtime)[-1] == ("agent", "<repeat>")
-    assert runtime.poll()
-    assert runtime.alert["code"] == "service"
-    assert runtime.alert["note"] == f"{part}_failed"
-    failing.clear()
-    say_phrase(runtime)
-    assert lines(runtime)[-1] == ("agent", "hi")
-    assert runtime.alerts == ["service"]
-    assert not runtime.finished
-
-
-def test_call_ends_politely_after_three_failures_in_a_row():
-    runtime, failing = make_failing_call()
-    failing.add("llm")
-    for _ in range(3):
-        say_phrase(runtime)
-    assert lines(runtime)[-1] == ("agent", "<failure>")
-    while not runtime.finished:
-        runtime.take_frame()
-    assert runtime.summary()["outcome"] == "service_failure"
-    assert runtime.alerts == ["service"]
-
-
-def test_failure_on_hold_stays_silent():
-    runtime, failing = make_failing_call()
-    runtime.line = "hold"
-    failing.add("llm")
-    say_phrase(runtime)
-    assert runtime.poll() == []
-    assert runtime.alerts == ["service"]
-
-
-def test_goodbye_that_cannot_be_spoken_still_ends_the_call():
-    def broken(_text: str) -> array:
-        raise VoiceError("tts_failed")
-
-    runtime = make_runtime(reply=lambda _: SpokenReply("bye", True), synthesize=broken)
-    runtime.start()
-    push_frames(runtime, speech(20) + silence(30))
-    runtime.take_frame()
-    assert runtime.finished
-    assert runtime.end_reason == "assistant"
-
-
 def test_slow_reply_is_preceded_by_a_notice(monkeypatch):
     monkeypatch.setattr("aidovox.telephony.runtime.WAIT_NOTICE_SECONDS", 0.01)
     noticed = []
 
-    def reply(_text: str) -> str:
-        wait_for(lambda: runtime._outgoing)
+    async def reply(_text: str) -> str:
+        await until(lambda: runtime._outgoing)
         noticed.append(len(runtime._outgoing))
         return "hi"
 
@@ -1750,6 +1882,21 @@ def test_slow_reply_is_preceded_by_a_notice(monkeypatch):
     push_frames(runtime, speech(20) + silence(30))
     assert noticed[0] > 0
     assert len(runtime.poll()) > noticed[0]
+
+
+def test_a_long_reply_in_one_piece_does_not_hold_the_line_up():
+    runtime = make_runtime(synthesize=lambda _: array("h", [1000] * (24000 * 5)))
+    played = []
+
+    async def scenario() -> None:
+        speaking = asyncio.create_task(runtime._speak("A long reply."))
+        while not speaking.done():
+            await asyncio.sleep(0)
+            played.append(len(runtime.poll()))
+
+    drive(scenario())
+    assert sum(played) == 250
+    assert max(played) <= 50  # the line gets its turn after every second of sound
 
 
 def test_no_notice_while_the_other_side_is_talking():

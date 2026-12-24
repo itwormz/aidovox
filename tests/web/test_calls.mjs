@@ -56,6 +56,8 @@ test("only the latest call of a scenario may need attention, and only for a week
     ["courier: dropped", "now · left 1"],
   ]);
   assert.equal(attention([], { can_call: false }, now).length, 1);
+  const [offline] = attention([], { can_call: false, components: [{ component: "llm", state: "browser_offline" }] }, now);
+  assert.match(offline.text, /computer with the models is not connected/);
   assert.equal(calls({ administrator: false }).attention([], { can_call: false }, now).length, 0);
 });
 

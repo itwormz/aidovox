@@ -32,12 +32,13 @@ function workbench() {
     document: { getElementById: element, documentElement: {}, querySelectorAll: () => [], createElement: createNode, createElementNS: (_namespace, tag) => createNode(tag) },
     localStorage: { getItem: () => "en", setItem() {} },
     fetch: () => new Promise(() => {}), setInterval() {}, Intl, Date, console,
-    window: { addEventListener() {} },
+    window: { addEventListener() {}, Bridge: { own: () => false, leave() {}, start() {}, card: () => createNode("p") } },
   });
   vm.runInContext(readFileSync(new URL("../../src/aidovox/web/static/task-editor.js", import.meta.url), "utf8"), context);
   const libraryPath = new URL("../../src/aidovox/web/static/library.js", import.meta.url);
   vm.runInContext(readFileSync(libraryPath, "utf8"), context);
   vm.runInContext(readFileSync(new URL("../../src/aidovox/web/static/diagnostics.js", import.meta.url), "utf8"), context);
+  vm.runInContext(readFileSync(new URL("../../src/aidovox/web/static/models.js", import.meta.url), "utf8"), context);
   vm.runInContext(source, context);
   return { element, context, execute: code => vm.runInContext(code, context) };
 }
@@ -983,60 +984,34 @@ test("a superseded session cannot apply a late discovery response", async () => 
 test("models screen keeps the API token write-only and never prefills it", async () => {
   const ui = workbench();
   ui.execute(`api=async()=>[
-    {component:'stt',source_kind:'local_worker',adapter:'fake_stt',model_id:'synthetic',base_url:null,timeout_seconds:30,headers:{},credential_configured:true,credential_hint:'deadbeef',state:'tested',active:false,tested_at:null},
+    {component:'stt',source_kind:'external_endpoint',adapter:'openai_compatible',model_id:'synthetic',base_url:'https://openrouter.ai/api/v1',timeout_seconds:30,headers:{},credential_configured:true,credential_hint:'deadbeef',state:'tested',active:false,tested_at:null},
     {component:'llm',source_kind:null,adapter:null,model_id:null,base_url:null,timeout_seconds:null,headers:{},credential_configured:false,credential_hint:null,state:'missing',active:false,tested_at:null},
     {component:'tts',source_kind:null,adapter:null,model_id:null,base_url:null,timeout_seconds:null,headers:{},credential_configured:false,credential_hint:null,state:'missing',active:false,tested_at:null}
   ]`);
   await ui.execute("loadModels()");
-  const card = ui.element("models-components").children[0];
+  const card = ui.element("models-components").children[1];
   const nodes = card.querySelectorAll("*");
   const token = nodes.find(node => node.type === "password");
   assert.ok(token);
   assert.equal(token.value, "");
+  assert.equal(token.placeholder, "Key saved");
   const text = ui.element("models-components").querySelectorAll("*").map(node => node.textContent).join(" ");
-  assert.match(text, /Token saved/);
   assert.doesNotMatch(text, /deadbeef/);
 });
 
 test("saving a model profile submits a typed token and clears it locally", async () => {
   const ui = workbench();
-  ui.execute(`let bodies=[]; api=async(path,body)=>{ if(body) bodies.push({path,body}); return [{component:'stt',source_kind:'local_worker',adapter:'fake_stt',model_id:'synthetic',base_url:null,timeout_seconds:30,headers:{},credential_configured:false,credential_hint:null,state:'saved_untested',active:false,tested_at:null}]; };`);
+  ui.execute(`let bodies=[]; api=async(path,body)=>{ if(body) bodies.push({path,body}); if(path.endsWith('/test')) return {health:{ok:true}}; return [{component:'stt',source_kind:'local_worker',adapter:'fake_stt',model_id:'synthetic',base_url:null,timeout_seconds:30,headers:{},credential_configured:false,credential_hint:null,state:'saved_untested',active:false,tested_at:null}]; };`);
   await ui.execute("loadModels()");
-  const card = ui.element("models-components").children[0];
+  const card = ui.element("models-components").children[1];
   const nodes = card.querySelectorAll("*");
   const token = nodes.find(node => node.type === "password");
   token.value = "synthetic-voice-secret-token";
-  const saveLabel = ui.execute('t("saveProfile")');
-  await nodes.find(node => node.textContent === saveLabel).onclick();
+  await nodes.find(node => node.textContent === "Check and turn on").onclick();
   const saved = ui.execute("bodies").find(item => item.path === "/api/voice/profiles/stt");
   assert.equal(saved.body.token, "synthetic-voice-secret-token");
   assert.equal(token.value, "");
   assert.doesNotMatch(ui.element("models-components").querySelectorAll("*").map(node => node.textContent).join(" "), /synthetic-voice-secret-token/);
-});
-
-test("voices screen renders profiles, references and quality issues", async () => {
-  const ui = workbench();
-  ui.execute(`api=async()=>[{id:'v1',display_name:'Synthetic voice',consent_confirmed:true,active:true,created_at:'',updated_at:'',references:[
-    {id:'r1',locale:'ru',transcript:'privet',duration_ms:1500,quality:{ok:true,issues:[]},status:'verified',created_at:''},
-    {id:'r2',locale:'ru',transcript:null,duration_ms:500,quality:{ok:false,issues:['too_short']},status:'failed',created_at:''}
-  ]}]`);
-  await ui.execute("loadVoices()");
-  assert.equal(ui.element("voices-panel").hidden, false);
-  const text = ui.element("voices-list").querySelectorAll("*").map(node => node.textContent).join(" ");
-  assert.match(text, /Synthetic voice/);
-  assert.match(text, /Verified/);
-  assert.match(text, /too short/);
-  assert.match(text, /Active/);
-});
-
-test("creating a voice profile posts name and consent", async () => {
-  const ui = workbench();
-  ui.execute(`let bodies=[]; api=async(path,body)=>{ if(body) bodies.push({path,body}); return []; };`);
-  ui.execute("$('voice-name').value='Synthetic voice'; $('voice-consent').checked=true;");
-  await ui.execute("$('voice-create').onclick()");
-  const created = ui.execute("bodies").find(item => item.path === "/api/voice/voices");
-  assert.equal(created.body.display_name, "Synthetic voice");
-  assert.equal(created.body.consent_confirmed, true);
 });
 
 test("readiness renders capabilities and component states", () => {

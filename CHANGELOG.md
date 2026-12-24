@@ -6,6 +6,52 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.7] - 2026-12-24
+
+### Added
+
+- Models on the operator's own computer, such as Ollama or LM Studio, work with AidoVox on
+  a remote server: an open AidoVox tab carries the requests. Connect the computer in
+  **Settings → Models**. A call does not start while it is not connected.
+
+### Changed
+
+- All models are set up in the same short card: a service, a model, a key and one button
+  that checks the model and turns it on.
+- The core image is 160 MB instead of 225 MB: the build tools are no longer in it.
+- Speech recognition servers other than OpenRouter get the audio as a file upload, the
+  format of the OpenAI API.
+- A model server on the same computer or in the local network needs no API key, and one
+  without a list of models passes the check.
+- A stored key is dropped when a model moves to another server, so it never reaches one it
+  does not belong to.
+
+### Removed
+
+- The **Voices** screen and its API: its samples only served OmniVoice. The voice is now
+  the **Voice** field of the speech synthesis card. Samples already recorded stay in the
+  database and in `artifacts/voice` until you delete them.
+- Whisper and OmniVoice inside the app, with the CUDA overlay `compose.cuda.yaml` and
+  `scripts/voice/local_voice_setup.py`. Connect such models as separate servers. A model
+  set up this way is turned off by the update and has to be connected again.
+
+### Fixed
+
+- Taking over a call while the model was still preparing its reply could leave the call
+  hanging: the assistant stayed silent after the hand-back, the call was not saved and no
+  new call could start.
+- When the other side hangs up while a reply is being prepared, the call no longer waits
+  for its voice, and the transcript does not show words that were never spoken.
+- The model check names a wrong server address and a bad certificate again instead of a
+  general connection failure.
+- The first translation of a saved call after a restart no longer pays for lines that are
+  already in the operator's language.
+
+### Refactored
+
+- A call runs on one event loop instead of several threads: speech recognition, the reply
+  and its voice are asynchronous.
+
 ## [0.0.6] - 2026-12-24
 
 ### Added
@@ -246,7 +292,8 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.6...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.7...dev
+[0.0.7]: https://github.com/itwormz/aidovox/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/itwormz/aidovox/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/itwormz/aidovox/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/itwormz/aidovox/compare/v0.0.3...v0.0.4

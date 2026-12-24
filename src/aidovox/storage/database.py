@@ -638,6 +638,20 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         # The user's order of sections; equal positions keep the order of creation.
         "ALTER TABLE data_groups ADD COLUMN position INTEGER NOT NULL DEFAULT 0;",
     ),
+    (
+        29,
+        # The model is on the operator's computer; an open tab carries the requests.
+        "ALTER TABLE voice_component_profiles ADD COLUMN via_browser INTEGER NOT NULL DEFAULT 0;",
+    ),
+    (
+        30,
+        # The app no longer runs models itself; such a profile must not look ready for a call.
+        """
+        UPDATE voice_component_profiles SET state = 'failed', active = 0, capability = NULL,
+            health = '{"ok": false, "code": "unsupported_source", "latency_ms": null}'
+            WHERE adapter IN ('faster_whisper', 'mlx_whisper', 'omnivoice');
+        """,
+    ),
 )
 
 

@@ -1,15 +1,14 @@
 # Установка, обновление и удаление
 
-> CPU-профиль Compose проверялся в разработке. Установка с нуля на macOS, Linux CUDA и WSL2 ещё требует проверки.
+> CPU-профиль Compose проверялся в разработке. Установка с нуля на macOS и WSL2 ещё требует проверки.
 
 ## Режимы
 
 | Режим | Команда | Deployment profile |
 |---|---|---|
-| Linux CPU (Compose) | `packaging/install.sh cpu` | `cpu-compose` |
-| Linux CUDA (Compose overlay) | `packaging/install.sh cuda` | `linux-cuda` |
-| macOS Apple Silicon | `packaging/install.sh macos` | `macos-mlx-hybrid` |
-| WSL2 CPU (Compose) | `packaging/install.sh wsl2` | `cpu-compose` |
+| Linux (Compose) | `packaging/install.sh cpu` | `cpu-compose` |
+| macOS Apple Silicon | `packaging/install.sh macos` | `macos` |
+| WSL2 (Compose) | `packaging/install.sh wsl2` | `cpu-compose` |
 
 ## Предварительная проверка
 
@@ -92,4 +91,3 @@ packaging/uninstall.sh --data --models --runtime
 ## Статус проверки платформ
 
 - Проверка конфигурации Compose не подтверждает установку с нуля.
-- Для WSL2 описан CPU-профиль. CUDA внутри WSL2 требует отдельной проверки.

@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
+import threading
 import uuid
 from array import array
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -118,12 +122,14 @@ def is_greeting(text: str) -> bool:
 
 CONTACT_PATTERN = re.compile(r"[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}|(?<!\w)\+?\d(?:[ ().-]*\d){6,}(?!\w)")
 DetectorFactory.seed = 0
+_detecting = threading.Lock()  # the first detection fails in others while it loads its data
 logger = logging.getLogger("uvicorn.error")
 
 
 def transcript_language(text: str) -> str | None:
     try:
-        best = detect_langs(text)[0]
+        with _detecting:
+            best = detect_langs(text)[0]
     except LangDetectException:
         return None
     return LANGUAGE_NAMES.get(best.lang) if best.prob >= 0.9 else None
@@ -249,10 +255,16 @@ def samples_from_pcm(payload: bytes) -> array:
     return samples
 
 
-def translate_line(voice, account_id: str, prompts: Prompts, text: str, code: str) -> str:
+def speech_wav(samples: array) -> bytes:
+    """A phrase from the line in the format speech recognition takes."""
+    return pcm16_to_wav(resample_pcm16(samples, SAMPLE_RATE, MODEL_RATE), MODEL_RATE)
+
+
+async def translate_line(voice, account_id: str, prompts: Prompts, text: str, code: str) -> str:
     """One line of a call in the operator's language."""
     language = LANGUAGE_NAMES[code]
-    if transcript_language(text) == language:
+    # The first detection loads its data for longer than a frame of call audio.
+    if await asyncio.to_thread(transcript_language, text) == language:
         return text  # already readable: no billable request
     messages = [
         {
@@ -261,7 +273,7 @@ def translate_line(voice, account_id: str, prompts: Prompts, text: str, code: st
         },
         {"role": "user", "content": text},
     ]
-    return voice.chat(account_id, messages)
+    return await voice.chat(account_id, messages)
 
 
 class VoiceCallRuntime:
@@ -333,42 +345,43 @@ class VoiceCallRuntime:
             else:
                 allowed.update(LANGUAGE_NAMES.values())
 
-        def transcribe(samples: array) -> str:
-            model_audio = resample_pcm16(samples, SAMPLE_RATE, MODEL_RATE)
-            wav = pcm16_to_wav(model_audio, MODEL_RATE)
+        async def transcribe(samples: array) -> str:
+            # A long phrase takes longer to convert than a frame of call audio lasts.
+            wav = await asyncio.to_thread(speech_wav, samples)
             code = next((k for k, v in LANGUAGE_NAMES.items() if v == runtime.language), "")
-            return self.voice.transcribe(self.account_id, wav, code)
+            return await self.voice.transcribe(self.account_id, wav, code)
 
         chat_stream = getattr(self.voice, "chat_stream", None)
 
-        def generate(messages: list[dict[str, str]]) -> str | None:
+        async def generate(messages: list[dict[str, str]], stream) -> str | None:
             """The model's answer, spoken sentence by sentence while it is written.
 
             ``None`` when the other side went on talking before the first word.
             """
             raw = said = ""
             try:
-                for piece in chat_stream(self.account_id, messages):
-                    raw += piece
-                    ready, complete = ready_speech(raw)
-                    fresh = ready[len(said) :]
-                    if not fresh or (len(fresh) < MIN_SPOKEN_PIECE and not complete):
-                        continue
-                    if self.guard is not None:
-                        if not complete and self.guard.undecided(ready):
+                async with aclosing(stream(self.account_id, messages)) as pieces:
+                    async for piece in pieces:
+                        raw += piece
+                        ready, complete = ready_speech(raw)
+                        fresh = ready[len(said) :]
+                        if not fresh or (len(fresh) < MIN_SPOKEN_PIECE and not complete):
                             continue
-                        fresh = self.guard.apply(fresh)
-                    if not runtime.say(fresh):
-                        return None
-                    said = ready
+                        if self.guard is not None:
+                            if not complete and self.guard.undecided(ready):
+                                continue
+                            fresh = self.guard.apply(fresh)
+                        if not runtime.say(fresh):
+                            return None
+                        said = ready
             except Exception as error:
                 if not said:
                     raise
                 logger.warning("The reply broke off: %s", type(error).__name__)
                 raw = json.dumps({"text": said})
-            return raw if not said or runtime.went_ahead() else None
+            return raw if not said or await runtime.went_ahead() else None
 
-        def reply(text: str) -> SpokenReply:
+        async def reply(text: str) -> SpokenReply:
             nonlocal presses, survey_presses
             requested = requested_language(text)
             if requested and requested != runtime.language and mode == "end_call":
@@ -405,9 +418,9 @@ class VoiceCallRuntime:
                 messages.append({"role": "user", "content": self.prompts.after_pause})
             runtime.record_request(messages)
             if chat_stream is None or opening:  # the opening is replaced as a whole
-                answer = self.voice.chat(self.account_id, messages)
+                answer = await self.voice.chat(self.account_id, messages)
             else:
-                answer = generate(messages)
+                answer = await generate(messages, chat_stream)
                 if answer is None:
                     return hold_back()
             end_call = False
@@ -450,7 +463,7 @@ class VoiceCallRuntime:
                 answer, end_call, keys, line, note.strip()[:500], outcome, result, alert
             )
 
-        def report() -> tuple[str, dict[str, object]]:
+        async def report() -> tuple[str, dict[str, object]]:
             """What the call achieved, when the model ended it without saying so."""
             lines = "\n".join(
                 f"{'We' if turn['role'] != 'user' else 'They'}: {turn['text']}"
@@ -462,12 +475,13 @@ class VoiceCallRuntime:
                 {"role": "system", "content": prompt},
                 {"role": "user", "content": FINAL_REPORT + lines},
             ]
-            decision = parse_decision(self.voice.chat(self.account_id, messages)) or {}
+            answer = await self.voice.chat(self.account_id, messages)
+            decision = parse_decision(answer) or {}
             redact = self.guard.apply if self.guard is not None else lambda text: text
             outcome = _pick(decision.get("outcome"), OUTCOMES)
             return outcome, clean_result(decision.get("result"), redact)
 
-        def judge(outcome: str) -> tuple[str, list[dict[str, object]]]:
+        async def judge(outcome: str) -> tuple[str, list[dict[str, object]]]:
             """The outcome by the scenario's success criteria, if a decision model is on."""
             goal = self.objective
             if goal is None or outcome not in GOAL_OUTCOMES:
@@ -477,12 +491,12 @@ class VoiceCallRuntime:
             redact = self.guard.apply if self.guard is not None else lambda text: text
             criteria = [redact(text) for text in goal.success_criteria]
             state = goal_state(goal.primary, list(runtime.turns), redact)
-            answers = self.voice.decide(self.account_id, state, goal_questions(criteria))
+            answers = await self.voice.decide(self.account_id, state, goal_questions(criteria))
             checks = judged(criteria, answers)
             return goal_outcome(outcome, checks), checks
 
-        def synthesize(text: str) -> array:
-            return samples_from_pcm(self.voice.synthesize(self.account_id, text, "pcm"))
+        async def synthesize(text: str) -> array:
+            return samples_from_pcm(await self.voice.synthesize(self.account_id, text, "pcm"))
 
         def phrase(kind: str) -> str:
             code = next((k for k, v in LANGUAGE_NAMES.items() if v == runtime.language), "en")
@@ -498,21 +512,23 @@ class VoiceCallRuntime:
             )
             del history[: -self.history_limit]
 
-        def translate(text: str, code: str) -> str:
-            return translate_line(self.voice, self.account_id, self.prompts, text, code)
+        async def translate(text: str, code: str) -> str:
+            return await translate_line(self.voice, self.account_id, self.prompts, text, code)
 
         stream_method = getattr(self.voice, "synthesize_stream", None)
 
-        def synthesize_stream(text: str):
+        async def synthesize_stream(text: str) -> AsyncGenerator[array]:
+            assert stream_method is not None
             carry = b""
-            for chunk in stream_method(self.account_id, text, "pcm"):
-                data = carry + chunk
-                if len(data) % 2:
-                    carry, data = data[-1:], data[:-1]
-                else:
-                    carry = b""
-                if data:
-                    yield samples_from_pcm(data)
+            async with aclosing(stream_method(self.account_id, text, "pcm")) as chunks:
+                async for chunk in chunks:
+                    data = carry + chunk
+                    if len(data) % 2:
+                        carry, data = data[-1:], data[:-1]
+                    else:
+                        carry = b""
+                    if data:
+                        yield samples_from_pcm(data)
 
         runtime = self._runtime = CallRuntime(
             transcribe=transcribe,

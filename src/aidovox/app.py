@@ -35,9 +35,9 @@ from .tasks.store import TaskConflictError, TaskNotFoundError, TaskStore, TaskVa
 from .telephony.runtime import AudioSocketServer, RuntimeRegistry
 from .telephony.service import TelephonyService
 from .voice.balances import BalanceService
+from .voice.bridge import BrowserBridge
 from .voice.contracts import VoiceError
 from .voice.loopback import VoiceLoopback
-from .voice.profiles import VoiceProfileService
 from .voice.service import VoiceService
 from .voice.turn_log import recent_turns, save_issues, save_turns
 from .web.agent import build_agent_admin_router, build_agent_router
@@ -46,6 +46,7 @@ from .web.artifacts import build_artifacts_router
 from .web.attempts import build_attempts_router
 from .web.backup import build_backup_router
 from .web.balances import build_balances_router
+from .web.bridge import build_bridge_router
 from .web.calls import build_calls_router
 from .web.dial import build_dial_router
 from .web.library import build_library_router
@@ -95,8 +96,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         simulations = SimulationService(database, app.state.tasks)
         app.state.simulations = simulations
         app.state.external_agent = ExternalAgentService(simulations)
-        app.state.voice = VoiceService(database, resolved_settings.secret_dir)
-        app.state.voice_profiles = VoiceProfileService(database, resolved_settings.artifact_dir)
+        app.state.bridge = BrowserBridge()
+        app.state.voice = VoiceService(
+            database, resolved_settings.secret_dir, bridge=app.state.bridge
+        )
         app.state.voice_loopback = VoiceLoopback(
             app.state.voice,
             system_prompt=lambda account_id: load_prompts(database, account_id).loopback,
@@ -109,9 +112,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         if managed_dir := os.environ.get("AIDOVOX_ASTERISK_CONFIG_DIR"):
             app.state.telephony.configure_managed_asterisk(Path(managed_dir))
-        app.state.readiness = ReadinessService(
-            app.state.voice, app.state.voice_profiles, app.state.telephony
-        )
+        app.state.readiness = ReadinessService(app.state.voice, app.state.telephony)
         app.state.balances = BalanceService(
             database,
             resolved_settings.secret_dir,
@@ -198,6 +199,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(build_readiness_router())
     app.include_router(build_telephony_router())
     app.include_router(build_voice_router())
+    app.include_router(build_bridge_router())
     assets = Path(__file__).parent / "web" / "static"
     app.mount("/assets", StaticFiles(directory=assets), name="assets")
 
@@ -276,7 +278,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sockets = f" ws://{host} wss://{host}" if HOST_HEADER.fullmatch(host) else ""
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self'; "
-            f"connect-src 'self'{sockets}; frame-ancestors 'none'; base-uri 'none'; "
+            # The page may carry requests to models on the operator's own computer.
+            f"connect-src 'self'{sockets} http://localhost:* http://127.0.0.1:*; "
+            "frame-ancestors 'none'; base-uri 'none'; "
             "form-action 'self'"
         )
         return response

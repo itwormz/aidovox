@@ -274,7 +274,7 @@ window.Calls = (() => {
     };
     drawHead();
     const side = node("div", null, "call-side");
-    if (item.outcome) side.append(panel(tr("Итог", "Result"), facts(resultFacts(item.outcome)), ...window.Decision.checks(item.outcome)));
+    if (item.outcome) side.append(panel(tr("Итог", "Result"), facts(resultFacts(item.outcome)), ...window.Models.checks(item.outcome)));
     if (item.audio) side.append(audioPanel(item));
     const scenario =
       item.task_id && item.scenario
@@ -324,7 +324,17 @@ window.Calls = (() => {
   // Home ---------------------------------------------------------------------
   function attention(calls, report, now = Date.now()) {
     const list = [];
-    if (administrator && report && !report.can_call)
+    const offline = report?.components?.some((item) => item.state === "browser_offline");
+    if (administrator && offline)
+      list.push({
+        icon: "cpu",
+        tone: "warn",
+        title: tr("Звонить пока нельзя", "Calls are not ready yet"),
+        text: tr("Компьютер с моделями не подключён", "The computer with the models is not connected"),
+        label: tr("Подключить", "Connect"),
+        action: () => loadModels(),
+      });
+    else if (administrator && report && !report.can_call)
       list.push({
         icon: "list-checks",
         tone: "warn",

@@ -7,6 +7,7 @@ from datetime import datetime
 
 import pytest
 from pydantic import ValidationError
+from support.scripted_call import VoiceCallRuntime
 
 from aidovox.calls import prompts as prompts_module
 from aidovox.calls.prompts import (
@@ -19,7 +20,6 @@ from aidovox.calls.prompts import (
     restore,
     shipped,
 )
-from aidovox.calls.voice_runtime import VoiceCallRuntime
 
 
 def test_saved_settings_from_before_new_templates_get_the_shipped_text():

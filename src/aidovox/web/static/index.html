@@ -11,7 +11,8 @@
   <script src="/assets/library.js" defer></script>
   <script src="/assets/workbench.js" defer></script>
   <script src="/assets/live-audio.js" defer></script>
-  <script src="/assets/decision.js" defer></script>
+  <script src="/assets/bridge.js" defer></script>
+  <script src="/assets/models.js" defer></script>
   <link rel="stylesheet" href="/assets/workspace.css">
   <script src="/assets/setup.js" defer></script>
   <script src="/assets/cases.js" defer></script>
@@ -74,7 +75,6 @@
           <p class="rail-caption" data-i18n="groupConnections"></p>
           <button type="button" data-route="telephony" data-icon="phone-outgoing"><span data-i18n="telephonyTitle"></span></button>
           <button type="button" data-route="models" data-icon="cpu"><span data-i18n="models"></span></button>
-          <button type="button" data-route="voices" data-icon="mic"><span data-i18n="voicesTitle"></span></button>
           <button type="button" data-route="balances" data-icon="dollar" data-admin><span data-i18n="balancesTitle"></span></button>
           <p class="rail-caption" data-admin data-i18n="groupData"></p>
           <button type="button" data-route="storage" data-icon="database" data-admin><span data-i18n="storage"></span></button>
@@ -174,7 +174,6 @@
         <details class="card" id="connection"><summary data-i18n="lineScenario"></summary><p class="muted" data-i18n="lineScenarioHelp"></p><div id="telephony-supervision"></div></details>
         <details class="card"><summary data-i18n="loopbackTitle"></summary><p class="muted" data-i18n="loopbackHelp"></p><input type="file" id="loopback-audio" accept="audio/wav"><div id="loopback-result"></div><div class="actions"><button id="loopback-record" data-i18n="loopbackRecord"></button><button id="loopback-run" class="primary" data-i18n="loopbackRun"></button></div></details>
       </section>
-      <section id="voices-panel" hidden><h1 data-i18n="voicesTitle"></h1><p data-i18n="voicesHelp"></p><div class="card"><h3 data-i18n="voiceCreateTitle"></h3><div class="voice-create-grid"><label><span data-i18n="voiceName"></span><input id="voice-name" maxlength="128"></label><label class="check"><input type="checkbox" id="voice-consent"><span data-i18n="voiceConsent"></span></label><button id="voice-create" class="primary" data-i18n="voiceCreate"></button></div></div><div id="voices-list"></div></section>
       <section id="telephony-panel" hidden><div class="spread"><h1 data-i18n="telephonyTitle"></h1><button id="telephony-add" class="primary" data-i18n="integrationAdd"></button></div><p data-i18n="telephonyHelp"></p><div id="phone-lines"></div><div id="telephony-integrations"></div></section>
     </section>
   </main>

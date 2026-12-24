@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
+
 import httpx
 import pytest
+from support.scripted_call import Plain
 
 from aidovox.storage.database import Database
 from aidovox.voice import service as voice_service
@@ -14,7 +17,7 @@ def voice(monkeypatch, tmp_path):
     monkeypatch.setattr(voice_service, "CALL_RETRY_DELAYS", (0, 0))
     database = Database(tmp_path / "test.sqlite3")
     database.open()
-    yield VoiceService(database, tmp_path)
+    yield Plain(VoiceService(database, tmp_path))
     database.close()
 
 
@@ -29,11 +32,21 @@ def scripted(*steps):
 
     def request():
         step = remaining.pop(0)
+        return step if isinstance(step, AsyncGenerator) else answer(step)
+
+    async def answer(step):
         if isinstance(step, Exception):
             raise step
         return step
 
     return request, remaining
+
+
+async def stream(*pieces: str, cut: bool = False):
+    for piece in pieces:
+        yield piece
+    if cut:
+        raise httpx.ReadError("cut")
 
 
 @pytest.mark.parametrize("error", [failure(402), failure(429), httpx.ReadTimeout("slow")])
@@ -62,19 +75,15 @@ def test_call_does_not_repeat_a_rejected_key(voice):
 
 
 def test_stream_is_repeated_only_before_its_first_piece(voice):
-    def broken(*pieces: str):
-        yield from pieces
-        raise httpx.ReadError("cut")
-
     calls = voice.for_calls()
-    request, _ = scripted(broken(), iter(["one", "two"]))
+    request, _ = scripted(stream(cut=True), stream("one", "two"))
     assert list(calls._attempts("llm_failed", request)) == ["one", "two"]
 
-    request, remaining = scripted(broken("one"), iter(["again"]))
-    stream = calls._attempts("llm_failed", request)
-    assert next(stream) == "one"
+    request, remaining = scripted(stream("one", cut=True), stream("again"))
+    pieces = calls._attempts("llm_failed", request)
+    assert next(pieces) == "one"
     with pytest.raises(VoiceError):
-        next(stream)
+        next(pieces)
     assert len(remaining) == 1
 
 

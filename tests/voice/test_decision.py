@@ -4,6 +4,7 @@ import json
 
 import httpx
 import pytest
+from support.scripted_call import Plain
 
 from aidovox.storage.database import MIGRATIONS, Database
 from aidovox.voice import service as service_module
@@ -23,7 +24,7 @@ def adapter(handler, base_url="https://example.invalid/v1", token="synthetic-key
     profile = ComponentProfileView(
         component="decision", adapter="systemone", model_id="synthetic", base_url=base_url
     )
-    return SystemOneAdapter(profile, token, httpx.MockTransport(handler))
+    return Plain(SystemOneAdapter(profile, token, httpx.MockTransport(handler)))
 
 
 def answer(value):
@@ -78,7 +79,7 @@ def service(tmp_path, monkeypatch):
         connection.execute(ACCOUNT)
     sent = []
 
-    def build(component, profile, token=None):
+    def build(component, profile, token=None, _transport=None):
         def handler(request):
             sent.append(request)
             return answer(0.9)(request)
@@ -86,7 +87,7 @@ def service(tmp_path, monkeypatch):
         return build_adapter(component, profile, token, httpx.MockTransport(handler))
 
     monkeypatch.setattr(service_module, "build_adapter", build)
-    yield VoiceService(database, tmp_path / "secrets"), sent
+    yield Plain(VoiceService(database, tmp_path / "secrets")), sent
     database.close()
 
 
@@ -157,7 +158,9 @@ def test_a_server_in_the_local_network_needs_no_key(service):
     voice.save_profile("a", "decision", write("http://decisions.lan:8000/v1"))
     assert voice.test_profile("a", "decision").state == "tested"
     with pytest.raises(VoiceError, match="credential_required"):
-        voice.save_profile("a", "llm", write("http://decisions.lan:8000/v1"))
+        voice.save_profile("a", "decision", write("https://decisions.example.com/v1"))
+    # The same for every model.
+    voice.save_profile("a", "llm", write("http://decisions.lan:8000/v1"))
 
 
 def test_migration_keeps_profiles_and_samples(tmp_path, monkeypatch):
@@ -186,5 +189,32 @@ def test_migration_keeps_profiles_and_samples(tmp_path, monkeypatch):
     new = Database(path)
     new.open()
     after = [dict(new.connection.execute(f"SELECT * FROM {name}").fetchone()) for name in tables]
+    assert after[0].pop("via_browser") == 0
     assert after == before
+    new.close()
+
+
+def test_migration_turns_off_models_the_app_used_to_run_itself(tmp_path, monkeypatch):
+    path = tmp_path / "old.sqlite3"
+    old = Database(path)
+    with monkeypatch.context() as patch:
+        kept = tuple(m for m in MIGRATIONS if m[0] < 30)
+        patch.setattr("aidovox.storage.database.MIGRATIONS", kept)
+        old.open()
+    with old.transaction() as connection:
+        connection.execute(ACCOUNT)
+        for component, adapter in (("stt", "faster_whisper"), ("llm", "openai_compatible")):
+            connection.execute(
+                "INSERT INTO voice_component_profiles(account_id, component, source_kind, "
+                "adapter, model_id, timeout_seconds, state, active, created_at, updated_at) "
+                "VALUES ('a', ?, 'local_worker', ?, 'm', 30, 'active', 1, 'c', 'u')",
+                (component, adapter),
+            )
+    old.close()
+    new = Database(path)
+    new.open()
+    voice = VoiceService(new, tmp_path / "secrets")
+    assert (voice.is_active("a", "stt"), voice.is_active("a", "llm")) == (False, True)
+    status = next(c for c in voice.status("a").components if c.component == "stt")
+    assert (status.state, status.health.code) == ("failed", "unsupported_source")
     new.close()

@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterator
 from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, precondition, rule
+from support.scripted_call import CallRuntime, now
 
 from aidovox.telephony.issues import COMPARED
 from aidovox.telephony.runtime import (
@@ -23,7 +24,6 @@ from aidovox.telephony.runtime import (
     FRAME_SAMPLES,
     RESUME_QUIET_MS,
     SPEECH_BUFFER_FRAMES,
-    CallRuntime,
     SpokenReply,
 )
 
@@ -119,7 +119,7 @@ class CallOrder(RuleBasedStateMachine):
         if event in ("pause", BLIP, "takeover") and not self.runtime.finished:
             self.goodbye = False  # the operator stepped in: no planned hang-up
         if event == "wait":
-            self.runtime._say_phrase("wait")
+            now(self.runtime._say_phrase("wait"))
         elif event == "play":
             self.play(2)
         elif event == "pause":
@@ -130,9 +130,9 @@ class CallOrder(RuleBasedStateMachine):
             self.runtime.pause()
             self.runtime.resume()
         elif event == "takeover":
-            assert self.runtime.set_takeover(True)
+            assert self.runtime.take_over()
         elif event == "hand back":
-            assert self.runtime.set_takeover(False)
+            now(self.runtime.hand_back())
         elif event == "stop":
             self.stopped = True
             self.runtime.stop()

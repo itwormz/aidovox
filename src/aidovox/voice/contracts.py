@@ -8,12 +8,14 @@ from ..tasks.schema import StrictModel
 
 # "decision" is optional: it answers yes/no questions about a finished call.
 Component = Literal["stt", "llm", "tts", "decision"]
+# "local_worker" is only for the synthetic models of tests and demos.
 SourceKind = Literal["local_worker", "local_endpoint", "external_endpoint"]
 ProfileState = Literal["missing", "saved_untested", "testing", "tested", "failed", "active"]
 HealthCode = Literal[
     "ok",
     "not_configured",
     "unsupported_source",
+    "browser",
     "dns",
     "connect",
     "tls",
@@ -83,6 +85,8 @@ class ComponentProfileWrite(StrictModel):
     adapter: str = Field(min_length=1, max_length=64)
     model_id: str = Field(min_length=1, max_length=128)
     base_url: str | None = Field(default=None, max_length=512)
+    # The address is on the operator's computer; an open AidoVox tab carries the requests.
+    via_browser: bool = False
     timeout_seconds: int = Field(default=30, ge=1, le=600)
     headers: dict[str, str] = Field(default_factory=dict)
     voice: str | None = Field(default=None, max_length=64)
@@ -95,6 +99,7 @@ class ComponentProfileView(StrictModel):
     adapter: str | None = None
     model_id: str | None = None
     base_url: str | None = None
+    via_browser: bool = False
     timeout_seconds: int | None = None
     headers: dict[str, str] = Field(default_factory=dict)
     voice: str | None = None
@@ -123,43 +128,6 @@ class StatusReport(StrictModel):
     components: list[ComponentStatus]
     end_to_end: LatencyMetric | None = None
     generated_at: float
-
-
-ReferenceStatus = Literal["draft", "verified", "failed"]
-
-
-class VoiceProfileCreate(StrictModel):
-    display_name: str = Field(min_length=1, max_length=128)
-    consent_confirmed: bool
-
-
-class VoiceReferenceWrite(StrictModel):
-    locale: str = Field(min_length=2, max_length=16)
-    format: Literal["wav"] = "wav"
-    audio_base64: str = Field(min_length=1)
-    transcript: str | None = Field(default=None, max_length=2000)
-
-
-class VoiceReferenceView(StrictModel):
-    id: str
-    locale: str
-    transcript: str | None = None
-    recognized: str | None = None
-    match_ratio: float | None = None
-    duration_ms: int
-    quality: dict[str, object]
-    status: ReferenceStatus
-    created_at: str
-
-
-class VoiceProfileView(StrictModel):
-    id: str
-    display_name: str
-    consent_confirmed: bool
-    active: bool
-    references: list[VoiceReferenceView] = Field(default_factory=list)
-    created_at: str
-    updated_at: str
 
 
 class LoopbackRequest(StrictModel):

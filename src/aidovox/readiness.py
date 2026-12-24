@@ -5,7 +5,6 @@ from typing import Literal
 from .tasks.schema import StrictModel
 from .telephony.service import TelephonyService
 from .voice.contracts import Component
-from .voice.profiles import VoiceProfileService
 from .voice.service import VoiceService
 
 ReadinessName = Literal[
@@ -40,29 +39,24 @@ class ReadinessService:
     def __init__(
         self,
         voice: VoiceService,
-        voice_profiles: VoiceProfileService,
         telephony: TelephonyService | None = None,
     ):
         self.voice = voice
-        self.voice_profiles = voice_profiles
         self.telephony = telephony
 
     async def report(self, account_id: str) -> ReadinessReport:
+        # First: the line takes a while to answer, and a tab with a model may close meanwhile.
+        telephony = await self._telephony(account_id)
         stt = self._component(account_id, "stt")
         llm = self._component(account_id, "llm")
         tts = self._component(account_id, "tts")
         dialogue = {
             "active": "ready",
             "placeholder": "placeholder",
+            "browser_offline": "browser_offline",
         }.get(llm, "missing")
-        synthesis = self.voice.get_profile(account_id, "tts")
-        named_voice = (
-            tts == "active"
-            and synthesis.adapter == "openai_compatible"
-            and bool((synthesis.voice or "").strip())
-        )
-        voice = "ready" if named_voice or self.voice_profiles.has_active(account_id) else "missing"
-        telephony = await self._telephony(account_id)
+        # The check before turning it on has already produced sound, with or without a name.
+        voice = "ready" if tts == "active" else "missing"
         components = [
             ReadinessComponent(component="core", state="ready"),
             ReadinessComponent(component="stt", state=stt),
@@ -84,10 +78,12 @@ class ReadinessService:
             warnings=self._warnings(account_id),
         )
 
-    def _component(self, account_id: str, component: str) -> str:
+    def _component(self, account_id: str, component: Component) -> str:
         state = self.voice.component_state(account_id, component)
         if state == "active" and self.voice.is_placeholder(account_id, component):
             return "placeholder"
+        if state == "active" and self.voice.browser_offline(account_id, component):
+            return "browser_offline"
         return state
 
     async def _telephony(self, account_id: str) -> str:
