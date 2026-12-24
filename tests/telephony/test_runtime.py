@@ -1400,6 +1400,119 @@ def test_a_slow_report_leaves_no_time_for_the_goal_check(monkeypatch, with_model
     assert saved[0].get("goal_check") == ("failed" if with_model else None)
 
 
+@pytest.mark.parametrize("stage", ["llm", "tts"])
+def test_a_call_is_saved_at_once_when_they_hang_up_before_the_reply(monkeypatch, stage):
+    saved, asked = [], []
+
+    async def slow(name: str, answer):
+        asked.append(name)
+        if name == stage:
+            await asyncio.sleep(30)
+        return answer
+
+    runtime = make_runtime(
+        reply=lambda _: slow("llm", SpokenReply("Too late.")),
+        synthesize=lambda _: slow("tts", speech(5)),
+    )
+    runtime.on_finish = lambda turns, _summary: saved.append([turn["text"] for turn in turns])
+    monkeypatch.setattr("aidovox.telephony.runtime.LAST_REPLY_SECONDS", 0.1)
+
+    async def scenario() -> None:
+        server = AudioSocketServer("127.0.0.1", 0, lambda _session: runtime)
+        await server.start()
+        port = server.sockets[0].getsockname()[1]
+        _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(encode_frame(TYPE_UUID, bytes(16)))
+        for frame in [speech(1)] * 20 + [silence(1)] * 40:
+            writer.write(encode_frame(TYPE_PCM_8K, to_bytes(frame)))
+        await until(lambda: stage in asked)
+        writer.close()
+        await until(lambda: saved)
+        await server.stop()
+
+    asyncio.run(scenario())
+    assert saved == [["hello"] if stage == "llm" else ["hello", "Too late."]]
+
+
+def hung_up_while_thinking(reply: SpokenReply, **state) -> CallRuntime:
+    """The other side says something and hangs up before the model answers."""
+
+    async def think(_text: str) -> SpokenReply:
+        runtime.line_closed()
+        await asyncio.sleep(0)
+        return reply
+
+    runtime = make_runtime(reply=think, synthesize=lambda _: pytest.fail("nobody listens"))
+    for name, value in state.items():
+        setattr(runtime, name, value)
+    push_frames(runtime, speech(20) + silence(40))
+    return runtime
+
+
+@pytest.mark.parametrize("line", ["", "hold"])
+def test_their_last_words_before_hanging_up_decide_the_outcome(line):
+    reply = SpokenReply("Thank you!", True, outcome="resolved", result={"ticket": "42"})
+    runtime = hung_up_while_thinking(
+        reply, line=line, outcome="callback_promised", result={"when": "Mon"}
+    )
+    summary = runtime.summary()
+    assert summary["outcome"] == "resolved"
+    assert summary["result"] == {"when": "Mon", "ticket": "42"}
+    assert "Thank you!" not in [text for _, text in lines(runtime)]
+    assert runtime.poll() == []
+
+
+def test_a_phrase_recognized_after_the_hang_up_still_counts():
+    runtime = make_runtime(
+        reply=lambda _: SpokenReply("Goodbye.", True, outcome="closed"),
+        synthesize=lambda _: pytest.fail("nobody listens"),
+    )
+    runtime.line_closed()
+    push_frames(runtime, speech(20) + silence(40))
+    assert lines(runtime)[0][0] == "user" and runtime.summary()["outcome"] == "closed"
+
+
+def test_a_hang_up_after_the_first_phrase_still_gets_the_final_report():
+    runtime = hung_up_while_thinking(SpokenReply("Thank you, goodbye."))
+    runtime._report = lambda: ("closed", {"opens": "Mon"})
+    runtime.complete_report()
+    summary = runtime.summary()
+    assert (summary["outcome"], summary["result"]) == ("closed", {"opens": "Mon"})
+
+
+def test_a_silent_end_after_the_hang_up_keeps_the_phrases_that_still_wait():
+    runtime = hung_up_while_thinking(SpokenReply("", True, line="survey", outcome="closed"))
+    push_frames(runtime, speech(20) + silence(40))  # it was already on its way to us
+    assert [role for role, _ in lines(runtime)].count("user") == 2
+    assert runtime.summary()["outcome"] == "closed"
+
+
+def test_a_failure_after_the_hang_up_is_reported_to_the_operator():
+    async def fail(_text: str) -> SpokenReply:
+        runtime.line_closed()
+        raise VoiceError("llm_failed")
+
+    runtime = make_runtime(reply=fail, phrases=lambda kind: kind)
+    push_frames(runtime, speech(20) + silence(40))
+    assert runtime.alerts == ["service"] and runtime.poll() == []
+
+
+def test_keys_pressed_before_the_menu_hung_up_stay_in_the_transcript():
+    async def scenario() -> CallRuntime:
+        async def sender(_channel: str, digit: str) -> None:
+            if digit == "2":
+                runtime.line_closed()
+
+        server = AudioSocketServer("127.0.0.1", 0, lambda _session: None, dtmf_sender=sender)
+        runtime = make_runtime(reply=lambda _: SpokenReply("One moment.", dtmf="123", line="ivr"))
+        runtime.send_dtmf = server._keypad("call-1")
+        await runtime.push(to_bytes(speech(20) + silence(40)))
+        return runtime
+
+    runtime = asyncio.run(scenario())
+    assert (runtime.turns[-1]["dtmf"], runtime.turns[-1]["text"]) == ("12", "")
+
+
 def test_stopping_the_server_waits_for_the_report_of_a_call_that_has_hung_up():
     reporting, saved = asyncio.Event(), []
 
@@ -1612,6 +1725,19 @@ def test_hand_back_does_not_wait_long_for_recognition_that_hangs(monkeypatch):
 
     drive(hand_back())
     assert runtime.takeover is False
+
+
+def test_hanging_up_during_a_streamed_reply_keeps_its_spoken_beginning():
+    async def pieces(runtime, _voice):
+        yield '{"text": "Good morning to everyone. And'
+        await until(lambda: runtime._outgoing)
+        runtime.line_closed()
+        yield ' more. And", "end_call": false, "outcome": "resolved"}'
+
+    runtime, _voice = make_streaming_call(pieces)
+    push_frames(runtime, speech(20) + silence(30))
+    assert lines(runtime)[-1] == ("agent", "Good morning to everyone.")
+    assert runtime.outcome == "resolved"
 
 
 def test_takeover_during_a_streamed_reply_keeps_its_spoken_beginning():
