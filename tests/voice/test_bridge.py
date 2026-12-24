@@ -175,9 +175,43 @@ def test_a_reply_nobody_waits_for_is_stopped_in_the_tab(client):
         assert answers == [b"first"]
 
 
-def test_only_one_signed_in_page_of_this_site_is_the_bridge(client):
+def test_the_page_that_comes_back_replaces_its_dead_connection(client):
+    voice, owner = client.app.state.voice, account(client)
+    save(client)
+    with client.app.state.database.transaction() as connection:
+        connection.execute("UPDATE voice_component_profiles SET state = 'active', active = 1")
+    heard = []
+
+    def talk():
+        heard.extend(voice.for_calls().chat_stream(owner, [{"role": "user", "content": "Hi"}]))
+
+    with client.websocket_connect("/api/bridge", headers=ORIGIN) as dead:
+        assert dead.receive_json() == {"ready": True}
+        caller = threading.Thread(target=talk)
+        caller.start()
+        assert dead.receive_json()["method"] == "POST"  # and the network is gone
+        with client.websocket_connect("/api/bridge", headers=ORIGIN) as back:
+            tab = Tab(back, ollama)
+            caller.join(5)
+            # The same turn goes on through the new connection.
+            assert (heard, len(tab.seen)) == (["Good ", "day"], 1)
+            assert client.app.state.bridge.connected(owner)
+
+
+def test_a_model_cannot_be_turned_on_or_off_while_it_is_checked(client):
+    save(client)
+    client.app.state.setting_up = True
+    for path in ("llm/activate", "decision/deactivate", "llm/test"):
+        reply = client.post(f"/api/voice/profiles/{path}", json={})
+        assert (reply.status_code, reply.json()["detail"]["code"]) == (409, "model_check_running")
+    client.app.state.setting_up = False
+
+
+def test_only_one_signed_in_computer_is_the_bridge(client):
     with client.websocket_connect("/api/bridge", headers=ORIGIN) as first:
         assert first.receive_json() == {"ready": True}
+        login = {"username": "synthetic-admin", "password": "synthetic-admin-password"}
+        client.post("/auth/login", json=login)  # another session
         with client.websocket_connect("/api/bridge", headers=ORIGIN) as second:
             with pytest.raises(WebSocketDisconnect) as closed:
                 second.receive_json()

@@ -20,7 +20,7 @@ function page({ secure = true, on = "on", reply } = {}) {
     WebSocket: Socket, location: { protocol: "https:", host: "aidovox.example", origin: "https://aidovox.example" },
     localStorage: { getItem: key => store[key], setItem: (key, value) => { store[key] = value; } },
     navigator: { locks: { request: async (_name, { signal }, act) => { locks.push(signal); return act(); } } },
-    setTimeout: (act, delay) => { timers.push([act, delay]); },
+    setTimeout: (act, delay) => { if (delay !== 1200) timers.push([act, delay]); },
     fetch: async (url, options) => { requests.push([url, options]); return (reply || (() => new Response("hello", { status: 200, headers: { "content-type": "text/plain" } })))(url, options); },
   });
   vm.runInContext(source, context);

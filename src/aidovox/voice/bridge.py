@@ -30,8 +30,9 @@ class BrowserOffline(httpx.ConnectError):
 class BridgeLink:
     """One connected tab. Requests come from worker threads, answers from the event loop."""
 
-    def __init__(self) -> None:
-        self.outbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    def __init__(self, session: str | None) -> None:
+        self.session = session
+        self.outbox: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()  # None: closed
         self._loop = asyncio.get_running_loop()
         self._ids = itertools.count(1)
         self._waiting: dict[int, queue.SimpleQueue[tuple[str, Any]]] = {}
@@ -65,6 +66,8 @@ class BridgeLink:
 
     def close(self) -> None:
         with self._lock:
+            if not self._closed:
+                self._loop.call_soon_threadsafe(self.outbox.put_nowait, None)
             self._closed = True
             waiting = list(self._waiting.values())
             self._waiting.clear()
@@ -73,44 +76,40 @@ class BridgeLink:
 
 
 class _Body(httpx.SyncByteStream):
-    def __init__(self, transport: BridgeTransport, number: int, answers, request: httpx.Request):
-        self._transport, self._number = transport, number
+    def __init__(self, link: BridgeLink, number: int, answers, request: httpx.Request):
+        self._link, self._number = link, number
         self._answers, self._request = answers, request
 
     def __iter__(self) -> Iterator[bytes]:
         while True:
-            kind, value = self._transport.next(self._answers, self._request)
+            kind, value = next_piece(self._answers, self._request)
             if kind == "end":
                 return
             if kind == "chunk":
                 yield value
 
     def close(self) -> None:
-        self._transport.link.forget(self._number)
+        self._link.forget(self._number)
+
+
+def next_piece(answers: queue.SimpleQueue, request: httpx.Request) -> tuple[str, Any]:
+    patience = request.extensions.get("timeout", {}).get("read")
+    try:
+        kind, value = answers.get(timeout=patience)
+    except queue.Empty:
+        raise httpx.ReadTimeout("no answer from the tab", request=request) from None
+    if kind == "offline":
+        raise BrowserOffline("the tab with the models was closed", request=request)
+    if kind == "error":
+        raise httpx.ConnectError("the tab could not reach the model", request=request)
+    return kind, value
 
 
 class BridgeTransport(httpx.BaseTransport):
-    def __init__(self, link: BridgeLink | None):
-        self._link = link
+    """Finds the tab for each request, so a repeated one goes to the tab that came back."""
 
-    @property
-    def link(self) -> BridgeLink:
-        if self._link is None:
-            raise BrowserOffline("no tab carries requests to this computer")
-        return self._link
-
-    @staticmethod
-    def next(answers: queue.SimpleQueue, request: httpx.Request) -> tuple[str, Any]:
-        patience = request.extensions.get("timeout", {}).get("read")
-        try:
-            kind, value = answers.get(timeout=patience)
-        except queue.Empty:
-            raise httpx.ReadTimeout("no answer from the tab", request=request) from None
-        if kind == "offline":
-            raise BrowserOffline("the tab with the models was closed", request=request)
-        if kind == "error":
-            raise httpx.ConnectError("the tab could not reach the model", request=request)
-        return kind, value
+    def __init__(self, bridge: BrowserBridge, account_id: str):
+        self._bridge, self._account_id = bridge, account_id
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         try:
@@ -120,7 +119,10 @@ class BridgeTransport(httpx.BaseTransport):
         else:  # the answer arrives through this very loop, so waiting here would never end
             raise RuntimeError("bridge requests must run in a worker thread")
         body = request.read()
-        number, answers = self.link.ask(
+        link = self._bridge.link(self._account_id)
+        if link is None:
+            raise BrowserOffline("no tab carries requests to this computer")
+        number, answers = link.ask(
             {
                 "method": request.method,
                 "url": str(request.url),
@@ -133,33 +135,40 @@ class BridgeTransport(httpx.BaseTransport):
             }
         )
         try:
-            kind, head = self.next(answers, request)
+            kind, head = next_piece(answers, request)
             if kind != "head":
                 raise httpx.RemoteProtocolError("an answer without a status", request=request)
         except BaseException:
-            self.link.forget(number)
+            link.forget(number)
             raise
         return httpx.Response(
             head["status"],
             headers={"content-type": head["type"]} if head["type"] else {},
-            stream=_Body(self, number, answers, request),
+            stream=_Body(link, number, answers, request),
         )
 
 
 class BrowserBridge:
-    """The connected tab of each account; the first one stays until it leaves."""
+    """The connected tab of each account.
+
+    A tab of the same session replaces the old connection: after a network change the
+    server may keep the dead one for a while. Another computer has to wait.
+    """
 
     def __init__(self) -> None:
         self._links: dict[str, BridgeLink] = {}
         self._lock = threading.Lock()
 
-    def connect(self, account_id: str) -> BridgeLink | None:
-        """None if another tab already carries this account's requests."""
+    def connect(self, account_id: str, session: str | None = None) -> BridgeLink | None:
+        """None if another computer already carries this account's requests."""
         with self._lock:
-            if account_id in self._links:
+            old = self._links.get(account_id)
+            if old is not None and old.session != session:
                 return None
-            link = self._links[account_id] = BridgeLink()
-            return link
+            link = self._links[account_id] = BridgeLink(session)
+        if old is not None:
+            old.close()
+        return link
 
     def disconnect(self, account_id: str, link: BridgeLink) -> None:
         with self._lock:
@@ -167,10 +176,12 @@ class BrowserBridge:
                 del self._links[account_id]
         link.close()
 
-    def connected(self, account_id: str) -> bool:
+    def link(self, account_id: str) -> BridgeLink | None:
         with self._lock:
-            return account_id in self._links
+            return self._links.get(account_id)
+
+    def connected(self, account_id: str) -> bool:
+        return self.link(account_id) is not None
 
     def transport(self, account_id: str) -> BridgeTransport:
-        with self._lock:
-            return BridgeTransport(self._links.get(account_id))
+        return BridgeTransport(self, account_id)

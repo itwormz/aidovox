@@ -89,7 +89,6 @@ window.Decision = (() => {
     const adapt = () => {
       const local = loopback(address.value.trim());
       tabLine.hidden = !local;
-      if (!local) tab.checked = false;
       const saved = profile.credential_configured && address.value.trim() === profile.base_url && tab.checked === Boolean(profile.via_browser);
       token.placeholder = saved ? tr("Ключ сохранён", "Key saved") : loopback(address.value.trim()) ? tr("Обычно не нужен", "Usually not needed") : "";
     };
@@ -119,7 +118,7 @@ window.Decision = (() => {
       const url = address.value.trim(), path = "/api/voice/profiles/decision";
       const payload = {
         source_kind: loopback(url) ? "local_endpoint" : "external_endpoint",
-        adapter: "systemone", model_id: model.value.trim(), base_url: url, via_browser: tab.checked, timeout_seconds: 10, headers: {},
+        adapter: "systemone", model_id: model.value.trim(), base_url: url, via_browser: tab.checked && loopback(url), timeout_seconds: 10, headers: {},
       };
       if (token.value.trim()) payload.token = token.value.trim();
       result.textContent = tr("Проверяем…", "Checking…");

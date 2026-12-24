@@ -149,6 +149,7 @@ def build_voice_router() -> APIRouter:
         csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
     ) -> dict:
         auth.require_csrf(principal, csrf_token)
+        ensure_idle(request.app.state)
         result = request.app.state.voice.activate_profile(principal.account_id, component)
         request.app.state.tasks.invalidate_preflights(principal.account_id)
         return result.model_dump()
@@ -162,6 +163,8 @@ def build_voice_router() -> APIRouter:
     ) -> dict:
         """Only the decision model is optional; the others are replaced, not turned off."""
         auth.require_csrf(principal, csrf_token)
+        if request.app.state.setting_up:
+            raise HTTPException(409, detail={"code": "model_check_running"})
         return request.app.state.voice.deactivate_profile(
             principal.account_id, "decision"
         ).model_dump()

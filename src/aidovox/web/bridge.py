@@ -12,7 +12,7 @@ from ..voice.bridge import BridgeLink
 from .calls import same_origin
 
 SESSION_CHECK_SECONDS = 60
-BUSY = 4009  # another tab or computer is connected; the page tries again later
+BUSY = 4009  # another computer is connected; the page tries again later
 
 
 def build_bridge_router() -> APIRouter:
@@ -30,15 +30,15 @@ def build_bridge_router() -> APIRouter:
             await websocket.close(code=1008)
             return
         await websocket.accept()
-        link = state.bridge.connect(principal.account_id)
+        link = state.bridge.connect(principal.account_id, principal.session_id)
         if link is None:
             await websocket.close(code=BUSY)
             return
 
         async def send() -> None:
             await websocket.send_json({"ready": True})
-            while True:
-                await websocket.send_json(await link.outbox.get())
+            while (message := await link.outbox.get()) is not None:
+                await websocket.send_json(message)
 
         async def watch_session() -> None:
             """Signing out or revoking the session ends the bridge too."""

@@ -568,7 +568,7 @@ async function signedIn(me) {
   $("username").textContent = me.account.username;
   $("user-role").dataset.i18n = administrator ? "roleAdministrator" : "roleUser";
   $("user-role").textContent = t($("user-role").dataset.i18n);
-  if (administrator) window.Bridge?.start();
+  if (administrator) await window.Bridge?.start();
   $("auth-panel").hidden = true; $("workspace").hidden = false; $("logout").hidden = $("account-menu").hidden = false;
   try { catalog = await api("/api/identity-catalog"); }
   catch (error) { if (error.status === 401 || error.message === "stale_session") throw error; }
@@ -1611,6 +1611,9 @@ function voiceField(labelKey, control) {
   return label;
 }
 
+// What a check said about a model, shown in its card after the screen is redrawn.
+const modelNotice = new Map();
+
 function voiceProfileCard(profile) {
   const card = document.createElement("details");
   const configured = Boolean(profile.state && profile.state !== "missing" && !profile.placeholder);
@@ -1713,6 +1716,10 @@ function voiceProfileCard(profile) {
   const activate = document.createElement("button"); activate.textContent = t("activateProfile");
   actions.append(save, test, activate); body.append(actions);
   body.append(result);
+  if (modelNotice.has(profile.component)) {
+    result.textContent = modelNotice.get(profile.component);
+    modelNotice.delete(profile.component); card.open = true;
+  }
   card.append(body);
 
   save.onclick = () => run(async () => {
@@ -1729,10 +1736,9 @@ function voiceProfileCard(profile) {
   }, save);
   test.onclick = () => run(async () => {
     const status = await api(`/api/voice/profiles/${profile.component}/test`, {});
-    // The screen is not redrawn on a failure, or its explanation would vanish.
     const advice = !profile.via_browser ? "" : status.health.code === "connect" ? window.Bridge.help() : status.health.code === "browser" ? window.Bridge.offline() : "";
-    result.textContent = [`${t("voiceState_" + status.state)} · ${t("voiceHealth_" + status.health.code)}.`, advice].filter(Boolean).join(" ");
-    if (status.health.ok) await loadModels();
+    modelNotice.set(profile.component, [`${t("voiceState_" + status.state)} · ${t("voiceHealth_" + status.health.code)}.`, advice].filter(Boolean).join(" "));
+    await loadModels();
   }, test);
   activate.onclick = () => run(async () => {
     await api(`/api/voice/profiles/${profile.component}/activate`, {});

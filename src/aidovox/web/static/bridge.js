@@ -75,12 +75,18 @@ window.Bridge = (() => {
       await new Promise(resolve => { setTimeout(resolve, pause); signal.addEventListener("abort", resolve, { once: true }); });
     }
   }
+  // Resolves once the connection is settled, or in a second: Home then knows the state.
   function start() {
-    if (stop || !wanted()) return;
-    if (!navigator.locks || !window.isSecureContext) { become("insecure"); return; }
+    if (stop || !wanted()) return undefined;
+    if (!navigator.locks || !window.isSecureContext) { become("insecure"); return undefined; }
     const control = stop = new AbortController();
     become("waiting");
     navigator.locks.request(KEY, { signal: control.signal }, () => hold(control.signal)).catch(() => {});
+    return new Promise(resolve => {
+      const settled = next => { if (["on", "busy", "off"].includes(next)) resolve(); return !["on", "busy", "off"].includes(next); };
+      watchers.add(settled);
+      setTimeout(() => { watchers.delete(settled); resolve(); }, 1200);
+    });
   }
   // On sign-out the choice stays, so the next sign-in connects again.
   function leave() {

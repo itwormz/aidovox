@@ -52,10 +52,17 @@ test("a model on this computer goes through the tab, and only while its address 
   service.onchange();
   await buttons[0].onclick();
   assert.deepEqual([sent[0][2].source_kind, sent[0][2].via_browser], ["local_endpoint", true]);
+  // Typing another address by hand does not lose the choice.
+  address.value = "http://127";
+  address.oninput();
+  address.value = "http://127.0.0.1:1234/v1";
+  address.oninput();
+  await buttons[0].onclick();
+  assert.equal(sent[3][2].via_browser, true);
   address.value = "https://decisions.example/v1";
   address.oninput();
   await buttons[0].onclick();
-  assert.deepEqual([sent[3][2].source_kind, sent[3][2].via_browser], ["external_endpoint", false]);
+  assert.deepEqual([sent[6][2].source_kind, sent[6][2].via_browser], ["external_endpoint", false]);
 });
 
 test("a model that fails its check stays off and says why", async () => {

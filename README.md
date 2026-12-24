@@ -193,7 +193,7 @@ You can configure each profile separately in **Settings → Models**.
 To configure a profile by hand, choose the **External endpoint** source, the
 `openai_compatible` adapter, Base URL `https://openrouter.ai/api/v1` and a
 timeout of `60`. Enter the model ID and the OpenRouter key, then press
-**Save**, **Check** and **Activate**. OpenRouter may bill the check.
+**Save**, **Test** and **Activate**. OpenRouter may bill the check.
 
 **Settings → Balances** shows what is left on Telnyx, ElevenLabs and
 OpenRouter. An ordinary OpenRouter key reports only its spending, so either enter your
@@ -219,7 +219,7 @@ requests, so nothing needs to be exposed to the internet:
 3. In **Settings → Models**, press **Connect** and allow access to local devices if the
    browser asks.
 4. In a model's settings choose the source **This computer, through the tab**, then
-   the server and the model. Press **Save**, **Check** and **Activate**.
+   the server and the model. Press **Save**, **Test** and **Activate**.
 
 Keep the tab open and the computer awake during a call: without them the assistant cannot
 hear, think or speak. A call does not start while the computer is not connected.
