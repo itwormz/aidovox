@@ -18,7 +18,8 @@ import httpx
 
 from ..storage.database import Database
 from ..storage.filesystem import ensure_private_directory, ensure_private_file
-from .adapters import SystemOneAdapter, build_adapter
+from .adapters import SystemOneAdapter, build_adapter, is_local_host
+from .bridge import BrowserBridge
 from .contracts import (
     Capability,
     Component,
@@ -56,7 +57,13 @@ def _timestamp() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def _validate_source(source_kind: str, base_url: str | None) -> None:
+def _validate_source(source_kind: str, base_url: str | None, via_browser: bool = False) -> None:
+    if via_browser:
+        # A page may only reach plain HTTP on its own computer, and the page's security
+        # policy names just these two hosts.
+        host = urlsplit(base_url or "").hostname
+        if source_kind != "local_endpoint" or host not in ("localhost", "127.0.0.1"):
+            raise VoiceError("browser_endpoint_must_be_loopback_http")
     if source_kind == "local_worker":
         if base_url:
             raise VoiceError("local_worker_must_not_have_url")
@@ -95,13 +102,6 @@ CALL_TIMEOUT_SECONDS = 10
 CALL_MAX_TOKENS = 1500
 
 
-def _is_local(host: str) -> bool:
-    try:
-        return not ipaddress.ip_address(host).is_global
-    except ValueError:
-        return "." not in host or host.endswith((".local", ".lan", ".internal"))
-
-
 def is_transient(error: Exception) -> bool:
     if isinstance(error, httpx.HTTPStatusError):
         return error.response.status_code in TRANSIENT_STATUSES
@@ -116,8 +116,10 @@ class VoiceService:
         database: Database,
         secret_dir: Path,
         clock: Callable[[], float] = time.time,
+        bridge: BrowserBridge | None = None,
     ):
         self.db = database
+        self.bridge = bridge or BrowserBridge()
         self.secret_dir = secret_dir
         self.clock = clock
         self.in_call = False
@@ -174,35 +176,37 @@ class VoiceService:
     def save_profile(
         self, account_id: str, component: Component, payload: ComponentProfileWrite
     ) -> ComponentProfileView:
-        _validate_source(payload.source_kind, payload.base_url)
+        _validate_source(payload.source_kind, payload.base_url, payload.via_browser)
         _validate_headers(payload.headers)
         now = _timestamp()
         dropped = None
         with self.db.transaction() as connection:
             existing = connection.execute(
-                "SELECT credential_ref, credential_hint, base_url FROM voice_component_profiles "
+                "SELECT credential_ref, credential_hint, base_url, via_browser "
+                "FROM voice_component_profiles "
                 "WHERE account_id = ? AND component = ?",
                 (account_id, component),
             ).fetchone()
             credential_ref = existing["credential_ref"] if existing else None
             hint = existing["credential_hint"] if existing else None
             host = urlsplit(payload.base_url or "").hostname or ""
-            if component == "decision" and existing:
+            if existing:
+                moved = bool(existing["via_browser"]) != payload.via_browser
                 old, new = urlsplit(existing["base_url"] or ""), urlsplit(payload.base_url or "")
-                if (old.scheme, old.netloc) != (new.scheme, new.netloc):
+                if moved or (old.scheme, old.netloc) != (new.scheme, new.netloc):
                     dropped = credential_ref
                     credential_ref = hint = None  # never send one service's key to another
             if payload.token:
                 credential_ref, hint = self._store_token(account_id, component, payload.token)
-            keyless = component == "decision" and _is_local(host)
+            keyless = is_local_host(host)
             if not credential_ref and payload.source_kind == "external_endpoint" and not keyless:
                 raise VoiceError("credential_required_for_external_endpoint")
             connection.execute(
                 """INSERT INTO voice_component_profiles
                 (account_id, component, source_kind, adapter, model_id, base_url, timeout_seconds,
-                 headers, voice, credential_ref, credential_hint, state, active, capability,
-                 health, latency, tested_at, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'saved_untested', 0,
+                 headers, voice, credential_ref, credential_hint, via_browser, state, active,
+                 capability, health, latency, tested_at, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'saved_untested', 0,
                         NULL, NULL, NULL, NULL, ?, ?)
                 ON CONFLICT(account_id, component) DO UPDATE SET
                     source_kind = excluded.source_kind,
@@ -214,6 +218,7 @@ class VoiceService:
                     voice = excluded.voice,
                     credential_ref = excluded.credential_ref,
                     credential_hint = excluded.credential_hint,
+                    via_browser = excluded.via_browser,
                     state = 'saved_untested',
                     active = 0,
                     capability = NULL,
@@ -233,6 +238,7 @@ class VoiceService:
                     payload.voice,
                     credential_ref,
                     hint,
+                    payload.via_browser,
                     now,
                     now,
                 ),
@@ -249,8 +255,7 @@ class VoiceService:
         row = self._row(account_id, component)
         if row is None:
             raise VoiceError("profile_not_configured", 404)
-        view = self._view(account_id, component, row)
-        adapter = build_adapter(component, view, self._read_token(row["credential_ref"]))
+        adapter = self._adapter(account_id, component, row)
         result = (
             adapter.probe()
             if adapter
@@ -323,8 +328,7 @@ class VoiceService:
         row = self._row(account_id, "decision")
         if row is None or row["state"] != "active":
             raise VoiceError("decision_not_active")
-        view = self._view(account_id, "decision", row)
-        adapter = build_adapter("decision", view, self._read_token(row["credential_ref"]))
+        adapter = self._adapter(account_id, "decision", row)
         if not isinstance(adapter, SystemOneAdapter):
             raise VoiceError("decision_not_active")
 
@@ -350,8 +354,7 @@ class VoiceService:
         row = self._row(account_id, "stt")
         if row is None or row["state"] != "active":
             raise VoiceError("stt_not_active")
-        view = self._view(account_id, "stt", row)
-        adapter = build_adapter("stt", view, self._read_token(row["credential_ref"]))
+        adapter = self._adapter(account_id, "stt", row)
         if not hasattr(adapter, "transcribe"):
             raise VoiceError("stt_not_active")
 
@@ -366,8 +369,7 @@ class VoiceService:
         row = self._row(account_id, "llm")
         if row is None or row["state"] != "active":
             raise VoiceError("llm_not_active")
-        view = self._view(account_id, "llm", row)
-        adapter = build_adapter("llm", view, self._read_token(row["credential_ref"]))
+        adapter = self._adapter(account_id, "llm", row)
         if self.in_call and hasattr(adapter, "max_tokens"):
             adapter.max_tokens = CALL_MAX_TOKENS
         if not hasattr(adapter, "chat"):
@@ -379,8 +381,7 @@ class VoiceService:
         row = self._row(account_id, "llm")
         if row is None or row["state"] != "active":
             raise VoiceError("llm_not_active")
-        view = self._view(account_id, "llm", row)
-        adapter = build_adapter("llm", view, self._read_token(row["credential_ref"]))
+        adapter = self._adapter(account_id, "llm", row)
         if self.in_call and hasattr(adapter, "max_tokens"):
             adapter.max_tokens = CALL_MAX_TOKENS
         if not hasattr(adapter, "chat_stream"):
@@ -392,8 +393,7 @@ class VoiceService:
         row = self._row(account_id, "tts")
         if row is None or row["state"] != "active":
             raise VoiceError("tts_not_active")
-        view = self._view(account_id, "tts", row)
-        adapter = build_adapter("tts", view, self._read_token(row["credential_ref"]))
+        adapter = self._adapter(account_id, "tts", row)
         if not hasattr(adapter, "synthesize"):
             raise VoiceError("tts_not_active")
         return next(self._attempts("tts_failed", lambda: adapter.synthesize(text, response_format)))
@@ -402,8 +402,7 @@ class VoiceService:
         row = self._row(account_id, "tts")
         if row is None or row["state"] != "active":
             raise VoiceError("tts_not_active")
-        view = self._view(account_id, "tts", row)
-        adapter = build_adapter("tts", view, self._read_token(row["credential_ref"]))
+        adapter = self._adapter(account_id, "tts", row)
         if not hasattr(adapter, "synthesize_stream"):
             raise VoiceError("tts_not_active")
         yield from self._attempts(
@@ -417,9 +416,19 @@ class VoiceService:
             row = self._row(account_id, component)
             host = urlsplit(row["base_url"] or "").hostname if row else None
             token = self._read_token(row["credential_ref"]) if row else None
-            if host and token and not _is_local(host):
+            if host and token and not is_local_host(host):
                 accounts.append((component, host, token))
         return accounts
+
+    def _adapter(self, account_id: str, component: Component, row) -> Any:
+        view = self._view(account_id, component, row)
+        transport = self.bridge.transport(account_id) if view.via_browser else None
+        return build_adapter(component, view, self._read_token(row["credential_ref"]), transport)
+
+    def browser_offline(self, account_id: str, component: Component) -> bool:
+        """The model is on the operator's computer and no open tab leads there."""
+        row = self._row(account_id, component)
+        return bool(row and row["via_browser"]) and not self.bridge.connected(account_id)
 
     def is_active(self, account_id: str, component: Component) -> bool:
         row = self._row(account_id, component)
@@ -480,6 +489,7 @@ class VoiceService:
             timeout_seconds=timeout,
             headers=json.loads(row["headers"]),
             voice=row["voice"],
+            via_browser=bool(row["via_browser"]),
             credential_configured=bool(row["credential_ref"]),
             credential_hint=row["credential_hint"],
             state=row["state"],

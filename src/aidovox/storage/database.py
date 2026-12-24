@@ -638,6 +638,11 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         # The user's order of sections; equal positions keep the order of creation.
         "ALTER TABLE data_groups ADD COLUMN position INTEGER NOT NULL DEFAULT 0;",
     ),
+    (
+        29,
+        # The model is on the operator's computer; an open tab carries the requests.
+        "ALTER TABLE voice_component_profiles ADD COLUMN via_browser INTEGER NOT NULL DEFAULT 0;",
+    ),
 )
 
 

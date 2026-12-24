@@ -32,6 +32,13 @@ class OpenRouterSetup(BaseModel):
     confirm_paid_tests: Literal[True]
 
 
+def ensure_idle(state) -> None:
+    if state.runtime_registry.busy:
+        raise HTTPException(409, detail={"code": "call_active"})
+    if state.setting_up:
+        raise HTTPException(409, detail={"code": "model_check_running"})
+
+
 def build_voice_router() -> APIRouter:
     router = APIRouter(prefix="/api/voice", tags=["voice"])
 
@@ -46,8 +53,7 @@ def build_voice_router() -> APIRouter:
         auth.require_csrf(principal, csrf_token)
         state = request.app.state
         account = principal.account_id
-        if state.runtime_registry.busy or state.setting_up:
-            raise HTTPException(409, detail={"code": "call_active"})
+        ensure_idle(state)
         state.setting_up = True
         try:
             configs = {}
@@ -108,8 +114,7 @@ def build_voice_router() -> APIRouter:
         csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
     ) -> dict:
         auth.require_csrf(principal, csrf_token)
-        if request.app.state.runtime_registry.busy or request.app.state.setting_up:
-            raise HTTPException(409, detail={"code": "call_active"})
+        ensure_idle(request.app.state)
         return request.app.state.voice.save_profile(
             principal.account_id, component, payload
         ).model_dump()
@@ -123,9 +128,17 @@ def build_voice_router() -> APIRouter:
         csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
     ) -> dict:
         auth.require_csrf(principal, csrf_token)
-        if request.app.state.runtime_registry.busy or request.app.state.setting_up:
-            raise HTTPException(409, detail={"code": "call_active"})
-        return request.app.state.voice.test_profile(principal.account_id, component).model_dump()
+        ensure_idle(request.app.state)
+        # Off the loop: the answer of a model behind the operator's tab arrives through it.
+        # Nothing may change the profile or start a call meanwhile.
+        request.app.state.setting_up = True
+        try:
+            status = await asyncio.to_thread(
+                request.app.state.voice.test_profile, principal.account_id, component
+            )
+        finally:
+            request.app.state.setting_up = False
+        return status.model_dump()
 
     @router.post("/profiles/{component}/activate")
     async def activate_profile(
@@ -219,7 +232,9 @@ def build_voice_router() -> APIRouter:
     ) -> dict:
         auth.require_csrf(principal, csrf_token)
         audio = request.app.state.voice_profiles.read_audio(principal.account_id, reference_id)
-        recognized = request.app.state.voice.transcribe(principal.account_id, audio)
+        recognized = await asyncio.to_thread(
+            request.app.state.voice.transcribe, principal.account_id, audio
+        )
         return request.app.state.voice_profiles.verify_reference(
             principal.account_id, reference_id, recognized
         ).model_dump()
@@ -259,6 +274,9 @@ def build_voice_router() -> APIRouter:
     ) -> dict:
         auth.require_csrf(principal, csrf_token)
         audio = base64.b64decode(payload.audio_base64, validate=True)
-        return request.app.state.voice_loopback.run(principal.account_id, audio).model_dump()
+        result = await asyncio.to_thread(
+            request.app.state.voice_loopback.run, principal.account_id, audio
+        )
+        return result.model_dump()
 
     return router

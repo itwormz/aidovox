@@ -54,6 +54,7 @@ class ReadinessService:
         dialogue = {
             "active": "ready",
             "placeholder": "placeholder",
+            "browser_offline": "browser_offline",
         }.get(llm, "missing")
         synthesis = self.voice.get_profile(account_id, "tts")
         named_voice = (
@@ -84,10 +85,12 @@ class ReadinessService:
             warnings=self._warnings(account_id),
         )
 
-    def _component(self, account_id: str, component: str) -> str:
+    def _component(self, account_id: str, component: Component) -> str:
         state = self.voice.component_state(account_id, component)
         if state == "active" and self.voice.is_placeholder(account_id, component):
             return "placeholder"
+        if state == "active" and self.voice.browser_offline(account_id, component):
+            return "browser_offline"
         return state
 
     async def _telephony(self, account_id: str) -> str:

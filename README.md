@@ -202,9 +202,31 @@ balance to count down from or add an optional management key.
 An optional **decision model** in **Settings → Models** checks after a call whether its
 goal was met. Use Jev from TypeSafe or OpenRouter, a local model in Ollama, or any other server
 with the `/v1/systemone` API. An external service receives the goal and the conversation,
-with protected details removed. Without it the dialogue model decides. With Docker
-Compose, reach Ollama on the same computer at `http://host.docker.internal:11434/v1` and
-start it with `OLLAMA_HOST=0.0.0.0`; keep that port closed to other networks.
+with protected details removed. Without it the dialogue model decides.
+
+### Local models
+
+Any server with the OpenAI API works: Ollama or LM Studio for the dialogue, and separate
+servers for speech recognition and synthesis.
+
+**On your computer, while AidoVox runs elsewhere.** Your open AidoVox tab carries the
+requests, so nothing needs to be exposed to the internet:
+
+1. Open AidoVox over HTTPS or through an SSH tunnel to `localhost`, preferably in Chrome.
+2. Let the page reach the model server. For Ollama, set `OLLAMA_ORIGINS` to the address
+   of your AidoVox, such as `https://aidovox.example.com`, and restart it. In LM Studio,
+   turn on CORS in the server settings.
+3. In **Settings → Models**, press **Connect** and allow access to local devices if the
+   browser asks.
+4. In a model's settings choose the source **This computer, through the tab**, then
+   the server and the model. Press **Save**, **Check** and **Activate**.
+
+Keep the tab open and the computer awake during a call: without them the assistant cannot
+hear, think or speak. A call does not start while the computer is not connected.
+
+**Next to AidoVox.** With Docker Compose, choose **External endpoint** and reach Ollama on
+the same computer at `http://host.docker.internal:11434/v1`. Start it with
+`OLLAMA_HOST=0.0.0.0` and keep that port closed to other networks.
 
 [OpenRouter setup and checks](docs/integrations/openrouter.md)
 
