@@ -37,13 +37,15 @@ LEVEL = 100
 PIECES = 3
 PHRASE = array("h", [900] * 1600)
 
+BLIP = "pause and resume"  # too quick for the voice to notice in between
+
 NOTHING = [None] * 4
 THINKING = st.lists(
-    st.sampled_from(["wait", "pause", "resume", "takeover", "hand back"]), max_size=2
+    st.sampled_from(["wait", "pause", "resume", BLIP, "takeover", "hand back"]), max_size=2
 )
 # One event before each piece of the sound.
 SPEAKING = st.tuples(
-    *[st.sampled_from([*NOTHING, "play", "pause", "resume", "takeover", "hand back", "stop"])]
+    *[st.sampled_from([*NOTHING, "play", "pause", "resume", BLIP, "takeover", "hand back", "stop"])]
     * PIECES
 )
 
@@ -90,6 +92,8 @@ class CallOrder(RuleBasedStateMachine):
         self.happen(self.speaking[0])
         if self.runtime.paused:
             self.cut.add(self.number)  # paused earlier and still so with the first sound
+        elif self.speaking[0] == BLIP:
+            self.cut.discard(self.number)  # over before the first sound: nothing was cut
 
     def synthesize(self, text: str) -> array:
         if text == WAIT:
@@ -104,6 +108,8 @@ class CallOrder(RuleBasedStateMachine):
             self.happen(event)
 
     def happen(self, event: str | None) -> None:
+        if event in ("pause", BLIP, "takeover") and not self.runtime.finished:
+            self.goodbye = False  # the operator stepped in: no planned hang-up
         if event == "wait":
             self.runtime._say_phrase("wait")
         elif event == "play":
@@ -112,16 +118,17 @@ class CallOrder(RuleBasedStateMachine):
             self.runtime.pause()
         elif event == "resume":
             self.runtime.resume()
+        elif event == BLIP:
+            self.runtime.pause()
+            self.runtime.resume()
         elif event == "takeover":
-            if not self.runtime.finished:
-                self.goodbye = False  # the operator speaks now: no planned hang-up
             assert self.runtime.set_takeover(True)
         elif event == "hand back":
             assert self.runtime.set_takeover(False)
         elif event == "stop":
             self.stopped = True
             self.runtime.stop()
-        if event in ("pause", "takeover", "stop"):
+        if event in ("pause", BLIP, "takeover", "stop"):
             self.expected = None
             if self.synthesizing:
                 self.cut.add(self.number)
@@ -167,7 +174,7 @@ class CallOrder(RuleBasedStateMachine):
             return
         if self.number not in self.cut:
             self.expected = self.number
-        if self.reply.end_call and self.runtime._epoch == self.epoch and not self.stopped:
+        if self.reply.end_call and self.number not in self.cut:
             self.goodbye = True
         if self.number in self.heard and self.number not in self.cut:
             self.play(1)  # its times are reported with the next frame
@@ -176,7 +183,7 @@ class CallOrder(RuleBasedStateMachine):
     def the_line_plays(self, frames: int) -> None:
         self.play(frames)
 
-    @rule(event=st.sampled_from(["pause", "resume", "takeover", "hand back"]))
+    @rule(event=st.sampled_from(["pause", "resume", BLIP, "takeover", "hand back"]))
     def the_operator_acts(self, event: str) -> None:
         self.happen(event)
 
