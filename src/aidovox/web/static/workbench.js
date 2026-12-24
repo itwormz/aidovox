@@ -135,33 +135,18 @@ const messages = {
     task_validation_failed: "Сценарий пока не готов. Исправьте ошибки проверки.", dialogue_engine_missing: "Диалог отключён в сценарии.",
     field_expired: "Срок актуальности истёк. Обновите поле в библиотеке.", field_review_due: "Подтвердите актуальность поля в библиотеке.",
     models: "Модели", status: "Статус",
-
-
-
-
-   
     voiceHealth_ok: "Работает", voiceHealth_not_configured: "Не настроено", voiceHealth_unsupported_source: "Неподдерживаемый источник", voiceHealth_dns: "Ошибка DNS", voiceHealth_connect: "Нет соединения", voiceHealth_tls: "Ошибка TLS", voiceHealth_auth: "Ошибка авторизации", voiceHealth_protocol: "Ошибка протокола", voiceHealth_model: "Модель недоступна", voiceHealth_capability: "Не хватает возможностей", voiceHealth_timeout: "Тайм-аут",
-
     modelsTitle: "Модели", modelsHelp: "Для звонка нужны распознавание, диалог и синтез речи. Модель включается после успешной проверки, сохранённый ключ больше не показывается.",
     modelNotConfigured: "Не настроено", modelEdit: "Изменить",
-
     tokenLabel: "API-токен (только запись)", tokenConfigured: "Токен сохранён", tokenNotConfigured: "Токен не задан",
     saveProfile: "Сохранить", voiceProfileSaved: "Профиль сохранён и не проверен.",
     base_url_required: "Укажите Base URL.", invalid_base_url: "Укажите корректный Base URL.", local_endpoint_must_be_loopback_http: "Локальный endpoint должен быть http на loopback.", secret_header_not_allowed: "Секретные заголовки недопустимы — используйте поле токена.", invalid_header_value: "Недопустимое значение заголовка.", credential_required_for_external_endpoint: "Для внешнего endpoint укажите API-токен.", profile_not_configured: "Сначала настройте профиль.", profile_not_tested: "Сначала успешно проверьте профиль.",
-    voicesTitle: "Голоса", voicesHelp: "Профили голоса: создайте профиль, добавьте образец (файл или запись), проверьте распознавание и активируйте. Исходные записи и производные данные остаются локально.",
-    voiceName: "Название", voiceConsent: "Подтверждаю право использовать этот голос", voiceCreate: "Создать профиль",
-    voiceAddReference: "Добавить образец", voiceRecord: "Записать", voiceStopRecording: "Остановить запись", voiceVerify: "Проверить", voicePlay: "Прослушать", voiceActivate: "Активировать", voiceDelete: "Удалить",
-    voiceActive: "Активен", voiceInactive: "Не активен", voiceNoReferences: "Нет образцов", voiceQualityIssues: "Проблемы: ",
-    voiceReferenceStatus_draft: "Черновик", voiceReferenceStatus_verified: "Проверен", voiceReferenceStatus_failed: "Не прошёл",
-    voiceNameRequired: "Укажите название профиля.", voiceReferenceRequired: "Выберите или запишите образец.",
-    language: "Язык", voiceCreateTitle: "Новый профиль голоса", voiceLocale: "Язык", voiceFile: "Файл WAV/WebM", voiceTranscript: "Текст образца",
-    voiceTranscriptHint: "Что вы прочитали?", voiceRecordHint: "Нажмите «Записать» и прочитайте вслух 1–30 секунд. Например: «Здравствуйте, это тестовое сообщение для проверки голоса». Для проверки укажите прочитанный текст.",
-    voiceRecording: "Идёт запись", voiceFakeSttWarning: "Активен тестовый STT (заглушка): проверка образца сравнивает запись с фиктивным текстом и всегда падает. Настройте реальный STT в разделе «Модели».",
-    voicePromptLanguage: "Язык для записи",
-    voiceStepRecord: "Запись", voiceStepSamples: "Образцы", voiceStepActivate: "Активация", voiceUpload: "или загрузите файл",
+    voiceRecord: "Записать", voiceStopRecording: "Остановить запись",
+    voiceReferenceRequired: "Выберите или запишите образец.",
+    language: "Язык",
+    voiceRecording: "Идёт запись",
     callMetricsEmpty: "Ожидаем первую реплику",
     callMetricsOffline: "Связь с дашбордом потеряна",
-
     repliedAfter: "ответил через",
     callMetricListening: "Слушает",
     callMetricStt: "Распознаёт", callMetricLlm: "Формирует ответ", callMetricTts: "Синтезирует",
@@ -175,14 +160,8 @@ const messages = {
     supervisionTitle: "Управление звонками", supervisionRefresh: "Обновить", supervisionEmpty: "Активных звонков нет.", supervisionLive: "в эфире", supervisionPaused: "пауза", supervisionTurns: "ходов", supervisionPause: "Пауза", supervisionResume: "Продолжить", supervisionStop: "Стоп",
     supervisionScenario: "Сценарий звонка (preflight)", supervisionLatest: "Последний подтверждённый", supervisionApply: "Применить", supervisionNoSnapshots: "Нет подтверждённых preflight", supervisionCurrent: "Текущий", supervisionStale: "устарел", supervisionExplicit: "выбран",
     telnyxProvision: "Настроить SIP из Telnyx", telnyxPlanTitle: "Предлагаемые изменения", telnyxApply: "Применить", telnyxBlockers: "Не хватает:",
-    voiceActivateNeedsVerified: "Сначала добавьте и успешно проверьте образец.",
-    verified_reference_required: "Нужен проверенный образец голоса.", consent_required: "Нужно подтвердить право использовать голос.",
-    reference_transcript_required: "Укажите текст образца для проверки.", invalid_audio: "Не удалось прочитать аудио.",
-    unsupported_audio_format: "Поддерживается только WAV/WebM PCM.", voice_profile_not_found: "Профиль голоса не найден.",
-    voice_reference_not_found: "Образец не найден.",
-    voiceIssue_too_short: "слишком короткий", voiceIssue_too_long: "слишком длинный", voiceIssue_clipping: "перегрузка",
-    voiceIssue_too_quiet: "слишком тихо", voiceIssue_mostly_silence: "почти тишина",
-    voiceMatch: "совпадение с прочитанным текстом", voiceFailReason: "Причина", voiceFailUnknown: "речь не распознана", voiceRecognized: "Распознано",
+    invalid_audio: "Не удалось прочитать аудио.",
+    unsupported_audio_format: "Поддерживается только WAV/WebM PCM.",
     loopbackTitle: "Проверка голоса файлом", loopbackHelp: "Загрузите WAV с фразой: она пройдёт распознавание, модель и голос, как в звонке. Запросы платные.",
     loopbackRun: "Проверить файл", loopbackRecord: "Записать и запустить", loopbackTranscript: "Распознано", loopbackReply: "Ответ", loopbackLatency: "Всего",
     stt_not_active: "Сначала активируйте STT-профиль.", llm_not_active: "Сначала активируйте LLM-профиль.", tts_not_active: "Сначала активируйте TTS-профиль.", stt_failed: "Ошибка STT.", llm_failed: "Ошибка LLM.", tts_failed: "Ошибка TTS.",
@@ -330,33 +309,18 @@ const messages = {
     verificationSelectHelp:"Select values for read-back and confirmation by the other party. This grants no disclosure permission and creates no verification evidence; evidence comes from the conversation log.",
     draftSession:"Session expired. Your draft remains in this tab. Sign in to the same account in another tab and retry saving.", accountChanged:"Another account is signed in. Draft was not submitted. Sign in to the original account and retry saving.",
     models: "Models", status: "Status",
-
-
-
-
-   
     voiceHealth_ok: "Working", voiceHealth_not_configured: "Not configured", voiceHealth_unsupported_source: "Unsupported source", voiceHealth_dns: "DNS failure", voiceHealth_connect: "Connection failed", voiceHealth_tls: "TLS failure", voiceHealth_auth: "Authentication failed", voiceHealth_protocol: "Protocol failure", voiceHealth_model: "Model unavailable", voiceHealth_capability: "Capability missing", voiceHealth_timeout: "Timed out",
-
     modelsTitle: "Models", modelsHelp: "A call needs speech recognition, dialogue and speech synthesis. A model turns on after a successful check; a saved key is never shown again.",
     modelNotConfigured: "Not configured", modelEdit: "Edit",
-
     tokenLabel: "API token (write-only)", tokenConfigured: "Token saved", tokenNotConfigured: "No token",
     saveProfile: "Save", voiceProfileSaved: "Profile saved and not tested.",
     base_url_required: "Enter a Base URL.", invalid_base_url: "Enter a valid Base URL.", local_endpoint_must_be_loopback_http: "A local endpoint must be loopback http.", secret_header_not_allowed: "Secret headers are not allowed — use the token field.", invalid_header_value: "Invalid header value.", credential_required_for_external_endpoint: "An external endpoint requires an API token.", profile_not_configured: "Configure the profile first.", profile_not_tested: "Test the profile successfully first.",
-    voicesTitle: "Voices", voicesHelp: "Voice profiles: create a profile, add a sample (file or recording), verify recognition and activate. Source recordings and derived data stay local.",
-    voiceName: "Name", voiceConsent: "I confirm the right to use this voice", voiceCreate: "Create profile",
-    voiceAddReference: "Add sample", voiceRecord: "Record", voiceStopRecording: "Stop recording", voiceVerify: "Verify", voicePlay: "Play", voiceActivate: "Activate", voiceDelete: "Delete",
-    voiceActive: "Active", voiceInactive: "Inactive", voiceNoReferences: "No samples", voiceQualityIssues: "Issues: ",
-    voiceReferenceStatus_draft: "Draft", voiceReferenceStatus_verified: "Verified", voiceReferenceStatus_failed: "Failed",
-    voiceNameRequired: "Enter a profile name.", voiceReferenceRequired: "Choose or record a sample.",
-    language: "Language", voiceCreateTitle: "New voice profile", voiceLocale: "Language", voiceFile: "WAV/WebM file", voiceTranscript: "Sample transcript",
-    voiceTranscriptHint: "What did you read?", voiceRecordHint: "Press Record and read aloud for 1–30 seconds. For example: “Hello, this is a test message for checking my voice.” Provide the transcript you read so it can be verified.",
-    voiceRecording: "Recording", voiceFakeSttWarning: "A test STT (stub) is active: sample verification compares the recording against a dummy text and always fails. Configure a real STT under Models.",
-    voicePromptLanguage: "Recording language",
-    voiceStepRecord: "Recording", voiceStepSamples: "Samples", voiceStepActivate: "Activation", voiceUpload: "or upload a file",
+    voiceRecord: "Record", voiceStopRecording: "Stop recording",
+    voiceReferenceRequired: "Choose or record a sample.",
+    language: "Language",
+    voiceRecording: "Recording",
     callMetricsEmpty: "Waiting for the first reply",
     callMetricsOffline: "Dashboard connection lost",
-
     repliedAfter: "replied after",
     callMetricListening: "Listening",
     callMetricStt: "Transcribing", callMetricLlm: "Generating a reply", callMetricTts: "Synthesizing",
@@ -370,14 +334,8 @@ const messages = {
     supervisionTitle: "Call supervision", supervisionRefresh: "Refresh", supervisionEmpty: "No active calls.", supervisionLive: "live", supervisionPaused: "paused", supervisionTurns: "turns", supervisionPause: "Pause", supervisionResume: "Resume", supervisionStop: "Stop",
     supervisionScenario: "Call scenario (preflight)", supervisionLatest: "Latest confirmed", supervisionApply: "Apply", supervisionNoSnapshots: "No confirmed preflight", supervisionCurrent: "Current", supervisionStale: "stale", supervisionExplicit: "selected",
     telnyxProvision: "Set up SIP from Telnyx", telnyxPlanTitle: "Proposed changes", telnyxApply: "Apply", telnyxBlockers: "Missing:",
-    voiceActivateNeedsVerified: "Add and verify a sample first.",
-    verified_reference_required: "A verified voice sample is required.", consent_required: "Consent is required.",
-    reference_transcript_required: "Provide the sample transcript for verification.", invalid_audio: "Could not read the audio.",
-    unsupported_audio_format: "Only WAV/WebM PCM is supported.", voice_profile_not_found: "Voice profile not found.",
-    voice_reference_not_found: "Voice sample not found.",
-    voiceIssue_too_short: "too short", voiceIssue_too_long: "too long", voiceIssue_clipping: "clipping",
-    voiceIssue_too_quiet: "too quiet", voiceIssue_mostly_silence: "mostly silence",
-    voiceMatch: "match with the read text", voiceFailReason: "Reason", voiceFailUnknown: "speech was not recognized", voiceRecognized: "Recognized",
+    invalid_audio: "Could not read the audio.",
+    unsupported_audio_format: "Only WAV/WebM PCM is supported.",
     loopbackTitle: "Voice check with a file", loopbackHelp: "Upload a WAV phrase: it goes through recognition, the model and the voice as in a call. The requests are paid.",
     loopbackRun: "Check the file", loopbackRecord: "Record and run", loopbackTranscript: "Transcript", loopbackReply: "Reply", loopbackLatency: "Total",
     stt_not_active: "Activate an STT profile first.", llm_not_active: "Activate an LLM profile first.", tts_not_active: "Activate a TTS profile first.", stt_failed: "STT failed.", llm_failed: "LLM failed.", tts_failed: "TTS failed.",
@@ -464,7 +422,7 @@ async function refreshSession() {
 const ROUTE_FOR_VIEW = {
   "task-list": "tasks", editor: "tasks", "preflight-panel": "tasks", "call-panel": "tasks",
   "result-panel": "tasks", "history-panel": "history", "record-panel": "history", "library-panel": "library",
-  "models-panel": "models", "status-panel": "status", "voices-panel": "voices", "telephony-panel": "telephony",
+  "models-panel": "models", "status-panel": "status", "telephony-panel": "telephony",
 };
 
 function setActiveRoute(view) {
@@ -478,7 +436,7 @@ function setActiveRoute(view) {
 // The address keeps the current screen so a page refresh reopens it (see restoreRoute).
 const HASH_FOR_VIEW = {
   "task-list": "tasks", "result-panel": "tasks", "history-panel": "history", "models-panel": "models",
-  "status-panel": "status", "telephony-panel": "telephony", "voices-panel": "voices",
+  "status-panel": "status", "telephony-panel": "telephony",
 };
 function routeHash(view) {
   if (view === "library-panel") return null;
@@ -511,7 +469,6 @@ async function restoreRoute(hash) {
   if (name === "models") { await loadModels(); return true; }
   if (name === "status") { await loadStatus(); return true; }
   if (name === "telephony") { await loadTelephony(); return true; }
-  if (name === "voices") { await loadVoices(); return true; }
   return Boolean(await window.Workspace?.route(name));
 }
 
@@ -525,7 +482,7 @@ function show(view) {
   window.Calls?.leave();
   setActiveRoute(view);
   window.Workspace?.view(view, from);
-  for (const id of ["task-list", "editor", "preflight-panel", "call-panel", "result-panel", "history-panel", "library-panel", "models-panel", "status-panel", "telephony-panel", "voices-panel"]) $(id).hidden = id !== view;
+  for (const id of ["task-list", "editor", "preflight-panel", "call-panel", "result-panel", "history-panel", "library-panel", "models-panel", "status-panel", "telephony-panel"]) $(id).hidden = id !== view;
   $("active-strip").hidden = !activeId || view === "call-panel";
   rememberRoute(view);
 }
@@ -632,13 +589,12 @@ async function loadTasks() {
 }
 
 const READINESS_ROUTE = {
-  stt: "models", llm: "models", tts: "models", dialogue: "models", voice: "voices",
+  stt: "models", llm: "models", tts: "models", dialogue: "models", voice: "models",
   telephony: "telephony", exception_templates: "tasks", privacy_defaults: "tasks",
 };
 
 async function openRoute(route) {
   if (route === "models") await loadModels();
-  else if (route === "voices") await loadVoices();
   else if (route === "status") await loadStatus();
   else if (route === "telephony") await loadTelephony();
   else if (route === "tasks") await openFirstScenario();
@@ -2048,15 +2004,6 @@ async function encodeWavBase64(blob) {
 }
 
 let voiceRecorder = null, voiceChunks = [];
-const VOICE_PROMPTS = [
-  { code: "ru", label: "Русский", text: "Жёлтый цыплёнок щиплет сочную черёмуху у широкой реки. Мягкий пушистый котёнок звонко мяукает, а шесть смелых ежей бегут по узкой тропинке. Ясный сокол кружит над полем и зорко смотрит вниз." },
-  { code: "en", label: "English", text: "The quick brown fox jumps over the lazy dog. She sells seashells by the seashore. How vexingly quick daft zebras jump! Six thick thistle sticks thrill three thrilled thieves." },
-  { code: "de", label: "Deutsch", text: "Fischers Fritz fischt frische Fische, frische Fische fischt Fischers Fritz. Zwölf Boxkämpfer jagen Viktor quer über den großen Sylter Deich. Weiße Riesen reisen leise." },
-  { code: "es", label: "Español", text: "El perro de San Roque no tiene rabo porque Ramón Ramírez se lo ha cortado. Tres tristes tigres tragaban trigo en un trigal. El cielo está enladrillado, ¿quién lo desenladrillará?" },
-  { code: "fr", label: "Français", text: "Portez ce vieux whisky au juge blond qui fume. Les chaussettes de l'archiduchesse sont-elles sèches, archisèches ? Un chasseur sachant chasser doit savoir chasser sans son chien." },
-  { code: "it", label: "Italiano", text: "Trentatré trentini entrarono a Trento, tutti e trentatré trotterellando. Sopra la panca la capra campa, sotto la panca la capra crepa. Apelle figlio di Apollo fece una palla di pelle di pollo." },
-];
-
 async function toggleRecording(button, done) {
   if (voiceRecorder) { voiceRecorder.stop(); return; }
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -2107,181 +2054,6 @@ function startVoiceMeter(button, stream) {
   } catch { /* A level meter is optional; recording still works without it. */ }
   return () => { clearInterval(tick); if (frame) cancelAnimationFrame(frame); if (context) context.close(); meter.remove(); };
 }
-
-function playIcon() {
-  const namespace = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(namespace, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS(namespace, "path");
-  path.setAttribute("d", "M8 5v14l11-7z"); svg.append(path);
-  return svg;
-}
-
-function voiceReferenceRow(profile, reference) {
-  const row = document.createElement("div"); row.className = "reference";
-  const info = document.createElement("div"); info.className = "reference-info";
-  const label = document.createElement("p");
-  label.textContent = `${reference.locale} · ${t("voiceReferenceStatus_" + reference.status)} · ${reference.duration_ms} ms`;
-  info.append(label);
-  const issues = (reference.quality?.issues || []).map(code => t("voiceIssue_" + code)).join(", ");
-  if (reference.status === "failed") {
-    const reason = document.createElement("p"); reason.className = "voice-fail";
-    const bits = [];
-    if (issues) bits.push(`${t("voiceQualityIssues")} ${issues}`);
-    if (typeof reference.match_ratio === "number") bits.push(`${t("voiceMatch")} ${Math.round(reference.match_ratio * 100)}%`);
-    reason.textContent = `${t("voiceFailReason")}: ${bits.join(" · ") || t("voiceFailUnknown")}`;
-    if (reference.recognized) reason.textContent += `. ${t("voiceRecognized")}: «${reference.recognized}»`;
-    info.append(reason);
-  }
-  const actions = document.createElement("div"); actions.className = "actions";
-  const play = document.createElement("button"); play.className = "btn-icon"; play.title = t("voicePlay"); play.setAttribute("aria-label", t("voicePlay")); play.append(playIcon());
-  const verify = document.createElement("button"); verify.className = "btn-compact"; verify.textContent = t("voiceVerify");
-  const remove = document.createElement("button"); remove.className = "btn-compact danger"; remove.textContent = t("voiceDelete");
-  actions.append(play, verify, remove); row.append(info, actions);
-  play.onclick = () => {
-    row.querySelectorAll("audio").forEach(node => node.remove());
-    const audio = document.createElement("audio"); audio.controls = true; audio.autoplay = true;
-    audio.src = `/api/voice/voices/${profile.id}/references/${reference.id}/audio`;
-    row.append(audio);
-  };
-  verify.onclick = () => run(async () => {
-    await api(`/api/voice/voices/${profile.id}/references/${reference.id}/verify`, {});
-    await loadVoices();
-  }, verify);
-  remove.onclick = () => run(async () => {
-    await api(`/api/voice/voices/${profile.id}/references/${reference.id}`, null, "DELETE");
-    await loadVoices();
-  }, remove);
-  return row;
-}
-
-function voiceStep(number, titleKey) {
-  const section = document.createElement("section"); section.className = "voice-step";
-  const title = document.createElement("h4"); title.textContent = `${number} · ${t(titleKey)}`;
-  section.append(title);
-  return section;
-}
-
-function voiceProfileBlock(profile) {
-  const card = document.createElement("div"); card.className = "card voice-card";
-  const heading = document.createElement("h3");
-  const name = document.createElement("span"); name.textContent = profile.display_name;
-  const badge = document.createElement("span");
-  badge.className = "badge " + (profile.active ? "ok" : "");
-  badge.textContent = t(profile.active ? "voiceActive" : "voiceInactive");
-  heading.append(name, badge); card.append(heading);
-
-  const locale = document.createElement("input"); locale.hidden = true;
-  const transcript = document.createElement("input"); transcript.hidden = true;
-
-  // Step 1 — choose a language, read the prepared text, record.
-  const step1 = voiceStep("1", "voiceStepRecord");
-  const promptLabel = document.createElement("label");
-  const promptSpan = document.createElement("span"); promptSpan.textContent = t("voicePromptLanguage");
-  const promptSelect = document.createElement("select");
-  for (const prompt of VOICE_PROMPTS) {
-    const option = document.createElement("option"); option.value = prompt.code; option.textContent = prompt.label; promptSelect.append(option);
-  }
-  promptLabel.append(promptSpan, promptSelect);
-  const promptText = document.createElement("blockquote"); promptText.className = "voice-prompt-text";
-  const setPrompt = () => {
-    const prompt = VOICE_PROMPTS.find(item => item.code === promptSelect.value) || VOICE_PROMPTS[0];
-    promptText.textContent = prompt.text;
-    locale.value = prompt.code;
-    transcript.value = prompt.text;
-  };
-  promptSelect.onchange = setPrompt;
-  const hint = document.createElement("p"); hint.className = "voice-hint"; hint.textContent = t("voiceRecordHint");
-  const recordButton = document.createElement("button"); recordButton.className = "primary"; recordButton.textContent = t("voiceRecord");
-  const fileLabel = document.createElement("label"); fileLabel.className = "voice-upload";
-  const fileSpan = document.createElement("span"); fileSpan.textContent = t("voiceUpload");
-  const file = document.createElement("input"); file.type = "file"; file.accept = "audio/wav,audio/webm";
-  fileLabel.append(fileSpan, file);
-  const addButton = document.createElement("button"); addButton.textContent = t("voiceAddReference");
-  const recordRow = document.createElement("div"); recordRow.className = "actions";
-  recordRow.append(recordButton, fileLabel, addButton);
-  const preview = document.createElement("div");
-  step1.append(promptLabel, promptText, hint, recordRow, preview);
-  card.append(step1);
-  setPrompt();
-
-  const showPreview = blob => {
-    preview.replaceChildren();
-    const audio = document.createElement("audio"); audio.controls = true;
-    if (typeof URL !== "undefined" && URL.createObjectURL) audio.src = URL.createObjectURL(blob);
-    preview.append(audio);
-  };
-  const submit = async data => {
-    await api(`/api/voice/voices/${profile.id}/references`, {
-      locale: locale.value || "ru", format: "wav", audio_base64: data, transcript: transcript.value || null,
-    });
-    await loadVoices();
-  };
-  addButton.onclick = () => run(async () => {
-    const chosen = file.files && file.files[0];
-    if (!chosen) { note("voiceReferenceRequired"); return; }
-    showPreview(chosen);
-    await submit(await readAudioBase64(chosen));
-  }, addButton);
-  recordButton.onclick = () => toggleRecording(recordButton, (data, blob) => {
-    showPreview(blob);
-    run(() => submit(data), recordButton);
-  });
-
-  // Step 2 — recorded samples.
-  const step2 = voiceStep("2", "voiceStepSamples");
-  if (!(profile.references || []).length) {
-    const empty = document.createElement("p"); empty.className = "muted"; empty.textContent = t("voiceNoReferences");
-    step2.append(empty);
-  } else {
-    for (const reference of profile.references) step2.append(voiceReferenceRow(profile, reference));
-  }
-  card.append(step2);
-
-  // Step 3 — activation.
-  const step3 = voiceStep("3", "voiceStepActivate");
-  const verified = (profile.references || []).some(reference => reference.status === "verified");
-  const activate = document.createElement("button"); activate.className = "primary"; activate.textContent = t("voiceActivate");
-  activate.disabled = !verified;
-  if (!verified) activate.title = t("voiceActivateNeedsVerified");
-  const removeProfile = document.createElement("button"); removeProfile.className = "btn-compact danger"; removeProfile.textContent = t("voiceDelete");
-  const profileActions = document.createElement("div"); profileActions.className = "actions profile-actions";
-  profileActions.append(activate, removeProfile); step3.append(profileActions);
-  if (!verified) { const need = document.createElement("p"); need.className = "muted"; need.textContent = t("voiceActivateNeedsVerified"); step3.append(need); }
-  card.append(step3);
-  activate.onclick = () => run(async () => {
-    await api(`/api/voice/voices/${profile.id}/activate`, {});
-    await loadVoices();
-  }, activate);
-  removeProfile.onclick = () => run(async () => {
-    await api(`/api/voice/voices/${profile.id}`, null, "DELETE");
-    await loadVoices();
-  }, removeProfile);
-  return card;
-}
-
-async function loadVoices() {
-  const [profiles, components] = await Promise.all([
-    api("/api/voice/voices"),
-    api("/api/voice/profiles").catch(() => []),
-  ]);
-  const parent = $("voices-list"); parent.replaceChildren();
-  const stt = (components || []).find(item => item.component === "stt" && item.active);
-  if (stt && stt.placeholder) {
-    const warning = document.createElement("p"); warning.className = "voice-warning"; warning.textContent = t("voiceFakeSttWarning");
-    parent.append(warning);
-  }
-  for (const profile of profiles) parent.append(voiceProfileBlock(profile));
-  show("voices-panel");
-}
-
-$("voice-create").onclick = () => run(async () => {
-  const name = $("voice-name").value.trim();
-  if (!name) { note("voiceNameRequired"); return; }
-  await api("/api/voice/voices", { display_name: name, consent_confirmed: $("voice-consent").checked });
-  $("voice-name").value = ""; $("voice-consent").checked = false;
-  await loadVoices();
-}, $("voice-create"));
 
 document.querySelectorAll("[data-language]").forEach(button => button.addEventListener("click", () => {
   language = button.dataset.language; localStorage.setItem("aidovox_ui_language", language); $("language-menu").open = false; translate();
@@ -2341,7 +2113,6 @@ document.querySelectorAll("[data-route]").forEach(button => button.addEventListe
   else if (button.dataset.route === "models") await loadModels();
   else if (button.dataset.route === "status") await loadStatus();
   else if (button.dataset.route === "telephony") await loadTelephony();
-  else if (button.dataset.route === "voices") await loadVoices();
   else await loadHistory();
 }, button)));
 $("auth-form").addEventListener("submit", event => { event.preventDefault(); run(async () => {

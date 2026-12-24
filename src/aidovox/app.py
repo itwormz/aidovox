@@ -38,7 +38,6 @@ from .voice.balances import BalanceService
 from .voice.bridge import BrowserBridge
 from .voice.contracts import VoiceError
 from .voice.loopback import VoiceLoopback
-from .voice.profiles import VoiceProfileService
 from .voice.service import VoiceService
 from .voice.turn_log import recent_turns, save_issues, save_turns
 from .web.agent import build_agent_admin_router, build_agent_router
@@ -101,7 +100,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.voice = VoiceService(
             database, resolved_settings.secret_dir, bridge=app.state.bridge
         )
-        app.state.voice_profiles = VoiceProfileService(database, resolved_settings.artifact_dir)
         app.state.voice_loopback = VoiceLoopback(
             app.state.voice,
             system_prompt=lambda account_id: load_prompts(database, account_id).loopback,
@@ -114,9 +112,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         if managed_dir := os.environ.get("AIDOVOX_ASTERISK_CONFIG_DIR"):
             app.state.telephony.configure_managed_asterisk(Path(managed_dir))
-        app.state.readiness = ReadinessService(
-            app.state.voice, app.state.voice_profiles, app.state.telephony
-        )
+        app.state.readiness = ReadinessService(app.state.voice, app.state.telephony)
         app.state.balances = BalanceService(
             database,
             resolved_settings.secret_dir,

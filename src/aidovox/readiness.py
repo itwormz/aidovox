@@ -5,7 +5,6 @@ from typing import Literal
 from .tasks.schema import StrictModel
 from .telephony.service import TelephonyService
 from .voice.contracts import Component
-from .voice.profiles import VoiceProfileService
 from .voice.service import VoiceService
 
 ReadinessName = Literal[
@@ -40,11 +39,9 @@ class ReadinessService:
     def __init__(
         self,
         voice: VoiceService,
-        voice_profiles: VoiceProfileService,
         telephony: TelephonyService | None = None,
     ):
         self.voice = voice
-        self.voice_profiles = voice_profiles
         self.telephony = telephony
 
     async def report(self, account_id: str) -> ReadinessReport:
@@ -62,7 +59,7 @@ class ReadinessService:
             and synthesis.adapter == "openai_compatible"
             and bool((synthesis.voice or "").strip())
         )
-        voice = "ready" if named_voice or self.voice_profiles.has_active(account_id) else "missing"
+        voice = "ready" if named_voice else "missing"
         telephony = await self._telephony(account_id)
         components = [
             ReadinessComponent(component="core", state="ready"),

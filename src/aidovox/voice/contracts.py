@@ -130,43 +130,6 @@ class StatusReport(StrictModel):
     generated_at: float
 
 
-ReferenceStatus = Literal["draft", "verified", "failed"]
-
-
-class VoiceProfileCreate(StrictModel):
-    display_name: str = Field(min_length=1, max_length=128)
-    consent_confirmed: bool
-
-
-class VoiceReferenceWrite(StrictModel):
-    locale: str = Field(min_length=2, max_length=16)
-    format: Literal["wav"] = "wav"
-    audio_base64: str = Field(min_length=1)
-    transcript: str | None = Field(default=None, max_length=2000)
-
-
-class VoiceReferenceView(StrictModel):
-    id: str
-    locale: str
-    transcript: str | None = None
-    recognized: str | None = None
-    match_ratio: float | None = None
-    duration_ms: int
-    quality: dict[str, object]
-    status: ReferenceStatus
-    created_at: str
-
-
-class VoiceProfileView(StrictModel):
-    id: str
-    display_name: str
-    consent_confirmed: bool
-    active: bool
-    references: list[VoiceReferenceView] = Field(default_factory=list)
-    created_at: str
-    updated_at: str
-
-
 class LoopbackRequest(StrictModel):
     audio_base64: str = Field(min_length=1)
     format: Literal["wav"] = "wav"

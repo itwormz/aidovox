@@ -235,7 +235,6 @@ window.Workspace = (() => {
       "telephony-supervision",
       "telephony-integrations",
       "models-components",
-      "voices-list",
       "diagnostics-call",
       "diagnostics-tiles",
       "live-monitor",
@@ -276,7 +275,6 @@ window.Workspace = (() => {
     const settings = [
       "setup-panel",
       "models-panel",
-      "voices-panel",
       "telephony-panel",
       "assistant-panel",
       "agents-panel",
