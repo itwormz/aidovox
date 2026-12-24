@@ -631,6 +631,11 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
             ON voice_latency_samples(account_id, component, metric, created_at);
         """,
     ),
+    (
+        28,
+        # The user's order of sections; equal positions keep the order of creation.
+        "ALTER TABLE data_groups ADD COLUMN position INTEGER NOT NULL DEFAULT 0;",
+    ),
 )
 
 

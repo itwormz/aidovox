@@ -13,6 +13,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
   server with the `/v1/systemone` API work. Without it, or when it fails or is unsure, the
   dialogue model decides as before.
 - The call page lists the success criteria that were met, missed or left unclear.
+- Sections in **People and data** can be dragged or moved with the arrow keys.
 - `compose.yaml` lets the app reach a model server on the same computer through
   `host.docker.internal` and gives a call that ends during a stop time to be saved.
 
