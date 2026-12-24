@@ -1374,6 +1374,40 @@ def test_server_keeps_listening_while_a_reply_is_prepared():
     assert noticed.is_set()
 
 
+def test_a_goal_check_that_hangs_is_reported_and_the_call_is_saved(monkeypatch):
+    monkeypatch.setattr("aidovox.telephony.runtime.REPORT_SECONDS", 0.05)
+    release, saved = threading.Event(), []
+
+    def judge(outcome: str):
+        release.wait(3)
+        return outcome, []
+
+    runtime = make_runtime(judge=judge)
+    runtime.turns.append({"role": "user", "text": "Hello", "turn": 1})
+
+    async def scenario() -> None:
+        done = asyncio.Event()
+
+        def finish(_turns, summary) -> None:
+            saved.append(summary)
+            done.set()
+
+        runtime.on_finish = finish
+        server = AudioSocketServer("127.0.0.1", 0, lambda _session: runtime)
+        await server.start()
+        port = server.sockets[0].getsockname()[1]
+        _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(encode_frame(TYPE_UUID, bytes(16)) + encode_frame(TYPE_TERMINATE))
+        await writer.drain()
+        await asyncio.wait_for(done.wait(), 3)
+        release.set()
+        writer.close()
+        await server.stop()
+
+    asyncio.run(scenario())
+    assert saved[0]["goal_check"] == "failed" and "criteria" not in saved[0]
+
+
 def make_streaming_call(pieces, guard=None, reply_samples=9600):
     """A voice call whose model writes its reply piece by piece."""
     voice = FakeVoice()

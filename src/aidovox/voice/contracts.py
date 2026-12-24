@@ -6,7 +6,8 @@ from pydantic import Field
 
 from ..tasks.schema import StrictModel
 
-Component = Literal["stt", "llm", "tts"]
+# "decision" is optional: it answers yes/no questions about a finished call.
+Component = Literal["stt", "llm", "tts", "decision"]
 SourceKind = Literal["local_worker", "local_endpoint", "external_endpoint"]
 ProfileState = Literal["missing", "saved_untested", "testing", "tested", "failed", "active"]
 HealthCode = Literal[
@@ -28,6 +29,7 @@ MetricName = Literal[
     "llm_total",
     "tts_first_audio",
     "tts_total",
+    "decision_total",
     "turn",
 ]
 StatusContext = Literal["synthetic_test", "current_call", "recent_5m", "recent_1h"]

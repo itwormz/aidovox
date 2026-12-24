@@ -192,6 +192,7 @@ const messages = {
     readinessState_ready: "готово", readinessState_missing: "не настроено", readinessState_active: "активно", readinessState_needs_choice: "нужен выбор", readinessState_saved_untested: "сохранено, не проверено", readinessState_tested: "проверено", readinessState_failed: "ошибка",
     readinessState_placeholder: "заглушка", readinessState_unregistered: "не зарегистрирован", readinessState_unreachable: "недоступен", readinessState_unknown: "неизвестно", readinessState_configured: "настроено",
     modelPlaceholder: "заглушка — не считается настроенной",
+    remote_decision_data_boundary: "После звонка цель и текст разговора получает внешняя decision-модель.",
     remote_llm_data_boundary: "Модель работает на внешнем сервисе: он получает слова собеседника без сокрытия личных данных.",
   },
   en: {
@@ -386,6 +387,7 @@ const messages = {
     readinessState_ready: "ready", readinessState_missing: "not configured", readinessState_active: "active", readinessState_needs_choice: "needs choice", readinessState_saved_untested: "saved, not tested", readinessState_tested: "tested", readinessState_failed: "failed",
     readinessState_placeholder: "placeholder", readinessState_unregistered: "not registered", readinessState_unreachable: "unreachable", readinessState_unknown: "unknown", readinessState_configured: "configured",
     modelPlaceholder: "placeholder — not counted as configured",
+    remote_decision_data_boundary: "After a call an external decision model receives the goal and the conversation.",
     remote_llm_data_boundary: "The model runs on an external service: it receives the other side's words with personal data included.",
   }
 };
@@ -2051,7 +2053,8 @@ $("telephony-add").onclick = () => { integrationAdd = "choose"; openIntegration 
 async function loadModels() {
   const profiles = await api("/api/voice/profiles");
   const parent = $("models-components"); parent.replaceChildren();
-  for (const profile of profiles) parent.append(voiceProfileCard(profile));
+  for (const profile of profiles)
+    parent.append(profile.component === "decision" ? window.Decision.card(profile) : voiceProfileCard(profile));
   show("models-panel");
 }
 

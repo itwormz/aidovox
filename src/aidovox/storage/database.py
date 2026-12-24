@@ -576,6 +576,61 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         ALTER TABLE artifacts ADD COLUMN revision_id TEXT;
         """,
     ),
+    (
+        27,
+        # SQLite cannot change a CHECK: the tables are copied to allow "decision".
+        """
+        CREATE TABLE voice_component_profiles_new (
+            account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            component TEXT NOT NULL CHECK (component IN ('stt', 'llm', 'tts', 'decision')),
+            source_kind TEXT NOT NULL
+                CHECK (source_kind IN ('local_worker', 'local_endpoint', 'external_endpoint')),
+            adapter TEXT NOT NULL,
+            model_id TEXT NOT NULL,
+            base_url TEXT,
+            timeout_seconds INTEGER NOT NULL,
+            headers TEXT NOT NULL DEFAULT '{}',
+            credential_ref TEXT,
+            credential_hint TEXT,
+            state TEXT NOT NULL DEFAULT 'saved_untested',
+            active INTEGER NOT NULL DEFAULT 0,
+            capability TEXT,
+            health TEXT,
+            latency TEXT,
+            tested_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            voice TEXT,
+            PRIMARY KEY (account_id, component)
+        );
+        INSERT INTO voice_component_profiles_new
+            (account_id, component, source_kind, adapter, model_id, base_url, timeout_seconds,
+            headers, credential_ref, credential_hint, state, active, capability, health,
+            latency, tested_at, created_at, updated_at, voice)
+            SELECT account_id, component, source_kind, adapter, model_id, base_url, timeout_seconds,
+            headers, credential_ref, credential_hint, state, active, capability, health,
+            latency, tested_at, created_at, updated_at, voice
+            FROM voice_component_profiles;
+        DROP TABLE voice_component_profiles;
+        ALTER TABLE voice_component_profiles_new RENAME TO voice_component_profiles;
+        CREATE TABLE voice_latency_samples_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            component TEXT NOT NULL CHECK (component IN ('stt', 'llm', 'tts', 'decision')),
+            metric TEXT NOT NULL,
+            value_ms REAL NOT NULL,
+            created_at REAL NOT NULL
+        );
+        INSERT INTO voice_latency_samples_new
+            (id, account_id, component, metric, value_ms, created_at)
+            SELECT id, account_id, component, metric, value_ms, created_at
+            FROM voice_latency_samples;
+        DROP TABLE voice_latency_samples;
+        ALTER TABLE voice_latency_samples_new RENAME TO voice_latency_samples;
+        CREATE INDEX voice_latency_samples_lookup
+            ON voice_latency_samples(account_id, component, metric, created_at);
+        """,
+    ),
 )
 
 

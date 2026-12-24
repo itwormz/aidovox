@@ -195,6 +195,13 @@ timeout of `60`. Enter the model ID and the OpenRouter key, then press
 OpenRouter. An ordinary OpenRouter key reports only its spending, so either enter your
 balance to count down from or add an optional management key.
 
+An optional **decision model** in the same place checks after a call whether its goal was
+met. Use Jev from TypeSafe or OpenRouter, a local model in Ollama, or any other server
+with the `/v1/systemone` API. An external service receives the goal and the conversation,
+with protected details removed. Without it the dialogue model decides. With Docker
+Compose, reach Ollama on the same computer at `http://host.docker.internal:11434/v1` and
+start it with `OLLAMA_HOST=0.0.0.0`; keep that port closed to other networks.
+
 [OpenRouter setup and checks](docs/integrations/openrouter.md)
 
 ## 📞 Calls

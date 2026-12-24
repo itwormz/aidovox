@@ -16,7 +16,10 @@ def test_setup_preserves_working_profiles_on_failed_probe(fresh):
     assert c.post(ROUTER, json={**MODEL, "confirm_paid_tests": False}).status_code == 422
     assert c.post(ROUTER, json=MODEL).json() == {"ok": True}
     profiles = c.get("/api/voice/profiles").json()
-    assert len(profiles) == 3 and all(p["active"] for p in profiles)
+    # The decision model is optional and stays off until the administrator adds it.
+    assert {p["component"] for p in profiles if p["active"]} == {"stt", "llm", "tts"}
+    off = c.post("/api/voice/profiles/decision/deactivate", json={})
+    assert off.status_code == 200 and not off.json()["active"]
     assert MODEL["token"] not in str(profiles)
     result = c.post(ROUTER, json={**MODEL, "stt": "different", "tts": "invalid"}).json()
     assert result == {"ok": False, "error": "model", "component": "tts"}

@@ -481,6 +481,7 @@ class CallRuntime:
         hold_alert_seconds: float = 0,
         remember: Callable[[str, str], None] | None = None,
         report: Callable[[], tuple[str, dict[str, object]]] | None = None,
+        judge: Callable[[str], tuple[str, list[dict[str, object]]]] | None = None,
         phrases: Callable[[str], str] | None = None,
         early_transcription: bool = False,
     ):
@@ -566,6 +567,10 @@ class CallRuntime:
         self.takeover = False
         self.remember = remember
         self._report = report
+        # Checks the success criteria once the call is over and settles the outcome.
+        self._judge = judge
+        self.criteria: list[dict[str, object]] = []
+        self.judge_failed = False
         self._operator_segmenter = SpeechSegmenter(rate=sample_rate)
         self._operator_carry = b""
         self._operator_notes: list[threading.Thread] = []
@@ -990,6 +995,20 @@ class CallRuntime:
         self.outcome = self.outcome or outcome
         self.result = {**result, **self.result}
 
+    def check_goal(self) -> None:
+        """Let the decision model check the success criteria. Blocking; after the report."""
+        if self._judge is None or not any(t["role"] == "user" and t["text"] for t in self.turns):
+            return
+        outcome = self.outcome
+        try:
+            judged, self.criteria = self._judge(outcome)
+        except Exception as error:  # noqa: BLE001 - the main model's outcome stands
+            logger.warning("Could not check the goal: %s", describe_failure(error))
+            self.judge_failed = True
+            return
+        if self.outcome == outcome:  # a late report may have brought another one meanwhile
+            self.outcome = judged
+
     def summary(self) -> dict[str, object]:
         """The call's outcome; a call that ends without one gets the runtime's reason."""
         reason = self.end_reason or "hangup"
@@ -1003,7 +1022,11 @@ class CallRuntime:
             or ("hung_up" if self.turns else "silent")
         )
         ended = self.clock() if self._ended is None else self._ended
+        checked: dict[str, object] = {"criteria": self.criteria} if self.criteria else {}
+        if self.judge_failed:
+            checked["goal_check"] = "failed"
         return {
+            **checked,
             "outcome": outcome,
             "end_reason": reason,
             "result": dict(self.result),
@@ -1824,6 +1847,10 @@ class AudioSocketServer:
             writer.close()  # hang up first: the report may take a few seconds
             with suppress(TimeoutError, asyncio.CancelledError):
                 await asyncio.wait_for(asyncio.to_thread(runtime.complete_report), REPORT_SECONDS)
+            try:
+                await asyncio.wait_for(asyncio.to_thread(runtime.check_goal), REPORT_SECONDS)
+            except (TimeoutError, asyncio.CancelledError):
+                runtime.judge_failed = True
             summary = runtime.summary()
             if self.registry is not None:
                 self.registry.drop(key, str(summary["outcome"]))

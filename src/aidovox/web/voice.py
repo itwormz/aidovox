@@ -140,6 +140,19 @@ def build_voice_router() -> APIRouter:
         request.app.state.tasks.invalidate_preflights(principal.account_id)
         return result.model_dump()
 
+    @router.post("/profiles/decision/deactivate")
+    async def deactivate_decision(
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+        auth: Annotated[AuthService, Depends(get_auth_service)],
+        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> dict:
+        """Only the decision model is optional; the others are replaced, not turned off."""
+        auth.require_csrf(principal, csrf_token)
+        return request.app.state.voice.deactivate_profile(
+            principal.account_id, "decision"
+        ).model_dump()
+
     @router.get("/voices")
     async def voices(
         request: Request, principal: Annotated[Principal, Depends(get_web_administrator)]
