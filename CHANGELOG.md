@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.7] - 2026-12-24
+
 ### Added
 
 - Models on the operator's own computer, such as Ollama or LM Studio, work with AidoVox on
@@ -290,7 +292,8 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.6...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.7...dev
+[0.0.7]: https://github.com/itwormz/aidovox/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/itwormz/aidovox/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/itwormz/aidovox/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/itwormz/aidovox/compare/v0.0.3...v0.0.4
