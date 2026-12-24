@@ -71,16 +71,20 @@ window.Models = (() => {
   const place = (services, address, tab) => services.findIndex(([, url, , through]) => url === address && Boolean(through) === Boolean(tab));
 
   function badge(profile) {
-    if (profile.state === "active") return [tr("Включена", "On"), "ok"];
     if (profile.placeholder) return [t("modelPlaceholder"), "warn"];
+    if (profile.state === "active") return [tr("Включена", "On"), "ok"];
     if (profile.state === "failed") return [tr("Ошибка", "Failed"), "bad"];
     if (["tested", "saved_untested"].includes(profile.state)) return [tr("Выключена", "Off"), ""];
     return profile.component === "decision" ? [tr("По желанию", "Optional"), ""] : [tr("Не подключена", "Not connected"), ""];
   }
 
+  // Synthetic models and those the app once ran itself have nothing to fill the form with.
+  const usable = profile => profile.placeholder || !profile.base_url ? {} : profile;
+
   function card(profile) {
     const kind = KINDS[profile.component], optional = profile.component === "decision";
-    const [first] = kind.services, saved = profile.placeholder ? {} : profile;
+    const [first] = kind.services;
+    let saved = usable(profile);
     const box = el("details", null, "card model-card decision-card");
     const head = el("summary", null, "model-head");
     const title = el("h3", kind.title());
@@ -93,17 +97,26 @@ window.Models = (() => {
     };
     mark(profile);
     head.append(state, title, el("p", kind.about(), "muted"));
-    const known = place(kind.services, saved.base_url || first[1], saved.via_browser);
-    const chosen = kind.services[known < 0 ? kind.services.length - 1 : known];
+    const current = () => {
+      const known = place(kind.services, saved.base_url || first[1], saved.via_browser);
+      return kind.services[known < 0 ? kind.services.length - 1 : known];
+    };
     const nameOf = ([name]) => typeof name === "function" ? name() : name;
-    if (saved.model_id) head.append(el("span", [saved.model_id, saved.voice, chosen[1] ? nameOf(chosen) : saved.base_url].filter(Boolean).join(" · "), "muted"));
-    head.append(el("span", saved.model_id ? t("modelEdit") : tr("Подключить", "Connect"), "model-open"));
+    const line = el("span", null, "muted"), open = el("span", null, "model-open");
+    const describe = () => {
+      const chosen = current();
+      line.hidden = !saved.model_id;
+      line.textContent = saved.model_id ? [saved.model_id, saved.voice, chosen[1] ? nameOf(chosen) : saved.base_url].filter(Boolean).join(" · ") : "";
+      open.textContent = saved.model_id ? t("modelEdit") : tr("Подключить", "Connect");
+    };
+    describe();
+    head.append(line, open);
 
     const body = el("div", null, "model-body");
     const field = (label, control) => {
-      const line = el("label");
-      line.append(el("span", label), control);
-      body.append(line);
+      const row = el("label");
+      row.append(el("span", label), control);
+      body.append(row);
       return control;
     };
     const service = el("select");
@@ -112,7 +125,7 @@ window.Models = (() => {
       option.value = String(index);
       service.append(option);
     }
-    service.value = String(kind.services.indexOf(chosen));
+    service.value = String(kind.services.indexOf(current()));
     field(tr("Сервис", "Service"), service);
     const address = field(tr("Адрес", "Address"), el("input"));
     const model = field(tr("Модель", "Model"), el("input"));
@@ -180,8 +193,8 @@ window.Models = (() => {
           "Any server with the OpenAI API works. The check sends one short request, which a cloud service may bill.",
         ), "muted"));
 
-    // Another screen may be open by the time the check ends.
-    const reload = async () => { if (box.isConnected && !$("models-panel").hidden) await loadModels(); };
+    // Only this card is redrawn: the others may hold a key that is being typed.
+    const redraw = next => box.replaceWith(card(next));
     const result = el("p");
     result.setAttribute("role", "status");
     // Saving and turning off never overlap, or a late save would turn the model on again.
@@ -189,12 +202,12 @@ window.Models = (() => {
       other.disabled = true;
       try { await action(); } finally { other.disabled = false; }
     }, button);
-    const on = el("button", profile.active ? tr("Сохранить", "Save") : tr("Проверить и включить", "Check and turn on"), "primary");
+    const on = el("button", saved.active ? tr("Сохранить", "Save") : tr("Проверить и включить", "Check and turn on"), "primary");
     on.onclick = () => alone(on, off, async () => {
       const url = address.value.trim(), path = "/api/voice/profiles/" + profile.component;
       const payload = {
         source_kind: loopback(url) ? "local_endpoint" : "external_endpoint",
-        adapter: optional ? "systemone" : "openai_compatible", model_id: model.value.trim(), base_url: url, via_browser: tab.checked && loopback(url), timeout_seconds: saved.timeout_seconds || (optional ? 10 : 60), headers: {},
+        adapter: optional ? "systemone" : "openai_compatible", model_id: model.value.trim(), base_url: url, via_browser: tab.checked && loopback(url), timeout_seconds: (origin(url) === origin(saved.base_url) && saved.timeout_seconds) || (optional ? 10 : 60), headers: {},
       };
       if (voice.value.trim()) payload.voice = voice.value.trim();
       if (token.value.trim()) payload.token = token.value.trim();
@@ -207,9 +220,11 @@ window.Models = (() => {
         on.textContent = tr("Проверить и включить", "Check and turn on");
       };
       try {
-        await api(path, payload, "PUT");
+        saved = usable(await api(path, payload, "PUT"));
         stored = true;
         token.value = "";
+        describe();
+        adapt();
         const { health } = await api(path + "/test", {});
         if (!health.ok) {
           stopped();
@@ -218,21 +233,19 @@ window.Models = (() => {
           result.textContent = (HINTS[code]?.() || t("voiceHealth_" + code)) + " " + tr("Модель выключена.", "The model is off.");
           return;
         }
-        await api(path + "/activate", {});
+        redraw(await api(path + "/activate", {}));
       } catch (error) {
         if (stored) stopped();
         result.textContent = "";
         throw error;
       }
-      await reload();
     });
     const actions = el("div", null, "actions");
     actions.append(on);
     const off = el("button", tr("Выключить", "Turn off"));
     off.hidden = !profile.active || !optional; // the others are replaced, not turned off
     off.onclick = () => alone(off, on, async () => {
-      await api("/api/voice/profiles/decision/deactivate", {});
-      await reload();
+      redraw(await api("/api/voice/profiles/decision/deactivate", {}));
     });
     actions.append(off);
     body.append(actions, result);

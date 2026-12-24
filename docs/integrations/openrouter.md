@@ -33,8 +33,8 @@ curl "https://openrouter.ai/api/v1/models?output_modalities=speech"
   `python scripts/openrouter/openrouter_provision_key.py --name aidovox --limit 5`
   (idempotent: удаляет одноимённый ключ и создаёт заново). Секрет сохраняется как
   `secret_dir/openrouter-inference-key` и не печатается.
-- В product UI ключ вводится в Models → LLM/STT/TTS profile → `external_endpoint` →
-  password-поле; после сохранения API возвращает только `credential_configured`.
+- В интерфейсе ключ вводится в «Настройки → Модели»: карточка модели, сервис
+  **OpenRouter**, поле **Ключ**; после сохранения API возвращает только `credential_configured`.
 - Ключ не выводится, не логируется, не попадает в export/diagnostics.
 - Base URL для профиля: `https://openrouter.ai/api/v1`.
 

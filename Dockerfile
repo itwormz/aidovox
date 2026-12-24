@@ -6,6 +6,7 @@ WORKDIR /app
 COPY --from=uv /uv /usr/local/bin/uv
 COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY src ./src
+COPY templates ./templates
 RUN UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev
 
 FROM python:3.13-slim AS runtime
@@ -20,7 +21,6 @@ RUN groupadd --system app && useradd --system --gid app --home-dir /app app
 WORKDIR /app
 
 COPY --from=build /app ./
-COPY templates ./templates
 
 RUN mkdir /data /asterisk-config && chown app:app /data /asterisk-config
 USER app

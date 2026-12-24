@@ -16,11 +16,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - All models are set up in the same short card: a service, a model, a key and one button
   that checks the model and turns it on.
-- The core image is about a third smaller: the build tools are no longer in it.
+- The core image is 160 MB instead of 225 MB: the build tools are no longer in it.
 - Speech recognition servers other than OpenRouter get the audio as a file upload, the
   format of the OpenAI API.
-- A model server on the same computer or in the local network needs no API key, and one without a list of models
-  passes the check.
+- A model server on the same computer or in the local network needs no API key, and one
+  without a list of models passes the check.
 - A stored key is dropped when a model moves to another server, so it never reaches one it
   does not belong to.
 

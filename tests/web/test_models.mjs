@@ -12,19 +12,26 @@ function element(tag) {
     replaceChildren(...items) { this.children = items; },
     prepend(...items) { this.children.unshift(...items); },
     setAttribute(name, value) { this.attributes[name] = value; },
+    replaceWith(item) { this.replacement = item; },
   };
 }
 const all = (root, tag) => [root, ...root.children.flatMap((item) => all(item, null))].filter((item) => !tag || item.tag === tag);
 
 function page(health = { ok: true }, names = []) {
-  const sent = [], reloads = [], panel = { hidden: false };
+  const sent = [];
   const context = vm.createContext({
-    document: { createElement: element }, language: "en", URL, window: { Bridge: { own: (address) => address.startsWith("http://127.0.0.1"), models: async () => names, help: () => "", offline: () => "" } }, $: () => panel, t: (key) => key,
-    run: (action) => action(), loadModels: async () => reloads.push(1),
-    api: async (path, body, method = "POST") => { sent.push([method, path, body]); return { health }; },
+    document: { createElement: element }, language: "en", URL, window: { Bridge: { own: (address) => address.startsWith("http://127.0.0.1"), models: async () => names, help: () => "", offline: () => "" } }, t: (key) => key,
+    run: (action) => action(),
+    api: async (path, body, method = "POST") => { 
+      sent.push([method, path, body]);
+      if (path.endsWith("/test")) return { health };
+      const component = path.split("/")[4], active = path.endsWith("/activate");
+      const last = sent.findLast(([verb]) => verb === "PUT")?.[2] || {};
+      return { ...last, component, active, state: active ? "active" : "saved_untested", credential_configured: Boolean(last.token) };
+    },
   });
   vm.runInContext(source, context);
-  return { ...context.window.Models, sent, reloads, panel };
+  return { ...context.window.Models, sent };
 }
 const empty = { component: "decision", state: "draft", active: false, model_id: "", base_url: null };
 
@@ -34,8 +41,8 @@ function form(card) {
 }
 
 test("a local model is saved, checked and turned on without a key", async () => {
-  const { card, sent, reloads } = page();
-  const { service, buttons } = form(card(empty));
+  const { card, sent } = page();
+  const { card: box, service, buttons } = form(card(empty));
   service.value = "3";
   service.onchange();
   assert.equal(buttons[1].hidden, true);
@@ -43,7 +50,7 @@ test("a local model is saved, checked and turned on without a key", async () => 
   assert.deepEqual(sent.map(([method, path]) => method + " " + path.split("/").pop()), ["PUT decision", "POST test", "POST activate"]);
   const { source_kind, base_url, model_id, token } = sent[0][2];
   assert.deepEqual([source_kind, base_url, model_id, token], ["local_endpoint", "http://127.0.0.1:11434/v1", "nimble", undefined]);
-  assert.equal(reloads.length, 1);
+  assert.ok(all(box.replacement).some((item) => item.textContent === "On"));
 });
 
 test("a model on this computer goes through the tab, and only while its address is local", async () => {
@@ -139,20 +146,53 @@ test("the call page shows each criterion, a failed check or nothing", () => {
 });
 
 test("a failed save shows that a working model is now off", async () => {
-  const { card, reloads } = page({ ok: false, code: "connect" });
+  const { card } = page({ ok: false, code: "connect" });
   const box = card({ component: "decision", state: "active", active: true, model_id: "nimble", base_url: "http://127.0.0.1:11434/v1" });
   const { buttons } = form(box);
   await buttons[0].onclick();
   assert.equal(buttons[1].hidden, true);
   assert.equal(all(box).some((item) => item.textContent === "On"), false);
   assert.ok(all(box).some((item) => /host\.docker\.internal/.test(item.textContent)));
-  assert.equal(reloads.length, 0);
+  assert.equal(box.replacement, undefined);
 });
 
-test("a late check does not reopen the models screen", async () => {
-  const { card, panel, reloads } = page();
-  const { buttons } = form(card(empty));
-  panel.hidden = true;
+test("the form follows what a failed save stored", async () => {
+  const { card } = page({ ok: false, code: "connect" });
+  const box = card({ component: "llm", state: "active", active: true, model_id: "cloud", base_url: "https://openrouter.ai/api/v1", credential_configured: true, timeout_seconds: 5 });
+  const { service, model, token, buttons } = form(box);
+  assert.equal(token.placeholder, "Key saved");
+  service.value = "1";
+  service.onchange();
+  model.value = "small";
   await buttons[0].onclick();
-  assert.equal(reloads.length, 0);
+  // The key went away with the old service, and the heading names the new model.
+  service.value = "0";
+  service.onchange();
+  assert.equal(token.placeholder, "");
+  assert.ok(all(box).some((item) => /^small · Ollama/.test(item.textContent)));
+});
+
+test("another server gets the default time to answer", async () => {
+  const { card, sent } = page();
+  const { service, buttons } = form(card({ component: "llm", state: "active", active: true, model_id: "cloud", base_url: "https://openrouter.ai/api/v1", timeout_seconds: 5 }));
+  service.value = "1";
+  service.onchange();
+  await buttons[0].onclick();
+  assert.equal(sent[0][2].timeout_seconds, 60);
+});
+
+test("a model the app once ran itself does not fill the form", () => {
+  const { card } = page();
+  const box = card({ component: "tts", state: "failed", active: false, model_id: "old/model", voice: "/srv/demo/reference.wav", base_url: null });
+  const [address, model, voice] = all(box, "input");
+  assert.deepEqual([address.value, model.value, voice.value], ["https://openrouter.ai/api/v1", "elevenlabs/eleven-flash-v2.5", "george"]);
+  assert.ok(all(box).some((item) => item.textContent === "Failed"));
+  assert.equal(all(box).some((item) => /old\/model/.test(item.textContent)), false);
+});
+
+test("an active synthetic model is not shown as on", () => {
+  const { card } = page();
+  const box = card({ component: "llm", state: "active", active: true, placeholder: true, model_id: "fake", base_url: null });
+  assert.equal(all(box).some((item) => item.textContent === "On"), false);
+  assert.equal(form(box).buttons[0].textContent, "Check and turn on");
 });
