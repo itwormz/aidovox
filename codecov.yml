@@ -1,0 +1,17 @@
+# The coverage history and the review of release pull requests. Pull requests into dev are
+# checked by diff-cover in the Tests workflow.
+coverage:
+  status:
+    project:
+      default:
+        target: auto # not lower than the last release
+        threshold: 1%
+        branches: [main]
+    patch:
+      default:
+        target: 80%
+        branches: [main]
+comment:
+  layout: "diff, files"
+  require_changes: "coverage_drop OR uncovered_patch"
+  branches: [main]
