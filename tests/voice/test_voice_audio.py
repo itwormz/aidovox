@@ -3,6 +3,8 @@ from __future__ import annotations
 import math
 from array import array
 
+from support.scripted_call import answering, drive
+
 from aidovox.voice.audio import (
     VadConfig,
     encode_pcm16_wav,
@@ -58,21 +60,21 @@ def test_encode_pcm16_wav_round_trip():
 
 def test_segmented_queue_stops_on_barge_in():
     rendered: list[str] = []
-    queue = SegmentedTtsQueue(lambda text: (rendered.append(text), text.encode())[1])
+    queue = SegmentedTtsQueue(answering(lambda text: rendered.append(text) or text.encode()))
     calls = {"count": 0}
 
     def should_stop() -> bool:
         calls["count"] += 1
         return calls["count"] > 2
 
-    result = queue.run("One. Two. Three.", should_stop)
+    result = drive(queue.run("One. Two. Three.", should_stop))
     assert rendered == ["One."]
     assert result.interrupted is True
     assert result.segments == [b"One."]
 
 
 def test_segmented_queue_renders_all_without_barge_in():
-    queue = SegmentedTtsQueue(lambda text: text.encode())
-    result = queue.run("One. Two.")
+    queue = SegmentedTtsQueue(answering(str.encode))
+    result = drive(queue.run("One. Two."))
     assert result.interrupted is False
     assert result.segments == [b"One.", b"Two."]

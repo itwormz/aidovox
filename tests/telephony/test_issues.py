@@ -3,9 +3,10 @@ from __future__ import annotations
 from array import array
 
 import pytest
+from support.scripted_call import CallRuntime, RuntimeRegistry
 
 from aidovox.telephony.issues import IssueLog, asks_again
-from aidovox.telephony.runtime import CallRuntime, RuntimeRegistry, SpeechSegmenter
+from aidovox.telephony.runtime import SpeechSegmenter
 
 
 @pytest.mark.parametrize(
@@ -65,7 +66,7 @@ def test_a_call_reports_its_issues():
     runtime._take_turn(array("h", [900] * 1600))
     registry.control("call", "coach", "Уточни адрес")
     runtime._take_turn(array("h", [900] * 1600))
-    runtime.set_takeover(True)
+    runtime.take_over()
     kinds = [issue["kind"] for issue in runtime.status()["issues"]]
     assert kinds == ["unheard", "hint", "takeover"]
     registry.drop("call")

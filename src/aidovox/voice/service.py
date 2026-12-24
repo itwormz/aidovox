@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import copy
 import hashlib
 import ipaddress
@@ -8,7 +9,8 @@ import logging
 import math
 import os
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import aclosing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -135,7 +137,9 @@ class VoiceService:
         service.on_repeat = on_repeat
         return service
 
-    def _attempts(self, code: str, request: Callable[[], object]) -> Iterator[Any]:
+    async def _attempts(
+        self, code: str, request: Callable[[], Awaitable[Any] | AsyncGenerator[Any]]
+    ) -> AsyncGenerator[Any]:
         """Run ``request``, again after passing failures, and yield its result.
 
         A generator so that a stream can be repeated until its first piece arrives.
@@ -146,12 +150,13 @@ class VoiceService:
             begun = False
             try:
                 result = request()
-                if not isinstance(result, Iterator):
-                    yield result
-                    return
-                for piece in result:
-                    begun = True
-                    yield piece
+                if isinstance(result, AsyncGenerator):
+                    async with aclosing(result) as pieces:
+                        async for piece in pieces:
+                            begun = True
+                            yield piece
+                else:
+                    yield await result
                 return
             except Exception as error:  # noqa: BLE001 - mapped to a safe code
                 late = time.monotonic() - started >= CALL_RETRY_WINDOW
@@ -162,7 +167,12 @@ class VoiceService:
                 logger.warning("Repeating a voice request: %s", describe_failure(error))
                 if self.on_repeat is not None:
                     self.on_repeat()
-            time.sleep(delay)
+            await asyncio.sleep(delay)
+
+    async def _ask(self, code: str, request: Callable[[], Awaitable[Any]]) -> Any:
+        """The one result of ``request``, repeated like a stream."""
+        async with aclosing(self._attempts(code, request)) as results:
+            return await anext(results)
 
     def list_profiles(self, account_id: str) -> list[ComponentProfileView]:
         rows = {
@@ -251,13 +261,13 @@ class VoiceService:
         row = self._row(account_id, component)
         return self._view(account_id, component, row)
 
-    def test_profile(self, account_id: str, component: Component) -> ComponentStatus:
+    async def test_profile(self, account_id: str, component: Component) -> ComponentStatus:
         row = self._row(account_id, component)
         if row is None:
             raise VoiceError("profile_not_configured", 404)
         adapter = self._adapter(account_id, component, row)
         result = (
-            adapter.probe()
+            await adapter.probe()
             if adapter
             else ProbeResult(health=Health(ok=False, code="unsupported_source"))
         )
@@ -321,7 +331,7 @@ class VoiceService:
             )
         return self.get_profile(account_id, component)
 
-    def decide(
+    async def decide(
         self, account_id: str, state: dict[str, object], questions: dict[str, dict]
     ) -> dict[str, float]:
         """The probability of "yes" for each question about ``state``."""
@@ -332,23 +342,26 @@ class VoiceService:
         if not isinstance(adapter, SystemOneAdapter):
             raise VoiceError("decision_not_active")
 
-        def ask() -> dict[str, float]:
+        async def ask() -> dict[str, float]:
             try:
-                return adapter.decide(state, questions)
+                return await adapter.decide(state, questions)
             except httpx.TimeoutException as error:
                 # There is no time for a second long wait after a call.
                 raise VoiceError("decision_failed") from error
 
-        answers: dict[str, float] = next(self._attempts("decision_failed", ask))
+        answers: dict[str, float] = await self._ask("decision_failed", ask)
         return answers
 
-    def transcribe(self, account_id: str, audio: bytes, language: str = "") -> str:
-        return self._transcribe(account_id, audio, detect_language=False, language=language)[0]
+    async def transcribe(self, account_id: str, audio: bytes, language: str = "") -> str:
+        heard = await self._transcribe(account_id, audio, detect_language=False, language=language)
+        return heard[0]
 
-    def transcribe_with_language(self, account_id: str, audio: bytes) -> tuple[str, str | None]:
-        return self._transcribe(account_id, audio, detect_language=True)
+    async def transcribe_with_language(
+        self, account_id: str, audio: bytes
+    ) -> tuple[str, str | None]:
+        return await self._transcribe(account_id, audio, detect_language=True)
 
-    def _transcribe(
+    async def _transcribe(
         self, account_id: str, audio: bytes, *, detect_language: bool, language: str = ""
     ) -> tuple[str, str | None]:
         row = self._row(account_id, "stt")
@@ -358,14 +371,14 @@ class VoiceService:
         if not hasattr(adapter, "transcribe"):
             raise VoiceError("stt_not_active")
 
-        def request():
+        async def request() -> tuple[str, str | None]:
             if detect_language and hasattr(adapter, "transcribe_with_language"):
-                return adapter.transcribe_with_language(audio)
-            return adapter.transcribe(audio, language=language), None
+                return await adapter.transcribe_with_language(audio)
+            return await adapter.transcribe(audio, language=language), None
 
-        return next(self._attempts("stt_failed", request))
+        return await self._ask("stt_failed", request)
 
-    def chat(self, account_id: str, messages: list[dict[str, str]]) -> str:
+    async def chat(self, account_id: str, messages: list[dict[str, str]]) -> str:
         row = self._row(account_id, "llm")
         if row is None or row["state"] != "active":
             raise VoiceError("llm_not_active")
@@ -374,9 +387,11 @@ class VoiceService:
             adapter.max_tokens = CALL_MAX_TOKENS
         if not hasattr(adapter, "chat"):
             raise VoiceError("llm_not_active")
-        return next(self._attempts("llm_failed", lambda: adapter.chat(messages)))
+        return await self._ask("llm_failed", lambda: adapter.chat(messages))
 
-    def chat_stream(self, account_id: str, messages: list[dict[str, str]]):
+    async def chat_stream(
+        self, account_id: str, messages: list[dict[str, str]]
+    ) -> AsyncGenerator[str]:
         """Yield the reply as it is written; in one piece if the adapter cannot stream."""
         row = self._row(account_id, "llm")
         if row is None or row["state"] != "active":
@@ -385,29 +400,37 @@ class VoiceService:
         if self.in_call and hasattr(adapter, "max_tokens"):
             adapter.max_tokens = CALL_MAX_TOKENS
         if not hasattr(adapter, "chat_stream"):
-            yield self.chat(account_id, messages)
+            yield await self.chat(account_id, messages)
             return
-        yield from self._attempts("llm_failed", lambda: adapter.chat_stream(messages))
+        attempts = self._attempts("llm_failed", lambda: adapter.chat_stream(messages))
+        async with aclosing(attempts) as pieces:
+            async for piece in pieces:
+                yield piece
 
-    def synthesize(self, account_id: str, text: str, response_format: str = "mp3") -> bytes:
+    async def synthesize(self, account_id: str, text: str, response_format: str = "mp3") -> bytes:
         row = self._row(account_id, "tts")
         if row is None or row["state"] != "active":
             raise VoiceError("tts_not_active")
         adapter = self._adapter(account_id, "tts", row)
         if not hasattr(adapter, "synthesize"):
             raise VoiceError("tts_not_active")
-        return next(self._attempts("tts_failed", lambda: adapter.synthesize(text, response_format)))
+        return await self._ask("tts_failed", lambda: adapter.synthesize(text, response_format))
 
-    def synthesize_stream(self, account_id: str, text: str, response_format: str = "pcm"):
+    async def synthesize_stream(
+        self, account_id: str, text: str, response_format: str = "pcm"
+    ) -> AsyncGenerator[bytes]:
         row = self._row(account_id, "tts")
         if row is None or row["state"] != "active":
             raise VoiceError("tts_not_active")
         adapter = self._adapter(account_id, "tts", row)
         if not hasattr(adapter, "synthesize_stream"):
             raise VoiceError("tts_not_active")
-        yield from self._attempts(
+        attempts = self._attempts(
             "tts_failed", lambda: adapter.synthesize_stream(text, response_format)
         )
+        async with aclosing(attempts) as pieces:
+            async for piece in pieces:
+                yield piece
 
     def cloud_accounts(self, account_id: str) -> list[tuple[str, str, str]]:
         """Component, host and key of every saved profile that uses a cloud provider."""

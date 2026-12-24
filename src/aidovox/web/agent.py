@@ -699,7 +699,7 @@ async def dispatch(tool, body, state, principal):
             document = tasks.get(account, request["task_id"]).revision.document
             if not document.human_control.allow_text_coaching:
                 raise CallError("coaching_disabled")
-            if not state.runtime_registry.control(body.call_id, "coach", body.text):
+            if not await state.runtime_registry.control(body.call_id, "coach", body.text):
                 raise CallError("call_is_terminal")
             return {"call_id": body.call_id, "coached": True}
         return calls.control(account, body.call_id, "coach", body.text)
@@ -708,7 +708,7 @@ async def dispatch(tool, body, state, principal):
     if tool == "hangup_call":
         if _phone_request(state, account, body.call_id):
             registry = state.runtime_registry
-            if registry.control(body.call_id, "stop"):
+            if await registry.control(body.call_id, "stop"):
                 return {"call_id": body.call_id, "stopping": True}
             if registry.dial and registry.dial.key == body.call_id:
                 await registry.dial.cancel()

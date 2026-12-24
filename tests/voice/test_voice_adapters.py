@@ -6,6 +6,7 @@ import ssl
 
 import httpx
 import pytest
+from support.scripted_call import Plain
 
 from aidovox.voice.adapters import (
     FakeVoiceAdapter,
@@ -30,7 +31,8 @@ def profile(component="llm", **values) -> ComponentProfileView:
 
 def adapter(component="llm", token="synthetic-token", handler=None, **values):
     transport = httpx.MockTransport(handler) if handler else None
-    return OpenAICompatibleAdapter(component, profile(component, **values), token, transport)
+    model = OpenAICompatibleAdapter(component, profile(component, **values), token, transport)
+    return Plain(model)
 
 
 def model_handler(request: httpx.Request) -> httpx.Response:
@@ -67,6 +69,14 @@ def test_health_maps_http_and_transport_failures_to_safe_codes():
         raise error
 
     assert adapter(handler=dns).probe().health.code == "dns"
+
+    def dns_behind_the_http_library(request):
+        try:
+            raise socket.gaierror("name resolution")
+        except socket.gaierror:
+            raise httpx.ConnectError("dns", request=request)  # noqa: B904 - as httpcore does
+
+    assert adapter(handler=dns_behind_the_http_library).probe().health.code == "dns"
 
     def tls(request):
         error = httpx.ConnectError("tls", request=request)

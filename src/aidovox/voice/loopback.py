@@ -22,16 +22,16 @@ class VoiceLoopback:
         self.system_prompt = system_prompt
         self.clock = clock
 
-    def run(
+    async def run(
         self,
         account_id: str,
         audio: bytes,
         should_stop: Callable[[], bool] | None = None,
     ) -> LoopbackView:
         start = self.clock()
-        transcript = self.voice.transcribe(account_id, audio)
+        transcript = await self.voice.transcribe(account_id, audio)
         stt_done = self.clock()
-        reply = self.voice.chat(
+        reply = await self.voice.chat(
             account_id,
             [
                 {"role": "system", "content": self.system_prompt(account_id)},
@@ -40,7 +40,7 @@ class VoiceLoopback:
         )
         llm_done = self.clock()
         queue = SegmentedTtsQueue(lambda text: self.voice.synthesize(account_id, text, "mp3"))
-        result = queue.run(reply, should_stop)
+        result = await queue.run(reply, should_stop)
         tts_done = self.clock()
         return LoopbackView(
             transcript=transcript,
