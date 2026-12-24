@@ -287,6 +287,7 @@ class Simulation:
         if not self.runtime.finished:
             self.runtime.stop("hangup")
         self.runtime.complete_report()
+        self.runtime.check_goal()
         summary = self.runtime.summary()
         self.emit("summary", "", **summary)
         size = min(len(self.left), len(self.right))

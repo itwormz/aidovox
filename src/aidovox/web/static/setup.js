@@ -46,7 +46,7 @@ function createSetup({ tr, node, button, row, info, panel, options, langs, home,
     if (step === 0) {
       const profiles = await api("/api/voice/profiles");
       const current = Object.fromEntries(profiles.map((p) => [p.component, p]));
-      const exists = profiles.some((p) => p.state !== "missing");
+      const exists = profiles.some((p) => p.component !== "decision" && p.state !== "missing");
       card.append(
         info(
           tr(

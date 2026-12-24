@@ -36,6 +36,7 @@ from aidovox.telephony.runtime import (
 from aidovox.voice.service import VoiceService
 
 from .dialogue import DisclosureGuard, TaskDialogue, forbidden_values
+from .goal import GOAL_OUTCOMES, goal_outcome, goal_questions, goal_state, judged
 from .prompts import Prompts, load_prompts
 
 # Calls without a scenario; a scenario sets its own limit.
@@ -296,6 +297,7 @@ class VoiceCallRuntime:
             keypad = self.prompts.keypad(self.keypad_limit, [])
             report = self.prompts.report({})
             self.system_prompt = "\n".join(p for p in (self.system_prompt, keypad, report) if p)
+        self.objective = dialogue.task.objective if dialogue else None
         self.hold = dialogue.task.conversation.hold if dialogue else None
         self.timezone = ZoneInfo(dialogue.task.schedule.timezone) if dialogue else None
         self.max_seconds = max_seconds
@@ -462,6 +464,20 @@ class VoiceCallRuntime:
             outcome = _pick(decision.get("outcome"), OUTCOMES)
             return outcome, clean_result(decision.get("result"), redact)
 
+        def judge(outcome: str) -> tuple[str, list[dict[str, object]]]:
+            """The outcome by the scenario's success criteria, if a decision model is on."""
+            goal = self.objective
+            if goal is None or outcome not in GOAL_OUTCOMES:
+                return outcome, []
+            if not self.voice.is_active(self.account_id, "decision"):
+                return outcome, []
+            redact = self.guard.apply if self.guard is not None else lambda text: text
+            criteria = [redact(text) for text in goal.success_criteria]
+            state = goal_state(goal.primary, list(runtime.turns), redact)
+            answers = self.voice.decide(self.account_id, state, goal_questions(criteria))
+            checks = judged(criteria, answers)
+            return goal_outcome(outcome, checks), checks
+
         def synthesize(text: str) -> array:
             return samples_from_pcm(self.voice.synthesize(self.account_id, text, "pcm"))
 
@@ -512,6 +528,7 @@ class VoiceCallRuntime:
             greet_on_answer=False,
             remember=remember,
             report=report,
+            judge=judge if hasattr(self.voice, "decide") else None,
             phrases=phrase,
             early_transcription=True,
             max_hold_seconds=self.hold.max_hold_seconds if self.hold else 0,
@@ -711,6 +728,7 @@ class RuntimeCoordinator:
                 record = dict(summary)
                 if outcome_rule.content == "metadata_only":
                     record.pop("result", None)
+                    record.pop("criteria", None)
                 self.artifacts.store(
                     self.account_id,
                     "call_result",

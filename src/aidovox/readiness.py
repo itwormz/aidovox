@@ -4,6 +4,7 @@ from typing import Literal
 
 from .tasks.schema import StrictModel
 from .telephony.service import TelephonyService
+from .voice.contracts import Component
 from .voice.profiles import VoiceProfileService
 from .voice.service import VoiceService
 
@@ -108,10 +109,13 @@ class ReadinessService:
         return "missing"
 
     def _warnings(self, account_id: str) -> list[str]:
-        warnings: list[str] = []
-        if (
-            self.voice.component_state(account_id, "llm") == "active"
-            and self.voice.source_kind(account_id, "llm") == "external_endpoint"
-        ):
-            warnings.append("remote_llm_data_boundary")
-        return warnings
+        boundaries: dict[Component, str] = {
+            "llm": "remote_llm_data_boundary",
+            "decision": "remote_decision_data_boundary",
+        }
+        return [
+            warning
+            for component, warning in boundaries.items()
+            if self.voice.component_state(account_id, component) == "active"
+            and self.voice.source_kind(account_id, component) == "external_endpoint"
+        ]

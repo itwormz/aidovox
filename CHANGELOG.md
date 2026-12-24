@@ -6,6 +6,16 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- An optional decision model in **Settings → Models** checks each success criterion after
+  a call and settles whether the goal was met. TypeSafe, OpenRouter, Ollama and any other
+  server with the `/v1/systemone` API work. Without it, or when it fails or is unsure, the
+  dialogue model decides as before.
+- The call page lists the success criteria that were met, missed or left unclear.
+- `compose.yaml` lets the app reach a model server on the same computer through
+  `host.docker.internal` and gives a call that ends during a stop time to be saved.
+
 ### Fixed
 
 - After a quick pause and resume during a long reply or the greeting, the assistant no

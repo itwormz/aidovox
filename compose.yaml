@@ -22,6 +22,11 @@ services:
       # The named volume starts from the image's /data, so the non-root `app` user owns it.
       - aidovox-data:/data
       - aidovox-asterisk-config:/asterisk-config
+    # Lets the app reach a model server that runs on this computer, such as Ollama.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # A call that ends during a stop still gets its report and is saved.
+    stop_grace_period: 45s
     healthcheck:
       test:
         - CMD

@@ -11,13 +11,14 @@ import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 
 from ..storage.database import Database
 from ..storage.filesystem import ensure_private_directory, ensure_private_file
-from .adapters import build_adapter
+from .adapters import SystemOneAdapter, build_adapter
 from .contracts import (
     Capability,
     Component,
@@ -35,7 +36,9 @@ from .contracts import (
 
 logger = logging.getLogger(__name__)
 
-COMPONENTS: tuple[Component, ...] = ("stt", "llm", "tts")
+# What a conversation needs, then the optional decision model.
+CONVERSATION: tuple[Component, ...] = ("stt", "llm", "tts")
+COMPONENTS: tuple[Component, ...] = (*CONVERSATION, "decision")
 SECRET_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
 TARGETS: dict[str, float | None] = {
     "stt_final": 400.0,
@@ -43,6 +46,7 @@ TARGETS: dict[str, float | None] = {
     "llm_total": 3000.0,
     "tts_first_audio": 600.0,
     "tts_total": 2500.0,
+    "decision_total": 1000.0,
     "turn": None,
 }
 WINDOW_SECONDS = {"recent_5m": 300.0, "recent_1h": 3600.0}
@@ -129,7 +133,7 @@ class VoiceService:
         service.on_repeat = on_repeat
         return service
 
-    def _attempts(self, code: str, request: Callable[[], object]):
+    def _attempts(self, code: str, request: Callable[[], object]) -> Iterator[Any]:
         """Run ``request``, again after passing failures, and yield its result.
 
         A generator so that a stream can be repeated until its first piece arrives.
@@ -173,17 +177,25 @@ class VoiceService:
         _validate_source(payload.source_kind, payload.base_url)
         _validate_headers(payload.headers)
         now = _timestamp()
+        dropped = None
         with self.db.transaction() as connection:
             existing = connection.execute(
-                "SELECT credential_ref, credential_hint FROM voice_component_profiles "
+                "SELECT credential_ref, credential_hint, base_url FROM voice_component_profiles "
                 "WHERE account_id = ? AND component = ?",
                 (account_id, component),
             ).fetchone()
             credential_ref = existing["credential_ref"] if existing else None
             hint = existing["credential_hint"] if existing else None
+            host = urlsplit(payload.base_url or "").hostname or ""
+            if component == "decision" and existing:
+                old, new = urlsplit(existing["base_url"] or ""), urlsplit(payload.base_url or "")
+                if (old.scheme, old.netloc) != (new.scheme, new.netloc):
+                    dropped = credential_ref
+                    credential_ref = hint = None  # never send one service's key to another
             if payload.token:
                 credential_ref, hint = self._store_token(account_id, component, payload.token)
-            if not credential_ref and payload.source_kind == "external_endpoint":
+            keyless = component == "decision" and _is_local(host)
+            if not credential_ref and payload.source_kind == "external_endpoint" and not keyless:
                 raise VoiceError("credential_required_for_external_endpoint")
             connection.execute(
                 """INSERT INTO voice_component_profiles
@@ -225,6 +237,8 @@ class VoiceService:
                     now,
                 ),
             )
+        if dropped and credential_ref != dropped:
+            (self.secret_dir / "voice" / dropped).unlink(missing_ok=True)
         return self.get_profile(account_id, component)
 
     def get_profile(self, account_id: str, component: Component) -> ComponentProfileView:
@@ -291,6 +305,38 @@ class VoiceService:
                 (_timestamp(), account_id, component),
             )
         return self.get_profile(account_id, component)
+
+    def deactivate_profile(self, account_id: str, component: Component) -> ComponentProfileView:
+        """Turn an optional model off; its settings stay."""
+        with self.db.transaction() as connection:
+            connection.execute(
+                "UPDATE voice_component_profiles SET state = 'tested', active = 0, "
+                "updated_at = ? WHERE account_id = ? AND component = ? AND state = 'active'",
+                (_timestamp(), account_id, component),
+            )
+        return self.get_profile(account_id, component)
+
+    def decide(
+        self, account_id: str, state: dict[str, object], questions: dict[str, dict]
+    ) -> dict[str, float]:
+        """The probability of "yes" for each question about ``state``."""
+        row = self._row(account_id, "decision")
+        if row is None or row["state"] != "active":
+            raise VoiceError("decision_not_active")
+        view = self._view(account_id, "decision", row)
+        adapter = build_adapter("decision", view, self._read_token(row["credential_ref"]))
+        if not isinstance(adapter, SystemOneAdapter):
+            raise VoiceError("decision_not_active")
+
+        def ask() -> dict[str, float]:
+            try:
+                return adapter.decide(state, questions)
+            except httpx.TimeoutException as error:
+                # There is no time for a second long wait after a call.
+                raise VoiceError("decision_failed") from error
+
+        answers: dict[str, float] = next(self._attempts("decision_failed", ask))
+        return answers
 
     def transcribe(self, account_id: str, audio: bytes, language: str = "") -> str:
         return self._transcribe(account_id, audio, detect_language=False, language=language)[0]
@@ -367,7 +413,7 @@ class VoiceService:
     def cloud_accounts(self, account_id: str) -> list[tuple[str, str, str]]:
         """Component, host and key of every saved profile that uses a cloud provider."""
         accounts = []
-        for component in ("stt", "llm", "tts"):
+        for component in CONVERSATION:
             row = self._row(account_id, component)
             host = urlsplit(row["base_url"] or "").hostname if row else None
             token = self._read_token(row["credential_ref"]) if row else None
@@ -404,7 +450,7 @@ class VoiceService:
         }
         components = [
             self._status(account_id, component, rows.get(component), context)
-            for component in COMPONENTS
+            for component in CONVERSATION
         ]
         return StatusReport(
             context=context,
