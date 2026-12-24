@@ -2793,7 +2793,6 @@ input, textarea, select { padding: 7px 10px; }
 #workspace :is(button.ui-select, .ui-picker input) { min-height: 0; padding-block: 7px; line-height: normal; }
 #workspace button.ui-select { height: 36px; padding-block: 0; }
 .model-open { align-self: flex-end; }
-.voice-create-grid .check input { flex: none; }
 #workspace h1 { min-height: 34px; letter-spacing: -0.4px; }
 #workspace :is(.spread, .page-head):has(> h1) { min-height: 34px; }
 #new-call, #home-new-call { padding: 6px 14px; }

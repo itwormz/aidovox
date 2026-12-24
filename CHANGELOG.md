@@ -26,6 +26,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- The **Voices** screen and its API: its samples only served OmniVoice. The voice is now
+  the **Voice** field of the speech synthesis card. Samples already recorded stay in the
+  database and in `artifacts/voice` until you delete them.
 - Whisper and OmniVoice inside the app, with the CUDA overlay `compose.cuda.yaml` and
   `scripts/voice/local_voice_setup.py`. Connect such models as separate servers. A model
   set up this way is turned off by the update and has to be connected again.
