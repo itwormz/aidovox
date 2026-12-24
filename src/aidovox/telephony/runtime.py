@@ -746,8 +746,9 @@ class CallRuntime:
             if not self.takeover or self._epoch != epoch:
                 return
             # The operator's last phrase belongs to the dialogue before the assistant resumes.
-            if self._operator_notes:
-                await asyncio.wait(self._operator_notes, timeout=OPERATOR_NOTE_SECONDS)
+            # Each phrase has its own time: a slow model may recognize them one by one.
+            for note in list(self._operator_notes):
+                await asyncio.wait([note], timeout=OPERATOR_NOTE_SECONDS)
             self._operator_notes.clear()
             rest = self._operator_segmenter.flush()
             if rest is not None:
@@ -1036,7 +1037,10 @@ class CallRuntime:
 
     async def went_ahead(self) -> bool:
         """After ``say``: False if the other side went on before the reply was heard."""
-        return self._speech is None or await self._speech.went_ahead()
+        speech = self._speech
+        if speech is None or speech.task is None:
+            return True  # nothing was given to the voice: the operator took over first
+        return await speech.went_ahead()
 
     async def _answer_unfinished(self, pcm_8k: bytes) -> None:
         """Answer a held-back phrase if what followed it was not a phrase of its own."""

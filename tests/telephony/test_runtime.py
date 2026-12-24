@@ -1560,6 +1560,41 @@ def test_broken_stream_keeps_what_was_already_said():
     assert lines(runtime)[-1] == ("agent", "Good morning to everyone.")
 
 
+@pytest.mark.parametrize("handed_back", [False, True])
+def test_takeover_before_the_first_sentence_does_not_hang_the_call(handed_back):
+    async def pieces(runtime, _voice):
+        runtime.take_over()
+        if handed_back:
+            await runtime.hand_back()
+        yield '{"text": "Good morning to everyone. And more", "end_call": true}'
+
+    runtime, voice = make_streaming_call(pieces)
+
+    async def turn() -> None:
+        async with asyncio.timeout(5):
+            await runtime.push(to_bytes(speech(20) + silence(30)))
+
+    drive(turn())
+    assert voice.spoken == [] and lines(runtime) == [("user", "hello there")]
+    assert not runtime._ending
+
+
+def test_hand_back_waits_for_every_phrase_of_the_operator(monkeypatch):
+    monkeypatch.setattr("aidovox.telephony.runtime.OPERATOR_NOTE_SECONDS", 0.3)
+    one_by_one = asyncio.Lock()
+
+    async def transcribe(_audio: array) -> str:
+        async with one_by_one:
+            await asyncio.sleep(0.2)
+        return "a phrase"
+
+    runtime = make_runtime(transcribe=transcribe)
+    runtime.take_over()
+    runtime.speak_operator(to_bytes((speech(20) + silence(40)) * 3))
+    runtime.hand_back()
+    assert lines(runtime) == [("operator", "a phrase")] * 3
+
+
 def test_takeover_during_a_streamed_reply_keeps_its_spoken_beginning():
     async def pieces(runtime, _voice):
         yield '{"text": "Good morning to everyone. And'

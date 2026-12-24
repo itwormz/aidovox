@@ -33,10 +33,20 @@ and versions follow [Semantic Versioning](https://semver.org/).
   `scripts/voice/local_voice_setup.py`. Connect such models as separate servers. A model
   set up this way is turned off by the update and has to be connected again.
 
+### Fixed
+
+- Taking over a call while the model was still preparing its reply could leave the call
+  hanging: the assistant stayed silent after the hand-back, the call was not saved and no
+  new call could start.
+- The model check names a wrong server address and a bad certificate again instead of a
+  general connection failure.
+- The first translation of a saved call after a restart no longer pays for lines that are
+  already in the operator's language.
+
 ### Refactored
 
 - A call runs on one event loop instead of several threads: speech recognition, the reply
-  and its voice are asynchronous. A request nobody waits for any more is cancelled at once.
+  and its voice are asynchronous.
 
 ## [0.0.6] - 2026-12-24
 

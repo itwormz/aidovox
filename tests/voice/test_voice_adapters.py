@@ -70,6 +70,14 @@ def test_health_maps_http_and_transport_failures_to_safe_codes():
 
     assert adapter(handler=dns).probe().health.code == "dns"
 
+    def dns_behind_the_http_library(request):
+        try:
+            raise socket.gaierror("name resolution")
+        except socket.gaierror:
+            raise httpx.ConnectError("dns", request=request)  # noqa: B904 - as httpcore does
+
+    assert adapter(handler=dns_behind_the_http_library).probe().health.code == "dns"
+
     def tls(request):
         error = httpx.ConnectError("tls", request=request)
         error.__cause__ = ssl.SSLError("bad certificate")

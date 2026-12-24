@@ -69,7 +69,7 @@ def _error_code(error: Exception) -> HealthCode:
             return "dns"
         if isinstance(cause, ssl.SSLError):
             return "tls"
-        cause = cause.__cause__
+        cause = cause.__cause__ or cause.__context__
     if isinstance(error, httpx.TimeoutException):
         return "timeout"
     return "connect"

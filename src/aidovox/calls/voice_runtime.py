@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+import threading
 import uuid
 from array import array
 from collections.abc import AsyncGenerator
@@ -121,12 +122,14 @@ def is_greeting(text: str) -> bool:
 
 CONTACT_PATTERN = re.compile(r"[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}|(?<!\w)\+?\d(?:[ ().-]*\d){6,}(?!\w)")
 DetectorFactory.seed = 0
+_detecting = threading.Lock()  # the first detection fails in others while it loads its data
 logger = logging.getLogger("uvicorn.error")
 
 
 def transcript_language(text: str) -> str | None:
     try:
-        best = detect_langs(text)[0]
+        with _detecting:
+            best = detect_langs(text)[0]
     except LangDetectException:
         return None
     return LANGUAGE_NAMES.get(best.lang) if best.prob >= 0.9 else None

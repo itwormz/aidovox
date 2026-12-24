@@ -18,6 +18,7 @@ from aidovox.calls.prompts import load_prompts
 from aidovox.calls.voice_runtime import (
     RuntimeCoordinator,
     requested_language,
+    transcript_language,
 )
 from aidovox.config import Settings
 from aidovox.tasks.store import TaskNotFoundError
@@ -739,6 +740,13 @@ def test_a_failed_translation_of_a_transcript_can_be_asked_again(calls):
     assert failed.status_code == 422 and failed.json()["detail"]["code"] == "llm_failed"
     assert client.get(path.removesuffix("/translation") + "?language=ru").json() == turns
     assert client.post(path, json={"language": "ru"}).status_code == 200
+
+
+def test_the_first_language_checks_may_run_at_once(monkeypatch):
+    monkeypatch.setattr("langdetect.detector_factory._factory", None)
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(transcript_language, ["Good morning, how can I help you?"] * 4))
+    assert found == ["English"] * 4
 
 
 def test_simultaneous_translations_of_a_transcript_are_paid_once(calls):
