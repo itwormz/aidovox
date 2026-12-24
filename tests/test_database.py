@@ -1,5 +1,8 @@
+import contextlib
 import sqlite3
 import stat
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -128,3 +131,68 @@ def test_database_from_a_newer_version_is_refused(tmp_path: Path) -> None:
     database.close()
     with pytest.raises(RuntimeError, match="newer AidoVox version"):
         Database(path).open()
+
+
+def test_threads_never_get_each_others_rows(tmp_path):
+    database = Database(tmp_path / "shared.sqlite3")
+    database.open()
+    with database.transaction() as connection:
+        connection.execute("CREATE TABLE words (id INTEGER PRIMARY KEY, word TEXT)")
+        for number in range(8):
+            connection.execute("INSERT INTO words VALUES (?, ?)", (number, f"word {number}"))
+    wrong = []
+
+    def read(number: int) -> None:
+        for _ in range(2000):
+            row = database.connection.execute(
+                "SELECT word FROM words WHERE id = ?", (number,)
+            ).fetchone()
+            if row is None or row["word"] != f"word {number}":
+                wrong.append((number, row and row["word"]))
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(read, range(8)))
+    database.close()
+    assert wrong == []
+
+
+def test_closing_waits_for_background_reads(tmp_path):
+    for _ in range(20):
+        database = Database(tmp_path / "closing.sqlite3")
+        database.open()
+        started = threading.Event()
+
+        def read(database=database, started=started) -> None:
+            with contextlib.suppress(RuntimeError, sqlite3.ProgrammingError):
+                while True:
+                    database.connection.execute("SELECT * FROM schema_migrations").fetchall()
+                    started.set()
+
+        threads = [threading.Thread(target=read) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        assert started.wait(5)
+        database.close()
+        for thread in threads:
+            thread.join(5)
+        assert not any(thread.is_alive() for thread in threads)
+
+
+def test_a_reader_does_not_see_unfinished_changes(tmp_path):
+    database = Database(tmp_path / "dirty.sqlite3")
+    database.open()
+    seen = []
+
+    def count() -> None:
+        query = "SELECT COUNT(*) FROM schema_migrations WHERE version = 99999"
+        seen.append(database.connection.execute(query).fetchone()[0])
+
+    reader = threading.Thread(target=count)
+    with contextlib.suppress(ValueError), database.transaction() as connection:
+        connection.execute("INSERT INTO schema_migrations(version) VALUES (99999)")
+        reader.start()
+        reader.join(0.2)
+        raise ValueError
+    reader.join(5)
+    database.close()
+    assert seen == [0]

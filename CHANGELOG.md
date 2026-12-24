@@ -27,6 +27,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   repeated service failures.
 - After such a pause the assistant no longer stays silent until the other side speaks: a
   second after **Resume** it goes on by itself, taking the operator's hint into account.
+- Parallel requests in a call could read each other's settings from the database, which
+  failed a reply, and stopping the app during a call could crash it.
 
 ## [0.0.5] - 2026-12-23
 
