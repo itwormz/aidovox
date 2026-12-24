@@ -34,10 +34,10 @@ test("the tab carries a request to this computer and sends the answer back", asy
   assert.equal(sockets[0].url, "wss://aidovox.example/api/bridge");
   sockets[0].hear({ ready: true });
   assert.equal(bridge.state, "on");
-  sockets[0].hear({ id: 7, method: "POST", url: "http://127.0.0.1:11434/v1/chat/completions", headers: { accept: "*/*" }, body: Buffer.from("héllo").toString("base64") });
+  sockets[0].hear({ id: 7, method: "POST", host: "127.0.0.1", port: 11434, path: "/v1/chat/completions", query: "a=1", headers: { accept: "*/*" }, body: Buffer.from("héllo").toString("base64") });
   await settle();
   const [url, options] = requests[0];
-  assert.equal(url, "http://127.0.0.1:11434/v1/chat/completions");
+  assert.equal(url, "http://127.0.0.1:11434/v1/chat/completions?a=1");
   assert.equal(options.credentials, "omit");
   assert.equal(Buffer.from(options.body).toString(), "héllo");
   const [head, chunk, end] = sockets[0].sent;
@@ -51,11 +51,17 @@ test("the server cannot send the tab anywhere but to this computer", async () =>
   const { bridge, sockets, requests } = page();
   bridge.start();
   await settle();
-  const outside = ["http://192.0.2.1/", "https://127.0.0.1/", "http://127.0.0.1.example/", "http://localhost@192.0.2.1/", "file:///etc/hosts"];
-  outside.forEach((url, id) => sockets[0].hear({ id, method: "GET", url, headers: {} }));
+  const hostile = [
+    { host: "192.0.2.1", port: 80, path: "/x" },
+    { host: "localhost", port: "@192.0.2.1", path: "/x" },
+    { host: "127.0.0.1", port: 80, path: "//192.0.2.1/x" },
+    { host: "127.0.0.1", port: 80, path: "@192.0.2.1/x" },
+    { host: "127.0.0.1", port: 80, path: "http://192.0.2.1/x", query: "@192.0.2.1" },
+  ];
+  hostile.forEach((place, id) => sockets[0].hear({ id, method: "GET", headers: {}, ...place }));
   await settle();
-  assert.equal(requests.length, 0);
-  assert.deepEqual(sockets[0].sent, outside.map((_url, id) => ({ id, error: true })));
+  assert.equal(requests.length, hostile.length);
+  for (const [url] of requests) assert.match(url, /^http:\/\/(localhost|127\.0\.0\.1)\//);
 });
 
 test("a cancelled request is stopped and stays silent", async () => {
@@ -63,7 +69,7 @@ test("a cancelled request is stopped and stays silent", async () => {
   const { bridge, sockets } = page({ reply: (_url, { signal }) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => { stopped = true; reject(new Error("aborted")); })) });
   bridge.start();
   await settle();
-  sockets[0].hear({ id: 1, method: "GET", url: "http://localhost:1/x", headers: {} });
+  sockets[0].hear({ id: 1, method: "GET", host: "localhost", port: 1, path: "/x", headers: {} });
   sockets[0].hear({ id: 1, cancel: true });
   await settle();
   assert.equal(stopped, true);

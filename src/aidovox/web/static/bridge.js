@@ -12,22 +12,27 @@ window.Bridge = (() => {
     state = next;
     for (const watcher of watchers) if (!watcher(next)) watchers.delete(watcher);
   }
-  // Only plain HTTP on this very computer, whatever the server asks for.
+  // Only plain HTTP on this very computer.
   function own(address) {
     try {
       const { protocol, hostname, username } = new URL(address);
       return protocol === "http:" && ["localhost", "127.0.0.1"].includes(hostname) && !username;
     } catch { return false; }
   }
+  // The server names a port and a path; none of its values can change the computer.
+  function here({ host, port, path, query }) {
+    const target = new URL(host === "localhost" ? "http://localhost/" : "http://127.0.0.1/");
+    target.port = port; target.pathname = path; target.search = query || "";
+    return target.href;
+  }
   const options = { credentials: "omit", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer" };
 
-  async function carry(line, { id, method, url, headers, body }) {
+  async function carry(line, { id, method, headers, body, ...place }) {
     const control = new AbortController();
     active.set(id, control); usedAt = Date.now();
     const say = value => { if (line.readyState === 1) line.send(value); };
     try {
-      if (!own(url)) throw new Error("address");
-      const response = await fetch(url, {
+      const response = await fetch(here(place), {
         ...options, method, headers, signal: control.signal,
         ...(body ? { body: Uint8Array.from(atob(body), char => char.charCodeAt(0)) } : {}),
       });

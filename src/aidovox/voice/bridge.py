@@ -125,7 +125,11 @@ class BridgeTransport(httpx.BaseTransport):
         number, answers = link.ask(
             {
                 "method": request.method,
-                "url": str(request.url),
+                # The tab writes the rest of the address itself, so it stays on its computer.
+                "host": request.url.host,
+                "port": request.url.port or 80,
+                "path": request.url.path,
+                "query": request.url.query.decode("ascii"),
                 "headers": {
                     name: value
                     for name, value in request.headers.items()
