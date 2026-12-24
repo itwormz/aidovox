@@ -1401,7 +1401,7 @@ def test_a_slow_report_leaves_no_time_for_the_goal_check(monkeypatch, with_model
 
 
 @pytest.mark.parametrize("stage", ["llm", "tts"])
-def test_a_call_is_saved_at_once_when_they_hang_up_before_the_reply(stage):
+def test_a_call_is_saved_at_once_when_they_hang_up_before_the_reply(monkeypatch, stage):
     saved, asked = [], []
 
     async def slow(name: str, answer):
@@ -1415,6 +1415,7 @@ def test_a_call_is_saved_at_once_when_they_hang_up_before_the_reply(stage):
         synthesize=lambda _: slow("tts", speech(5)),
     )
     runtime.on_finish = lambda turns, _summary: saved.append([turn["text"] for turn in turns])
+    monkeypatch.setattr("aidovox.telephony.runtime.LAST_REPLY_SECONDS", 0.1)
 
     async def scenario() -> None:
         server = AudioSocketServer("127.0.0.1", 0, lambda _session: runtime)
@@ -1433,12 +1434,58 @@ def test_a_call_is_saved_at_once_when_they_hang_up_before_the_reply(stage):
     assert saved == [["hello"] if stage == "llm" else ["hello", "Too late."]]
 
 
-def test_the_last_words_before_the_hang_up_are_kept_without_a_reply():
-    asked = []
-    runtime = make_runtime(reply=lambda text: asked.append(text) or "Too late.")
-    runtime.line_closed()  # their phrase still waits to be recognized
+def hung_up_while_thinking(reply: SpokenReply, **state) -> CallRuntime:
+    """The other side says something and hangs up before the model answers."""
+
+    async def think(_text: str) -> SpokenReply:
+        runtime.line_closed()
+        await asyncio.sleep(0)
+        return reply
+
+    runtime = make_runtime(reply=think, synthesize=lambda _: pytest.fail("nobody listens"))
+    for name, value in state.items():
+        setattr(runtime, name, value)
     push_frames(runtime, speech(20) + silence(40))
-    assert [role for role, _ in lines(runtime)] == ["user"] and asked == []
+    return runtime
+
+
+@pytest.mark.parametrize("line", ["", "hold"])
+def test_their_last_words_before_hanging_up_decide_the_outcome(line):
+    reply = SpokenReply("Thank you!", True, outcome="resolved", result={"ticket": "42"})
+    runtime = hung_up_while_thinking(
+        reply, line=line, outcome="callback_promised", result={"when": "Mon"}
+    )
+    summary = runtime.summary()
+    assert summary["outcome"] == "resolved"
+    assert summary["result"] == {"when": "Mon", "ticket": "42"}
+    assert "Thank you!" not in [text for _, text in lines(runtime)]
+    assert runtime.poll() == []
+
+
+def test_a_phrase_recognized_after_the_hang_up_still_counts():
+    runtime = make_runtime(
+        reply=lambda _: SpokenReply("Goodbye.", True, outcome="closed"),
+        synthesize=lambda _: pytest.fail("nobody listens"),
+    )
+    runtime.line_closed()
+    push_frames(runtime, speech(20) + silence(40))
+    assert lines(runtime)[0][0] == "user" and runtime.summary()["outcome"] == "closed"
+
+
+def test_keys_pressed_before_the_menu_hung_up_stay_in_the_transcript():
+    async def scenario() -> CallRuntime:
+        async def sender(_channel: str, digit: str) -> None:
+            if digit == "2":
+                runtime.line_closed()
+
+        server = AudioSocketServer("127.0.0.1", 0, lambda _session: None, dtmf_sender=sender)
+        runtime = make_runtime(reply=lambda _: SpokenReply("One moment.", dtmf="123", line="ivr"))
+        runtime.send_dtmf = server._keypad("call-1")
+        await runtime.push(to_bytes(speech(20) + silence(40)))
+        return runtime
+
+    runtime = asyncio.run(scenario())
+    assert (runtime.turns[-1]["dtmf"], runtime.turns[-1]["text"]) == ("12", "")
 
 
 def test_stopping_the_server_waits_for_the_report_of_a_call_that_has_hung_up():
@@ -1660,12 +1707,12 @@ def test_hanging_up_during_a_streamed_reply_keeps_its_spoken_beginning():
         yield '{"text": "Good morning to everyone. And'
         await until(lambda: runtime._outgoing)
         runtime.line_closed()
-        await asyncio.sleep(30)
-        yield ' more", "end_call": false}'
+        yield ' more. And", "end_call": false, "outcome": "resolved"}'
 
     runtime, _voice = make_streaming_call(pieces)
     push_frames(runtime, speech(20) + silence(30))
     assert lines(runtime)[-1] == ("agent", "Good morning to everyone.")
+    assert runtime.outcome == "resolved"
 
 
 def test_takeover_during_a_streamed_reply_keeps_its_spoken_beginning():
