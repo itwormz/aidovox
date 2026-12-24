@@ -68,6 +68,8 @@ KEYPAD_SECONDS = 10
 KEYPAD_DIGIT_SECONDS = 1
 # The final report must not keep the line busy for long.
 REPORT_SECONDS = 15
+# Silence after the operator resumes the assistant before it goes on by itself.
+RESUME_QUIET_MS = 1000
 # Speech in progress is transcribed again after this much new audio.
 PARTIAL_STEP_MS = 1200
 # New speech this long, heard while a reply is prepared, means they had only paused.
@@ -517,6 +519,10 @@ class CallRuntime:
         self._hand_back_lock = threading.Lock()  # one hand-back at a time
         self._pending_metrics: dict | None = None
         self._pause_count = 0
+        # A pause cut the assistant off or hid a phrase: go on by itself after ``resume``.
+        self._cut_off = False
+        self._opening_cut = False  # those words were the opening line
+        self._resumed_quiet_ms = 0.0
         self.metric_context = metric_context or {}
         self._turn_index = 0
         self._stage = "listening"
@@ -604,11 +610,17 @@ class CallRuntime:
         self.paused = True
         with self._lock:
             self._pause_count += 1
+            # During a takeover what plays is the operator's own voice.
+            if not self.takeover and (self._outgoing or self._ending or self._speech is not None):
+                self._cut_off = True
+                if self._outgoing and (not self.turns or self.turns[-1]["text"] == self.greeting):
+                    self._opening_cut = True
             self._outgoing.clear()
             self._pending_metrics = None
             self._cancel_hang_up()
 
     def resume(self) -> None:
+        self._resumed_quiet_ms = 0.0
         self.paused = False
 
     def _cancel_hang_up(self) -> None:
@@ -767,6 +779,7 @@ class CallRuntime:
                 self._operator_carry = b""
                 self._epoch += 1
                 self.takeover = True
+                self._cut_off = self._opening_cut = False  # the operator goes on instead
                 self.issues.add("takeover", self._turn_index)
                 self._outgoing.clear()
                 self._pending_metrics = None
@@ -1092,6 +1105,30 @@ class CallRuntime:
             self._quiet_ms = 0.0
             self._turn(array("h"))
 
+    def _go_on_after_pause(self, pcm_8k: bytes) -> None:
+        """Speak first if a pause cut the assistant off and nobody has said a word since."""
+        if (
+            not self._cut_off
+            or self.paused
+            or self.takeover
+            or self.finished
+            or self._ending
+            or self._outgoing
+            or (self.greeting_pending and not self.turns)  # the opening has its own wait
+            or not self.with_person
+            or self.segmenter.active
+            or self._speech_waiting()
+        ):
+            self._resumed_quiet_ms = 0.0
+            return
+        self._resumed_quiet_ms += len(pcm_8k) / 2 * 1000 / self.sample_rate
+        if self._resumed_quiet_ms >= RESUME_QUIET_MS:
+            self._resumed_quiet_ms = 0.0
+            try:
+                self._turn(None)
+            finally:
+                self._stage = "listening"
+
     def push(self, pcm_8k: bytes) -> None:
         self._processed_ms += self._speech_ms(pcm_8k)
         if self._started is None:
@@ -1127,6 +1164,7 @@ class CallRuntime:
             self._early = None  # the phrase goes on, or a new one has begun
         self._transcribe_early()
         self._answer_unfinished(pcm_8k)
+        self._go_on_after_pause(pcm_8k)
         self._live_partial()
 
     def poll(self) -> list[bytes]:
@@ -1191,25 +1229,35 @@ class CallRuntime:
             return False
         return True
 
-    def _turn(self, utterance: array) -> None:
-        """Answer one phrase; a failed voice service must not drop the call."""
+    def _turn(self, utterance: array | None) -> None:
+        """Answer one phrase, or go on without one (``None``) after a pause.
+
+        A failed voice service must not drop the call.
+        """
         notice = threading.Timer(WAIT_NOTICE_SECONDS, self._say_wait)
         notice.daemon = True
         notice.start()
         try:
-            self._take_turn(utterance)
+            if utterance is None:
+                self._go_on()
+            else:
+                self._take_turn(utterance)
             self._failures = 0
         except Exception as error:  # noqa: BLE001 - the call goes on without this reply
-            self._recover(error)
+            self._recover(error, waiting=utterance is None)
         finally:
             notice.cancel()
 
-    def _recover(self, error: Exception) -> None:
-        """Tell the operator and ask the other side to repeat, or end after more failures."""
+    def _recover(self, error: Exception, *, waiting: bool = False) -> None:
+        """Tell the operator and ask the other side to repeat, or end after more failures.
+
+        ``waiting``: they said nothing and wait for us, so there is no next phrase to try.
+        """
         self._failures += 1
         reason = describe_failure(error)
         logger.warning("A call turn failed: %s", reason)
         with self._lock:
+            self._cut_off = self.paused and not self.takeover
             if self.finished or self._ending or self.takeover or self.paused:
                 return
             if self._failures == 1:
@@ -1217,7 +1265,7 @@ class CallRuntime:
             giving_up = self._failures >= MAX_FAILURES
             epoch, pauses = self._epoch, self._pause_count
         # Nobody listens in a menu or on hold; just try again with the next phrase.
-        if giving_up or self.line == "person":
+        if giving_up or self.line == "person" or (waiting and self.with_person):
             self._say_phrase("failure" if giving_up else "repeat", as_turn=True)
         if giving_up:
             with self._lock:
@@ -1225,6 +1273,7 @@ class CallRuntime:
                 self.end_reason = self.end_reason or "service_failure"
                 if self._overtaken(epoch) or self._pause_count != pauses:
                     self._cancel_hang_up()  # the operator stepped in during the phrase
+                    self._cut_off = not self._overtaken(epoch)
 
     def _raise_alert(self, code: str, note: str) -> None:
         """Ask the operator to step in (hold the lock)."""
@@ -1273,6 +1322,8 @@ class CallRuntime:
             return
         with self._lock:
             if self.finished or self._ending or self.takeover or self.paused:
+                if as_turn and self.paused and not self.takeover:
+                    self._cut_off = True
                 return
             if kind == "wait" and self._outgoing:
                 return  # the reply made it in time
@@ -1315,7 +1366,10 @@ class CallRuntime:
         return (self.transcribe(utterance) or "").strip() if utterance else ""
 
     def _take_turn(self, utterance: array) -> None:
-        if self.finished or self._ending or (self.paused and not self.takeover):
+        if self.finished or self._ending:
+            return
+        if self.paused and not self.takeover:
+            self._cut_off = self._cut_off or bool(utterance)  # nobody hears this phrase
             return
         if self.takeover:
             # The operator is talking: record what the other side says, do not answer.
@@ -1347,6 +1401,8 @@ class CallRuntime:
             if utterance and self.with_person:
                 self.issues.add("unheard", number)
             return
+        with self._lock:  # they spoke first: this reply goes on instead
+            self._cut_off, self._opening_cut = self.paused and not self.takeover, False
         self._queue_translation(len(self.turns) - 1)
         self.last_utterance_ms = round(len(utterance) * 1000 / self.sample_rate)
         self._stage = "llm"
@@ -1368,6 +1424,43 @@ class CallRuntime:
             self._speech = None
             speech.close()
 
+    def _go_on(self) -> None:
+        """Continue the conversation after a pause; the other side said nothing."""
+        with self._lock:
+            if self.paused or self.takeover or self.finished or self._ending:
+                return
+            opening = self._opening_cut
+            self._cut_off = self._opening_cut = False
+            epoch, pauses = self._epoch, self._pause_count
+        if opening and self.greeting:
+
+            def begin() -> bool:
+                """Let them finish if they began to talk meanwhile (called under the lock)."""
+                self._cut_off = self._opening_cut = self._speech_waiting()
+                return not self._cut_off
+
+            self._stage = "tts"
+            self._speak(self.greeting, epoch=epoch, begin=begin)  # say it as it is
+            return
+        self._stage = "llm"
+        started = self.clock()
+        metrics = {
+            "turn": self._turn_index + 1,
+            "started": started,
+            "stt_ms": 0,
+            "utterance_audio_ms": 0,
+            "vad_silence_target_ms": 0,
+            "silence_ms": 0,  # nobody asked anything: the quiet second is not a slow reply
+            "vad_rms_threshold": self.segmenter.speech_rms,
+        }
+        speech = self._speech = ReplySpeech(epoch, started, pauses, dict(metrics))
+        silent = {"role": "user", "text": "", "turn": self._turn_index + 1}
+        try:
+            self._answer("", silent, speech, metrics)
+        finally:
+            self._speech = None
+            speech.close()
+
     def _answer(self, text: str, user: dict, speech: ReplySpeech, metrics: dict) -> None:
         """Get the reply, apply its decisions and speak it."""
         epoch, number = speech.epoch, user["turn"]
@@ -1382,12 +1475,17 @@ class CallRuntime:
         # to the operator changes nothing (no hold timer, outcome, alert or hang-up).
         with self._lock:
             if spoken.held_back:
-                self._unfinished = user
+                if user["text"]:
+                    self._unfinished = user
+                elif not self._overtaken(epoch):
+                    self._cut_off = True  # they began to talk; go on if it was only noise
                 self._held_replies += 1
                 if self._held_replies == 1:
                     self.issues.add("hurried", number)
                 return
             self._held_replies = 0
+            if not answer and not (spoken.end_call and self.paused):
+                self._cut_off = False  # the assistant chose to say nothing
             if self._overtaken(epoch):
                 # The operator took over meanwhile: their words replace this reply.
                 if speech.audible:  # its beginning was already spoken
@@ -1402,7 +1500,7 @@ class CallRuntime:
                 # The assistant talks to someone, so the hold is over even if the model did
                 # not say so; otherwise their speech would be skipped as hold music.
                 self.set_line("person")
-            if self.with_person:
+            if self.with_person and user["text"]:
                 self.issues.heard(user["text"], number)
             if spoken.result:
                 self.result.update(spoken.result)
@@ -1445,7 +1543,8 @@ class CallRuntime:
         self.turns.append(agent)
         self._queue_translation(len(self.turns) - 1)
         if self.on_turn is not None:
-            self.on_turn(user)
+            if user["text"]:
+                self.on_turn(user)
             self.on_turn(agent)
         self._turn_index += 1
         if not answer:
@@ -1472,7 +1571,8 @@ class CallRuntime:
                     self.end_reason = self.end_reason or "assistant"
             raise
         finally:
-            if self.with_person:
+            # Words said again after a pause are repeated on purpose.
+            if self.with_person and user["text"]:
                 with self._lock:
                     speech.tell_when_heard(lambda: self.issues.said(answer, number))
 
@@ -1535,6 +1635,9 @@ class CallRuntime:
                         # and a goodbye cut by a pause ends nothing.
                         self._ending = True
                         self.end_reason = self.end_reason or "assistant"
+                    if queued or silenced:
+                        self._cut_off = silenced
+                        self._opening_cut = silenced and text == self.greeting
             return True
 
         for part in parts:

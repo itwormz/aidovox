@@ -24,6 +24,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Pausing the assistant while it says goodbye no longer ends the call: the operator
   decides how it goes on. A pause or a takeover also cancels the hang-up planned after
   repeated service failures.
+- After such a pause the assistant no longer stays silent until the other side speaks: a
+  second after **Resume** it goes on by itself, taking the operator's hint into account.
 
 ## [0.0.5] - 2026-12-23
 

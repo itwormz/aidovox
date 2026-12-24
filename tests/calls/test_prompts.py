@@ -19,6 +19,7 @@ from aidovox.calls.prompts import (
     restore,
     shipped,
 )
+from aidovox.calls.voice_runtime import VoiceCallRuntime
 
 
 def test_saved_settings_from_before_new_templates_get_the_shipped_text():
@@ -164,3 +165,22 @@ def test_russian_instructions_name_the_language_and_the_day_in_russian():
     assert prompts.today(now) == "Сегодня среда, 2030-01-02, у нас 09:05."
     assert DEFAULTS.today(now) == "Today is Wednesday, 2030-01-02, 09:05 on our side."
     assert '"line": "person"' in prompts.pending_opening
+
+
+def test_going_on_after_a_pause_is_asked_once_and_not_remembered():
+    asked = []
+
+    class Voice:
+        def chat(self, _account, messages):
+            asked.append(messages)
+            return '{"text": "So, is tomorrow possible?"}'
+
+    runtime = VoiceCallRuntime(Voice(), "a").factory(None)
+    runtime.coach("Ask about tomorrow")
+    assert runtime.reply("").text == "So, is tomorrow possible?"
+    assert asked[0][-1] == {"role": "user", "content": DEFAULTS.after_pause}
+    assert "Ask about tomorrow" in asked[0][-2]["content"]
+    runtime.reply("Yes.")
+    spoken = [line["content"] for line in asked[1]]
+    assert DEFAULTS.after_pause not in spoken and "" not in spoken
+    assert DEFAULTS.after_pause != shipped("ru").after_pause
