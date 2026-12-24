@@ -20,6 +20,7 @@ from aidovox.telephony.audiosocket import (
     encode_frame,
 )
 from aidovox.telephony.runtime import (
+    MAX_FAILURES,
     AudioSocketServer,
     CallRuntime,
     KeypadError,
@@ -1752,3 +1753,136 @@ def test_an_interrupted_greeting_does_not_continue(interrupt, begin):
         runtime.greeting_pending = True
         runtime.greet()
     assert runtime.take_frame() is None
+
+
+def ending_call(kind):
+    """A call the assistant is about to end: with a goodbye, silently or after failures."""
+
+    def reply(_text):
+        if kind == "failures":
+            raise RuntimeError("service down")
+        return SpokenReply("" if kind == "silent" else "Goodbye.", end_call=True)
+
+    runtime = CallRuntime(
+        transcribe=lambda _: "Hello.",
+        reply=reply,
+        synthesize=lambda _: array("h", [500] * 24000),
+        phrases=lambda _: "One moment.",
+    )
+    runtime.line = "person"
+    return runtime
+
+
+@pytest.mark.parametrize("kind", ["goodbye", "silent", "failures"])
+@pytest.mark.parametrize("step_in", [CallRuntime.pause, lambda call: call.set_takeover(True)])
+def test_stepping_in_cancels_the_planned_hang_up(kind, step_in):
+    runtime = ending_call(kind)
+    for _ in range(MAX_FAILURES if kind == "failures" else 1):
+        runtime._turn(array("h", [900] * 1600))
+    assert runtime._ending
+    step_in(runtime)
+    assert runtime.take_frame() is None
+    assert not runtime.finished
+    assert runtime.end_reason == ""
+
+
+@pytest.mark.parametrize("answer", ["Goodbye.", ""])
+def test_a_goodbye_decided_during_a_pause_does_not_end_the_call(answer):
+    def reply(_text):
+        runtime.pause()
+        return SpokenReply(answer, end_call=True)
+
+    runtime = CallRuntime(
+        transcribe=lambda _: "Hello.",
+        reply=reply,
+        synthesize=lambda _: array("h", [500] * 24000),
+    )
+    runtime._take_turn(array("h", [900] * 1600))
+    runtime.resume()
+    assert runtime.take_frame() is None
+    assert not runtime.finished
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_goodbye_cut_by_a_quick_pause_does_not_end_the_call(fails):
+    def interrupt(runtime):
+        pause_and_resume(runtime)
+        if fails:
+            raise RuntimeError("voice down")
+
+    runtime = interrupted_voice(interrupt)
+    runtime.reply = lambda _: SpokenReply("Goodbye and thank you.", end_call=True)
+    runtime._turn(array("h", [900] * 1600))
+    assert runtime.take_frame() is None
+    assert not runtime.finished
+
+
+@pytest.mark.parametrize("step_in", [CallRuntime.pause, pause_and_resume, take_over_and_hand_back])
+def test_stepping_in_while_giving_up_does_not_end_the_call(step_in):
+    runtime = ending_call("failures")
+    say, said = runtime._say_phrase, []
+
+    def say_then_step_in(kind, **options):
+        say(kind, **options)
+        said.append(kind)
+        if kind == "failure":
+            step_in(runtime)
+
+    runtime._say_phrase = say_then_step_in
+    phrase = array("h", [900] * 1600)
+    for _ in range(MAX_FAILURES):
+        runtime._turn(phrase)
+    runtime.resume()
+    assert runtime.take_frame() is None
+    assert not runtime.finished
+    runtime._turn(phrase)  # failures are counted anew
+    assert said == ["repeat"] * (MAX_FAILURES - 1) + ["failure", "repeat"]
+
+
+def test_a_goodbye_that_fails_during_an_earlier_pause_does_not_end_the_call():
+    def transcribe(_audio):
+        runtime.pause()
+        return "Hello."
+
+    def synthesize(_text):
+        raise RuntimeError("voice down")
+
+    runtime = CallRuntime(
+        transcribe=transcribe,
+        reply=lambda _: SpokenReply("Goodbye.", end_call=True),
+        synthesize=synthesize,
+    )
+    runtime._turn(array("h", [900] * 1600))
+    assert runtime.take_frame() is None
+    assert not runtime.finished
+
+
+def test_a_goodbye_spoken_while_written_is_cut_by_a_pause():
+    def reply(_text):
+        runtime.say("Thank you. ")
+        assert runtime.went_ahead()
+        pause_and_resume(runtime)
+        return SpokenReply("Thank you. Goodbye.", end_call=True)
+
+    runtime = CallRuntime(
+        transcribe=lambda _: "Hello.",
+        reply=reply,
+        synthesize=lambda _: array("h", [500] * 24000),
+    )
+    runtime._turn(array("h", [900] * 1600))
+    assert runtime.take_frame() is None
+    assert not runtime.finished
+
+
+def test_a_silent_end_decided_after_a_pause_was_over_ends_the_call():
+    runtime = ending_call("silent")
+    decide = runtime.reply
+
+    def reply(text):
+        pause_and_resume(runtime)
+        return decide(text)
+
+    runtime.reply = reply
+    runtime._turn(array("h", [900] * 1600))
+    assert runtime.take_frame() is None
+    assert runtime.finished

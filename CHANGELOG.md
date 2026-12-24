@@ -11,6 +11,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - After a quick pause and resume during a long reply or the greeting, the assistant no
   longer goes on from the middle of the phrase. The same holds for the greeting after a
   takeover that is handed back at once.
+- Pausing the assistant while it says goodbye no longer ends the call: the operator
+  decides how it goes on. A pause or a takeover also cancels the hang-up planned after
+  repeated service failures.
 
 ## [0.0.5] - 2026-12-23
 

@@ -300,6 +300,7 @@ class ReplySpeech:
 
     epoch: int
     asked: float  # when the model got the request
+    pauses: int  # the operator's pauses before this reply
     metrics: dict = field(default_factory=dict)
     text: str = ""
     end_call: bool = False
@@ -600,9 +601,16 @@ class CallRuntime:
             self._pause_count += 1
             self._outgoing.clear()
             self._pending_metrics = None
+            self._cancel_hang_up()
 
     def resume(self) -> None:
         self.paused = False
+
+    def _cancel_hang_up(self) -> None:
+        """The operator stepped in: no hang-up after the last words (hold the lock)."""
+        if self._ending and not self.finished:
+            self._ending, self.end_reason = False, ""
+            self._failures = 0  # the call goes on: count failures anew
 
     def stop(self, reason: str = "operator") -> None:
         """End the call; the server closes the socket so Asterisk hangs up."""
@@ -758,8 +766,7 @@ class CallRuntime:
                 self._outgoing.clear()
                 self._pending_metrics = None
                 # The assistant's plans end here: no hang-up after its goodbye, no more keys.
-                if self._ending and self.end_reason == "assistant":
-                    self._ending, self.end_reason = False, ""
+                self._cancel_hang_up()
                 if self._keypad_job is not None:
                     self._keypad_job.stop()
             return True
@@ -1185,14 +1192,16 @@ class CallRuntime:
             if self._failures == 1:
                 self._raise_alert("service", reason)
             giving_up = self._failures >= MAX_FAILURES
+            epoch, pauses = self._epoch, self._pause_count
         # Nobody listens in a menu or on hold; just try again with the next phrase.
         if giving_up or self.line == "person":
             self._say_phrase("failure" if giving_up else "repeat", as_turn=True)
         if giving_up:
             with self._lock:
-                if not self.takeover:
-                    self._ending = True
-                    self.end_reason = self.end_reason or "service_failure"
+                self._ending = True
+                self.end_reason = self.end_reason or "service_failure"
+                if self._overtaken(epoch) or self._pause_count != pauses:
+                    self._cancel_hang_up()  # the operator stepped in during the phrase
 
     def _raise_alert(self, code: str, note: str) -> None:
         """Ask the operator to step in (hold the lock)."""
@@ -1329,7 +1338,7 @@ class CallRuntime:
             "silence_ms": self.segmenter.ended_silence_ms if utterance else target,
             "vad_rms_threshold": self.segmenter.speech_rms,
         }
-        speech = self._speech = ReplySpeech(epoch, self.clock(), dict(metrics))
+        speech = self._speech = ReplySpeech(epoch, self.clock(), self._pause_count, dict(metrics))
         try:
             self._answer(text, user, speech, metrics)
         finally:
@@ -1379,7 +1388,7 @@ class CallRuntime:
                 self.outcome = outcome
             if alert:
                 self._raise_alert(alert, note)
-            if spoken.end_call and not answer and not keys:
+            if spoken.end_call and not answer and not keys and not self.paused:
                 # A recorded survey or message needs no goodbye: hang up after playback.
                 self._ending = True
                 self.end_reason = self.end_reason or "assistant"
@@ -1434,7 +1443,8 @@ class CallRuntime:
             )
         except Exception:
             with self._lock:
-                if spoken.end_call and not self._overtaken(epoch):
+                paused = self.paused or self._pause_count != speech.pauses
+                if spoken.end_call and not paused and not self._overtaken(epoch):
                     self._ending = True  # hang up even if the goodbye could not be spoken
                     self.end_reason = self.end_reason or "assistant"
             raise
@@ -1497,8 +1507,9 @@ class CallRuntime:
                     if record is not None:
                         record["reply_audio_ms"] = queued * FRAME_MS
                         record.setdefault("end_call", end_call())
-                    if end_call():
-                        # Decided with the last audio: a takeover never inherits this hang-up.
+                    if end_call() and not silenced:
+                        # Decided with the last audio: a takeover never inherits this hang-up,
+                        # and a goodbye cut by a pause ends nothing.
                         self._ending = True
                         self.end_reason = self.end_reason or "assistant"
             return True
