@@ -124,6 +124,28 @@ def readiness(client):
     return client.get("/api/readiness").json()
 
 
+def test_a_tab_that_closes_while_the_line_is_checked_is_already_offline(client, monkeypatch):
+    save(client)
+    service = client.app.state.readiness
+    with client.websocket_connect("/api/bridge", headers=ORIGIN) as socket:
+        tab = Tab(socket, ollama)
+        client.post("/api/voice/profiles/llm/test", json={})
+        client.post("/api/voice/profiles/llm/activate", json={})
+    tab.thread.join(3)
+    closed = []
+    monkeypatch.setattr(service.voice, "browser_offline", lambda *_: bool(closed))
+
+    async def line(_account_id):
+        closed.append(True)
+        return "ready"
+
+    monkeypatch.setattr(service, "_telephony", line)
+    report = readiness(client)
+    state = {c["component"]: c["state"] for c in report["components"]}
+    assert (state["telephony"], state["llm"]) == ("ready", "browser_offline")
+    assert report["can_call"] is False
+
+
 def test_a_page_that_cannot_reach_the_model_is_a_failed_connection(client):
     save(client)
     with client.websocket_connect("/api/bridge", headers=ORIGIN) as socket:

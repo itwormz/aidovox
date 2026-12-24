@@ -45,6 +45,8 @@ class ReadinessService:
         self.telephony = telephony
 
     async def report(self, account_id: str) -> ReadinessReport:
+        # First: the line takes a while to answer, and a tab with a model may close meanwhile.
+        telephony = await self._telephony(account_id)
         stt = self._component(account_id, "stt")
         llm = self._component(account_id, "llm")
         tts = self._component(account_id, "tts")
@@ -55,7 +57,6 @@ class ReadinessService:
         }.get(llm, "missing")
         # The check before turning it on has already produced sound, with or without a name.
         voice = "ready" if tts == "active" else "missing"
-        telephony = await self._telephony(account_id)
         components = [
             ReadinessComponent(component="core", state="ready"),
             ReadinessComponent(component="stt", state=stt),

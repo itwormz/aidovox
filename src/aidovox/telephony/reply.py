@@ -34,6 +34,8 @@ class ReplySpeech:
     pauses: int  # the operator's pauses before this reply
     metrics: dict = field(default_factory=dict)
     text: str = ""
+    first: str = ""  # the part the playback starts with
+    voiced: str = ""  # the parts whose sound is ready
     end_call: bool = False
     parts: asyncio.Queue[str | None] = field(default_factory=asyncio.Queue)
     task: asyncio.Task | None = None  # speaks the parts
@@ -51,8 +53,8 @@ class ReplySpeech:
         return self.audible
 
     def heard(self) -> str:
-        """The beginning that was spoken while the rest was being written."""
-        return self.text.strip() if self.audible else ""
+        """The beginning that was spoken: whole parts, or the first one as soon as it starts."""
+        return (self.voiced or self.first).strip() if self.audible else ""
 
     def note_sound(self) -> None:
         self.sounded = True
@@ -104,7 +106,9 @@ class ReplySpeech:
 
     async def _written(self) -> AsyncGenerator[str]:
         while (part := await self.parts.get()) is not None:
+            self.first = self.first or part
             yield part
+            self.voiced += part
             # Synthesized. Without any sound there is nothing to wait for either.
             self.settled.set()
 

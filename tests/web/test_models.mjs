@@ -73,6 +73,17 @@ test("a model on this computer goes through the tab, and only while its address 
   assert.deepEqual([sent[6][2].source_kind, sent[6][2].via_browser], ["external_endpoint", false]);
 });
 
+test("only the addresses the tab can reach go through it", async () => {
+  const { card, sent } = page();
+  const { service, address, buttons } = form(card(empty));
+  service.value = "2";
+  service.onchange();
+  address.value = "http://[::1]:11434/v1";
+  address.oninput();
+  await buttons[0].onclick();
+  assert.deepEqual([sent[0][2].source_kind, sent[0][2].via_browser], ["local_endpoint", false]);
+});
+
 test("a model that fails its check stays off and says why", async () => {
   const { card, sent } = page({ ok: false, code: "auth" });
   const box = card(empty), { token, buttons } = form(box);

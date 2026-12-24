@@ -147,10 +147,11 @@ window.Models = (() => {
     model.value = saved.model_id || first[2];
     voice.value = (saved.model_id ? saved.voice : first[4]) || "";
     address.placeholder = "http://127.0.0.1:8000/v1";
+    // The page can only reach these addresses; others go from the server.
+    const throughTab = () => tab.checked && window.Bridge.own(address.value.trim());
     const adapt = () => {
-      const local = loopback(address.value.trim());
-      tabLine.hidden = !local;
-      const kept = saved.credential_configured && origin(address.value) === origin(saved.base_url) && tab.checked === Boolean(saved.via_browser);
+      tabLine.hidden = !window.Bridge.own(address.value.trim());
+      const kept = saved.credential_configured && origin(address.value) === origin(saved.base_url) && throughTab() === Boolean(saved.via_browser);
       token.placeholder = kept ? tr("Ключ сохранён", "Key saved") : loopback(address.value.trim()) ? tr("Обычно не нужен", "Usually not needed") : "";
     };
     // Asks a server on this computer what it has, so nobody types model names by hand.
@@ -159,7 +160,7 @@ window.Models = (() => {
       const turn = ++search;
       offered.replaceChildren();
       result.textContent = "";
-      if (!tab.checked || optional || !window.Bridge.own(address.value.trim())) return;
+      if (optional || !throughTab()) return;
       try {
         const names = await window.Bridge.models(address.value.trim());
         if (turn !== search) return;
@@ -207,7 +208,7 @@ window.Models = (() => {
       const url = address.value.trim(), path = "/api/voice/profiles/" + profile.component;
       const payload = {
         source_kind: loopback(url) ? "local_endpoint" : "external_endpoint",
-        adapter: optional ? "systemone" : "openai_compatible", model_id: model.value.trim(), base_url: url, via_browser: tab.checked && loopback(url), timeout_seconds: (origin(url) === origin(saved.base_url) && saved.timeout_seconds) || (optional ? 10 : 60), headers: {},
+        adapter: optional ? "systemone" : "openai_compatible", model_id: model.value.trim(), base_url: url, via_browser: throughTab(), timeout_seconds: (origin(url) === origin(saved.base_url) && saved.timeout_seconds) || (optional ? 10 : 60), headers: {},
       };
       if (voice.value.trim()) payload.voice = voice.value.trim();
       if (token.value.trim()) payload.token = token.value.trim();

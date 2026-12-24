@@ -1431,7 +1431,7 @@ def test_a_call_is_saved_at_once_when_they_hang_up_before_the_reply(monkeypatch,
         await server.stop()
 
     asyncio.run(scenario())
-    assert saved == [["hello"] if stage == "llm" else ["hello", "Too late."]]
+    assert [text for text in saved[0] if text] == ["hello"]
 
 
 def hung_up_while_thinking(reply: SpokenReply, **state) -> CallRuntime:
@@ -1738,6 +1738,47 @@ def test_hanging_up_during_a_streamed_reply_keeps_its_spoken_beginning():
     push_frames(runtime, speech(20) + silence(30))
     assert lines(runtime)[-1] == ("agent", "Good morning to everyone.")
     assert runtime.outcome == "resolved"
+
+
+@pytest.mark.parametrize("written", [False, True])
+def test_a_sentence_still_without_sound_at_the_hang_up_is_not_in_the_transcript(written):
+    waiting = asyncio.Event()
+
+    async def pieces(runtime, _voice):
+        yield '{"text": "Good morning to everyone. And'
+        await until(lambda: runtime._outgoing)
+        yield " more is coming. And"
+        if not written:
+            await waiting.wait()
+            runtime.line_closed()
+        yield ' more", "end_call": false}'
+
+    runtime, voice = make_streaming_call(pieces)
+    sound = samples([1000] * 9600).tobytes()
+
+    async def synthesize(_account: str, text: str, _fmt: str) -> bytes:
+        if "coming" in text or "more" in text:
+            waiting.set()
+            await asyncio.sleep(30)
+        return sound
+
+    voice.synthesize = synthesize
+
+    async def hang_up() -> None:
+        await waiting.wait()
+        await asyncio.sleep(0.05)
+        runtime.line_closed()
+
+    async def scenario() -> None:
+        leaving = asyncio.create_task(hang_up()) if written else None
+        async with asyncio.timeout(5):
+            await runtime.push(to_bytes(speech(20) + silence(30)))
+        if leaving is not None:
+            await leaving
+
+    drive(scenario())
+    said = [text for role, text in lines(runtime) if role == "agent"]
+    assert said == ["Good morning to everyone."]
 
 
 def test_takeover_during_a_streamed_reply_keeps_its_spoken_beginning():

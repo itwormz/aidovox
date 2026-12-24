@@ -1285,7 +1285,9 @@ class CallRuntime:
             this = asyncio.current_task()
             if not self.closed or (this is not None and this.cancelling()):
                 raise
-            if speech.heard() and self._turn_index < user["turn"]:
+            if self._turn_index >= user["turn"]:
+                self._keep_only_heard(speech, user["turn"])
+            elif speech.heard():
                 said = {"role": "agent", "text": speech.heard(), "turn": user["turn"]}
                 self.turns.append(said)
                 self._queue_translation(len(self.turns) - 1)
@@ -1293,6 +1295,19 @@ class CallRuntime:
             self._speech = self._answering = None
             self._unanswered = self._unanswered or (self.closed and bool(user["text"]))
             await speech.close()
+
+    def _keep_only_heard(self, speech: ReplySpeech, number: int) -> None:
+        """Take back the words of a reply already noted down that never got a sound."""
+        index = next(
+            i
+            for i in reversed(range(len(self.turns)))
+            if self.turns[i]["role"] == "agent" and self.turns[i]["turn"] == number
+        )
+        if speech.task is not None:
+            self.turns[index]["text"] = speech.heard()
+        elif not speech.sounded:
+            self.turns[index]["text"] = ""
+        self.translations.pop(index, None)
 
     def line_closed(self) -> None:
         """The other side is gone: nothing more is said, but their last words still count."""
