@@ -1595,6 +1595,25 @@ def test_hand_back_waits_for_every_phrase_of_the_operator(monkeypatch):
     assert lines(runtime) == [("operator", "a phrase")] * 3
 
 
+def test_hand_back_does_not_wait_long_for_recognition_that_hangs(monkeypatch):
+    monkeypatch.setattr("aidovox.telephony.runtime.OPERATOR_NOTE_SECONDS", 0.1)
+
+    async def transcribe(_audio: array) -> str:
+        await asyncio.sleep(60)
+        return ""
+
+    runtime = make_runtime(transcribe=transcribe)
+    runtime.take_over()
+    runtime.speak_operator(to_bytes((speech(20) + silence(40)) * 8))
+
+    async def hand_back() -> None:
+        async with asyncio.timeout(0.5):  # not once more for each phrase
+            await runtime.hand_back()
+
+    drive(hand_back())
+    assert runtime.takeover is False
+
+
 def test_takeover_during_a_streamed_reply_keeps_its_spoken_beginning():
     async def pieces(runtime, _voice):
         yield '{"text": "Good morning to everyone. And'

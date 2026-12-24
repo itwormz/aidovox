@@ -746,9 +746,13 @@ class CallRuntime:
             if not self.takeover or self._epoch != epoch:
                 return
             # The operator's last phrase belongs to the dialogue before the assistant resumes.
-            # Each phrase has its own time: a slow model may recognize them one by one.
-            for note in list(self._operator_notes):
-                await asyncio.wait([note], timeout=OPERATOR_NOTE_SECONDS)
+            # A slow model may recognize the phrases one by one: go on while it does.
+            while pending := [note for note in self._operator_notes if not note.done()]:
+                done, _ = await asyncio.wait(
+                    pending, timeout=OPERATOR_NOTE_SECONDS, return_when=asyncio.FIRST_COMPLETED
+                )
+                if not done:
+                    break
             self._operator_notes.clear()
             rest = self._operator_segmenter.flush()
             if rest is not None:
