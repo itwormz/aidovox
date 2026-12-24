@@ -422,6 +422,7 @@ class CallRuntime:
         self._utterance = 0
         self._answering: asyncio.Task | None = None
         self.closed = False  # the other side is no longer on the line
+        self._unanswered = False  # they hung up before the reply to their last words
 
     def spawn(self, work: Coroutine) -> asyncio.Task:
         """Run ``work`` beside the call; whatever is left ends with ``finish_background``."""
@@ -831,7 +832,11 @@ class CallRuntime:
         self._ended = self.clock()  # the report is not a part of the call
         self._remember_unfinished()
         talked = any(turn["role"] == "agent" and turn["text"] for turn in self.turns)
-        if self._report is None or not talked or (self.outcome and self.result):
+        if (
+            self._report is None
+            or not (talked or self._unanswered)
+            or (self.outcome and self.result)
+        ):
             return
         try:
             outcome, result = await self._report()
@@ -1096,10 +1101,12 @@ class CallRuntime:
         reason = describe_failure(error)
         logger.warning("A call turn failed: %s", reason)
         self._cut_off = self.paused and not self.takeover
-        if self.finished or self._ending or self.takeover or self.paused or self.closed:
+        if self.finished or self._ending or self.takeover or self.paused:
             return
         if self._failures == 1:
             self._raise_alert("service", reason)
+        if self.closed:
+            return  # nobody to ask for a repeat
         giving_up = self._failures >= MAX_FAILURES
         epoch, pauses = self._epoch, self._pause_count
         # Nobody listens in a menu or on hold; just try again with the next phrase.
@@ -1284,6 +1291,7 @@ class CallRuntime:
                 self._queue_translation(len(self.turns) - 1)
         finally:
             self._speech = self._answering = None
+            self._unanswered = self._unanswered or (self.closed and bool(user["text"]))
             await speech.close()
 
     def line_closed(self) -> None:
@@ -1380,7 +1388,7 @@ class CallRuntime:
             self.outcome = outcome
         if alert:
             self._raise_alert(alert, note)
-        if spoken.end_call and not answer and not keys and not self.paused:
+        if spoken.end_call and not answer and not keys and not self.paused and not self.closed:
             # A recorded survey or message needs no goodbye: hang up after playback.
             self._ending = True
             self.end_reason = self.end_reason or "assistant"

@@ -1472,6 +1472,31 @@ def test_a_phrase_recognized_after_the_hang_up_still_counts():
     assert lines(runtime)[0][0] == "user" and runtime.summary()["outcome"] == "closed"
 
 
+def test_a_hang_up_after_the_first_phrase_still_gets_the_final_report():
+    runtime = hung_up_while_thinking(SpokenReply("Thank you, goodbye."))
+    runtime._report = lambda: ("closed", {"opens": "Mon"})
+    runtime.complete_report()
+    summary = runtime.summary()
+    assert (summary["outcome"], summary["result"]) == ("closed", {"opens": "Mon"})
+
+
+def test_a_silent_end_after_the_hang_up_keeps_the_phrases_that_still_wait():
+    runtime = hung_up_while_thinking(SpokenReply("", True, line="survey", outcome="closed"))
+    push_frames(runtime, speech(20) + silence(40))  # it was already on its way to us
+    assert [role for role, _ in lines(runtime)].count("user") == 2
+    assert runtime.summary()["outcome"] == "closed"
+
+
+def test_a_failure_after_the_hang_up_is_reported_to_the_operator():
+    async def fail(_text: str) -> SpokenReply:
+        runtime.line_closed()
+        raise VoiceError("llm_failed")
+
+    runtime = make_runtime(reply=fail, phrases=lambda kind: kind)
+    push_frames(runtime, speech(20) + silence(40))
+    assert runtime.alerts == ["service"] and runtime.poll() == []
+
+
 def test_keys_pressed_before_the_menu_hung_up_stay_in_the_transcript():
     async def scenario() -> CallRuntime:
         async def sender(_channel: str, digit: str) -> None:
