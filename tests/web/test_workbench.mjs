@@ -1014,31 +1014,6 @@ test("saving a model profile submits a typed token and clears it locally", async
   assert.doesNotMatch(ui.element("models-components").querySelectorAll("*").map(node => node.textContent).join(" "), /synthetic-voice-secret-token/);
 });
 
-test("voices screen renders profiles, references and quality issues", async () => {
-  const ui = workbench();
-  ui.execute(`api=async()=>[{id:'v1',display_name:'Synthetic voice',consent_confirmed:true,active:true,created_at:'',updated_at:'',references:[
-    {id:'r1',locale:'ru',transcript:'privet',duration_ms:1500,quality:{ok:true,issues:[]},status:'verified',created_at:''},
-    {id:'r2',locale:'ru',transcript:null,duration_ms:500,quality:{ok:false,issues:['too_short']},status:'failed',created_at:''}
-  ]}]`);
-  await ui.execute("loadVoices()");
-  assert.equal(ui.element("voices-panel").hidden, false);
-  const text = ui.element("voices-list").querySelectorAll("*").map(node => node.textContent).join(" ");
-  assert.match(text, /Synthetic voice/);
-  assert.match(text, /Verified/);
-  assert.match(text, /too short/);
-  assert.match(text, /Active/);
-});
-
-test("creating a voice profile posts name and consent", async () => {
-  const ui = workbench();
-  ui.execute(`let bodies=[]; api=async(path,body)=>{ if(body) bodies.push({path,body}); return []; };`);
-  ui.execute("$('voice-name').value='Synthetic voice'; $('voice-consent').checked=true;");
-  await ui.execute("$('voice-create').onclick()");
-  const created = ui.execute("bodies").find(item => item.path === "/api/voice/voices");
-  assert.equal(created.body.display_name, "Synthetic voice");
-  assert.equal(created.body.consent_confirmed, true);
-});
-
 test("readiness renders capabilities and component states", () => {
   const ui = workbench();
   ui.execute("renderReadiness({components:[{component:'core',state:'ready'},{component:'telephony',state:'missing'}],can_create_tasks:true,can_run_dry_run:true,can_call:false})");

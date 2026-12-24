@@ -4,7 +4,7 @@ import asyncio
 import base64
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth import AuthService, Principal, get_auth_service, get_web_administrator
@@ -15,8 +15,6 @@ from ..voice.contracts import (
     ComponentProfileWrite,
     LoopbackRequest,
     StatusContext,
-    VoiceProfileCreate,
-    VoiceReferenceWrite,
 )
 
 
@@ -168,104 +166,6 @@ def build_voice_router() -> APIRouter:
         return request.app.state.voice.deactivate_profile(
             principal.account_id, "decision"
         ).model_dump()
-
-    @router.get("/voices")
-    async def voices(
-        request: Request, principal: Annotated[Principal, Depends(get_web_administrator)]
-    ) -> list[dict]:
-        profiles = request.app.state.voice_profiles.list_profiles(principal.account_id)
-        return [profile.model_dump() for profile in profiles]
-
-    @router.post("/voices", status_code=201)
-    async def create_voice(
-        payload: VoiceProfileCreate,
-        request: Request,
-        principal: Annotated[Principal, Depends(get_web_administrator)],
-        auth: Annotated[AuthService, Depends(get_auth_service)],
-        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
-    ) -> dict:
-        auth.require_csrf(principal, csrf_token)
-        return request.app.state.voice_profiles.create_profile(
-            principal.account_id, payload
-        ).model_dump()
-
-    @router.delete("/voices/{profile_id}", status_code=204)
-    async def delete_voice(
-        profile_id: str,
-        request: Request,
-        principal: Annotated[Principal, Depends(get_web_administrator)],
-        auth: Annotated[AuthService, Depends(get_auth_service)],
-        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
-    ) -> None:
-        auth.require_csrf(principal, csrf_token)
-        request.app.state.voice_profiles.delete_profile(principal.account_id, profile_id)
-
-    @router.post("/voices/{profile_id}/references")
-    async def add_reference(
-        profile_id: str,
-        payload: VoiceReferenceWrite,
-        request: Request,
-        principal: Annotated[Principal, Depends(get_web_administrator)],
-        auth: Annotated[AuthService, Depends(get_auth_service)],
-        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
-    ) -> dict:
-        auth.require_csrf(principal, csrf_token)
-        return request.app.state.voice_profiles.add_reference(
-            principal.account_id, profile_id, payload
-        ).model_dump()
-
-    @router.get("/voices/{profile_id}/references/{reference_id}/audio")
-    async def reference_audio(
-        profile_id: str,
-        reference_id: str,
-        request: Request,
-        principal: Annotated[Principal, Depends(get_web_administrator)],
-    ) -> Response:
-        audio = request.app.state.voice_profiles.read_audio(principal.account_id, reference_id)
-        return Response(content=audio, media_type="audio/wav")
-
-    @router.post("/voices/{profile_id}/references/{reference_id}/verify")
-    async def verify_reference(
-        profile_id: str,
-        reference_id: str,
-        request: Request,
-        principal: Annotated[Principal, Depends(get_web_administrator)],
-        auth: Annotated[AuthService, Depends(get_auth_service)],
-        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
-    ) -> dict:
-        auth.require_csrf(principal, csrf_token)
-        audio = request.app.state.voice_profiles.read_audio(principal.account_id, reference_id)
-        recognized = await asyncio.to_thread(
-            request.app.state.voice.transcribe, principal.account_id, audio
-        )
-        return request.app.state.voice_profiles.verify_reference(
-            principal.account_id, reference_id, recognized
-        ).model_dump()
-
-    @router.delete("/voices/{profile_id}/references/{reference_id}", status_code=204)
-    async def delete_reference(
-        profile_id: str,
-        reference_id: str,
-        request: Request,
-        principal: Annotated[Principal, Depends(get_web_administrator)],
-        auth: Annotated[AuthService, Depends(get_auth_service)],
-        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
-    ) -> None:
-        auth.require_csrf(principal, csrf_token)
-        request.app.state.voice_profiles.delete_reference(principal.account_id, reference_id)
-
-    @router.post("/voices/{profile_id}/activate")
-    async def activate_voice(
-        profile_id: str,
-        request: Request,
-        principal: Annotated[Principal, Depends(get_web_administrator)],
-        auth: Annotated[AuthService, Depends(get_auth_service)],
-        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
-    ) -> dict:
-        auth.require_csrf(principal, csrf_token)
-        result = request.app.state.voice_profiles.activate_profile(principal.account_id, profile_id)
-        request.app.state.tasks.invalidate_preflights(principal.account_id)
-        return result.model_dump()
 
     @router.post("/loopback")
     async def loopback(

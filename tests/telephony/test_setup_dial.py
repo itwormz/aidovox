@@ -24,7 +24,6 @@ def test_setup_preserves_working_profiles_on_failed_probe(fresh):
     result = c.post(ROUTER, json={**MODEL, "stt": "different", "tts": "invalid"}).json()
     assert result == {"ok": False, "error": "model", "component": "tts"}
     assert c.get("/api/voice/profiles").json() == profiles
-    assert not state.voice_profiles.has_active(account)
     assert any(
         v["component"] == "voice" and v["state"] == "ready"
         for v in c.get("/api/readiness").json()["components"]

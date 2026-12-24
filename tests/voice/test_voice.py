@@ -280,3 +280,22 @@ def test_voice_settings_require_human_administrator_and_csrf(voice):
         ).status_code
         == 403
     )
+
+
+def test_a_synthesis_server_without_a_voice_name_is_a_ready_voice(voice):
+    app, client, account, _ = voice
+
+    def state() -> str:
+        report = client.get("/api/readiness").json()
+        return next(c["state"] for c in report["components"] if c["component"] == "voice")
+
+    assert state() == "missing"
+    with app.state.database.transaction() as connection:
+        connection.execute(
+            "INSERT INTO voice_component_profiles(account_id, component, source_kind, adapter, "
+            "model_id, base_url, timeout_seconds, state, active, created_at, updated_at) VALUES "
+            "(?, 'tts', 'local_endpoint', 'openai_compatible', 'm', 'http://127.0.0.1:9/v1', 30, "
+            "'active', 1, 'c', 'u')",
+            (account,),
+        )
+    assert state() == "ready"
