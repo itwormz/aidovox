@@ -69,7 +69,7 @@ class Tab:
 
 
 def ollama(message):
-    if message["url"].endswith("/models"):
+    if message["path"].endswith("/models"):
         return 200, "application/json", [b'{"data": [{"id": ', b'"synthetic:latest"}]}']
     line = b'data: {"choices": [{"delta": {"content": "%s"}, "finish_reason": %s}]}\n\n'
     return 200, "text/event-stream", [line % (b"Good ", b"null"), line % (b"day", b'"stop"')]
@@ -99,10 +99,8 @@ def test_a_model_behind_the_tab_is_checked_used_and_missed_when_the_tab_closes(c
             "day",
         ]
         sent = tab.seen[-1]
-        assert (sent["method"], sent["url"]) == (
-            "POST",
-            "http://127.0.0.1:11434/v1/chat/completions",
-        )
+        place = [sent[name] for name in ("method", "host", "port", "path", "query")]
+        assert place == ["POST", "127.0.0.1", 11434, "/v1/chat/completions", ""]
         assert json.loads(base64.b64decode(sent["body"]))["model"] == "synthetic"
         assert not {"host", "user-agent", "content-length"} & set(sent["headers"])
         state = {c["component"]: c["state"] for c in readiness(client)["components"]}
