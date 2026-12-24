@@ -125,8 +125,9 @@ A finding names the exact steps that lead to a wrong result. Turn it into a test
    `pyproject.toml` and `uv.lock`, dates the changelog entry in UTC and opens
    `release/v<version>` against `main` as `release: v<version>`. It stops if `dev`
    lacks a commit from `main`.
-3. Review the release pull request, wait for the checks and merge it. The same
-   workflow tags the merge commit `v<version>` with `RELEASE_TOKEN`. The tag starts
+3. Review the release pull request, wait for the checks and merge it. Codecov compares
+   the coverage of the Python code with the last release and lists untested new lines;
+   it does not cover the web UI. After the merge the same workflow tags the merge commit `v<version>` with `RELEASE_TOKEN`. The tag starts
    **Release**, which builds both images for amd64 and arm64, publishes `<version>`
    and `latest` to GHCR with provenance attestations, and creates the GitHub release
    from the changelog section.
