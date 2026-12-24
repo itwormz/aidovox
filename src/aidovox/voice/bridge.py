@@ -10,9 +10,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import itertools
-import queue
-import threading
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -27,76 +25,70 @@ class BrowserOffline(httpx.ConnectError):
     """No tab carries requests to the operator's computer right now."""
 
 
+Answers = asyncio.Queue[tuple[str, Any]]
+
+
 class BridgeLink:
-    """One connected tab. Requests come from worker threads, answers from the event loop."""
+    """One connected tab: requests go to its outbox, answers come back by number."""
 
     def __init__(self, session: str | None) -> None:
         self.session = session
         self.outbox: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()  # None: closed
-        self._loop = asyncio.get_running_loop()
         self._ids = itertools.count(1)
-        self._waiting: dict[int, queue.SimpleQueue[tuple[str, Any]]] = {}
-        self._lock = threading.Lock()
+        self._waiting: dict[int, Answers] = {}
         self._closed = False
 
-    def ask(self, message: dict[str, Any]) -> tuple[int, queue.SimpleQueue[tuple[str, Any]]]:
-        answers: queue.SimpleQueue[tuple[str, Any]] = queue.SimpleQueue()
-        with self._lock:
-            if self._closed:
-                raise BrowserOffline("the tab with the models is closed")
-            number = next(self._ids)
-            self._waiting[number] = answers
-            self._loop.call_soon_threadsafe(self.outbox.put_nowait, {"id": number, **message})
+    def ask(self, message: dict[str, Any]) -> tuple[int, Answers]:
+        if self._closed:
+            raise BrowserOffline("the tab with the models is closed")
+        number, answers = next(self._ids), Answers()
+        self._waiting[number] = answers
+        self.outbox.put_nowait({"id": number, **message})
         return number, answers
 
     def forget(self, number: int) -> None:
         """Stop a request nobody waits for any more; a finished one is already gone."""
-        with self._lock:
-            if self._waiting.pop(number, None) is not None and not self._closed:
-                message = {"id": number, "cancel": True}
-                self._loop.call_soon_threadsafe(self.outbox.put_nowait, message)
+        if self._waiting.pop(number, None) is not None and not self._closed:
+            self.outbox.put_nowait({"id": number, "cancel": True})
 
     def answer(self, number: int, kind: str, value: Any = None) -> None:
         """A piece of an answer from the tab; late pieces of a stopped request are dropped."""
-        with self._lock:
-            last = kind in ("end", "error")
-            answers = self._waiting.pop(number, None) if last else self._waiting.get(number)
+        last = kind in ("end", "error")
+        answers = self._waiting.pop(number, None) if last else self._waiting.get(number)
         if answers is not None:
-            answers.put((kind, value))
+            answers.put_nowait((kind, value))
 
     def close(self) -> None:
-        with self._lock:
-            if not self._closed:
-                self._loop.call_soon_threadsafe(self.outbox.put_nowait, None)
-            self._closed = True
-            waiting = list(self._waiting.values())
-            self._waiting.clear()
-        for answers in waiting:
-            answers.put(("offline", None))
+        if not self._closed:
+            self.outbox.put_nowait(None)
+        self._closed = True
+        for answers in self._waiting.values():
+            answers.put_nowait(("offline", None))
+        self._waiting.clear()
 
 
-class _Body(httpx.SyncByteStream):
-    def __init__(self, link: BridgeLink, number: int, answers, request: httpx.Request):
+class _Body(httpx.AsyncByteStream):
+    def __init__(self, link: BridgeLink, number: int, answers: Answers, request: httpx.Request):
         self._link, self._number = link, number
         self._answers, self._request = answers, request
 
-    def __iter__(self) -> Iterator[bytes]:
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         while True:
-            kind, value = next_piece(self._answers, self._request)
+            kind, value = await next_piece(self._answers, self._request)
             if kind == "end":
                 return
             if kind == "chunk":
                 yield value
 
-    def close(self) -> None:
+    async def aclose(self) -> None:
         self._link.forget(self._number)
 
 
-def next_piece(answers: queue.SimpleQueue, request: httpx.Request) -> tuple[str, Any]:
+async def next_piece(answers: Answers, request: httpx.Request) -> tuple[str, Any]:
     patience = request.extensions.get("timeout", {}).get("read")
     try:
-        kind, value = answers.get(timeout=patience)
-    except queue.Empty:
+        kind, value = await asyncio.wait_for(answers.get(), patience)
+    except TimeoutError:
         raise httpx.ReadTimeout("no answer from the tab", request=request) from None
     if kind == "offline":
         raise BrowserOffline("the tab with the models was closed", request=request)
@@ -105,20 +97,14 @@ def next_piece(answers: queue.SimpleQueue, request: httpx.Request) -> tuple[str,
     return kind, value
 
 
-class BridgeTransport(httpx.BaseTransport):
+class BridgeTransport(httpx.AsyncBaseTransport):
     """Finds the tab for each request, so a repeated one goes to the tab that came back."""
 
     def __init__(self, bridge: BrowserBridge, account_id: str):
         self._bridge, self._account_id = bridge, account_id
 
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            pass
-        else:  # the answer arrives through this very loop, so waiting here would never end
-            raise RuntimeError("bridge requests must run in a worker thread")
-        body = request.read()
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        body = await request.aread()
         link = self._bridge.link(self._account_id)
         if link is None:
             raise BrowserOffline("no tab carries requests to this computer")
@@ -139,7 +125,7 @@ class BridgeTransport(httpx.BaseTransport):
             }
         )
         try:
-            kind, head = next_piece(answers, request)
+            kind, head = await next_piece(answers, request)
             if kind != "head":
                 raise httpx.RemoteProtocolError("an answer without a status", request=request)
         except BaseException:
@@ -161,28 +147,24 @@ class BrowserBridge:
 
     def __init__(self) -> None:
         self._links: dict[str, BridgeLink] = {}
-        self._lock = threading.Lock()
 
     def connect(self, account_id: str, session: str | None = None) -> BridgeLink | None:
         """None if another computer already carries this account's requests."""
-        with self._lock:
-            old = self._links.get(account_id)
-            if old is not None and old.session != session:
-                return None
-            link = self._links[account_id] = BridgeLink(session)
+        old = self._links.get(account_id)
+        if old is not None and old.session != session:
+            return None
+        link = self._links[account_id] = BridgeLink(session)
         if old is not None:
             old.close()
         return link
 
     def disconnect(self, account_id: str, link: BridgeLink) -> None:
-        with self._lock:
-            if self._links.get(account_id) is link:
-                del self._links[account_id]
+        if self._links.get(account_id) is link:
+            del self._links[account_id]
         link.close()
 
     def link(self, account_id: str) -> BridgeLink | None:
-        with self._lock:
-            return self._links.get(account_id)
+        return self._links.get(account_id)
 
     def connected(self, account_id: str) -> bool:
         return self.link(account_id) is not None

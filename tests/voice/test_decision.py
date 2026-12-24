@@ -4,6 +4,7 @@ import json
 
 import httpx
 import pytest
+from support.scripted_call import Plain
 
 from aidovox.storage.database import MIGRATIONS, Database
 from aidovox.voice import service as service_module
@@ -23,7 +24,7 @@ def adapter(handler, base_url="https://example.invalid/v1", token="synthetic-key
     profile = ComponentProfileView(
         component="decision", adapter="systemone", model_id="synthetic", base_url=base_url
     )
-    return SystemOneAdapter(profile, token, httpx.MockTransport(handler))
+    return Plain(SystemOneAdapter(profile, token, httpx.MockTransport(handler)))
 
 
 def answer(value):
@@ -86,7 +87,7 @@ def service(tmp_path, monkeypatch):
         return build_adapter(component, profile, token, httpx.MockTransport(handler))
 
     monkeypatch.setattr(service_module, "build_adapter", build)
-    yield VoiceService(database, tmp_path / "secrets"), sent
+    yield Plain(VoiceService(database, tmp_path / "secrets")), sent
     database.close()
 
 

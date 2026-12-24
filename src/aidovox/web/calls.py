@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import threading
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -28,7 +26,8 @@ from ..calls.voice_runtime import LANGUAGE_NAMES, transcript_language, translate
 from ..tasks.cases import with_case
 from ..tasks.schema import TaskDocument
 from ..tasks.store import TaskConflictError, TaskNotFoundError, TaskValidationError
-from ..telephony.runtime import DTMF_KEYS, KeypadError
+from ..telephony.keypad import KeypadError
+from ..telephony.runtime import DTMF_KEYS
 from ..voice.turn_log import call_turns, saved_issues
 
 # One second of 8 kHz PCM16 per microphone message is plenty.
@@ -112,17 +111,21 @@ async def translate_all(
     state = request.app.state
     prompts = load_prompts(state.database, principal.account_id)
 
-    def work(turn: dict) -> str:
+    limit = asyncio.Semaphore(TRANSLATION_WORKERS)
+
+    async def work(turn: dict) -> str:
         text = turn.get("text") or ""
         if not text.strip():
             return ""
-        return translate_line(state.voice, principal.account_id, prompts, text, language)
+        async with limit:
+            return await translate_line(state.voice, principal.account_id, prompts, text, language)
 
-    def work_all() -> list[str]:
-        with ThreadPoolExecutor(TRANSLATION_WORKERS) as pool:
-            return list(pool.map(work, turns))
-
-    lines = await asyncio.to_thread(work_all)
+    try:
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(work(turn)) for turn in turns]
+    except ExceptionGroup as failed:  # the first failure stops the rest
+        raise failed.exceptions[0] from None
+    lines = [task.result() for task in tasks]
     read_turns(request, principal, artifact_id)  # deleted meanwhile: nothing to keep
     with state.database.transaction() as connection:
         connection.execute(
@@ -574,9 +577,8 @@ def build_calls_router() -> APIRouter:
             if not runtime.takeover:
                 raise HTTPException(status_code=409, detail={"code": "microphone_not_connected"})
             return {"key": key, "action": body.action}
-        # Handing back waits for the operator's last phrase to be transcribed.
         try:
-            done = await asyncio.to_thread(registry.control, key, body.action, body.text)
+            done = await registry.control(key, body.action, body.text)
         except KeypadError as error:
             detail = {"code": "dtmf_failed", "sent": error.sent, "uncertain": error.uncertain}
             raise HTTPException(502, detail) from None
@@ -613,12 +615,10 @@ def build_calls_router() -> APIRouter:
 
         def hand_back(epoch: int | None) -> None:
             # Not awaited: a closing socket may cancel this handler, the release must
-            # still happen. Hand-back may wait for transcription, so off the loop. The
-            # takeover to end is fixed now, so a late thread never ends the next one.
+            # still happen. The takeover to end is fixed now, so a late hand-back never
+            # ends the next one.
             if epoch is not None:
-                threading.Thread(
-                    target=runtime.set_takeover, args=(False,), kwargs={"epoch": epoch}, daemon=True
-                ).start()
+                runtime.spawn(runtime.hand_back(epoch))
 
         async def receive() -> None:
             while True:
@@ -628,7 +628,7 @@ def build_calls_router() -> APIRouter:
                 # The page takes over once its microphone runs; the takeover belongs to
                 # this connection, and another operator's is never taken.
                 if message.get("text") == "takeover:on":
-                    started = runtime.set_takeover(True, owner=connection)
+                    started = runtime.take_over(connection)
                     await websocket.send_text("takeover:on" if started else "takeover:busy")
                 elif message.get("text") == "takeover:off":
                     hand_back(runtime.owned_takeover(connection))

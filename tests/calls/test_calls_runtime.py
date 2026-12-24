@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from array import array
 from concurrent.futures import ThreadPoolExecutor
@@ -10,12 +11,12 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
+from support.scripted_call import CallRuntime, Voice, VoiceCallRuntime, collected, drive
 
 from aidovox.app import create_app
 from aidovox.calls.prompts import load_prompts
 from aidovox.calls.voice_runtime import (
     RuntimeCoordinator,
-    VoiceCallRuntime,
     requested_language,
 )
 from aidovox.config import Settings
@@ -28,7 +29,8 @@ from aidovox.telephony.audiosocket import (
     MediaSession,
     encode_frame,
 )
-from aidovox.telephony.runtime import AudioSocketServer, CallRuntime
+from aidovox.telephony.runtime import AudioSocketServer
+from aidovox.voice.contracts import VoiceError
 from aidovox.voice.turn_log import recent_turns
 
 CREDENTIALS = {"username": "synthetic-admin", "password": "synthetic-admin-password"}
@@ -93,13 +95,11 @@ def test_runtime_supervision_api(calls):
     assert client.post(keypad, json={"action": "dtmf", "text": "1x"}).status_code == 422
     assert client.post(keypad, json={"action": "dtmf", "text": "0#"}).status_code == 200
     assert sent == ["0#"] and client.get("/api/calls/runtime").json()["calls"][0]["keypad"]
-    from concurrent.futures import Future
-
     from aidovox.telephony.ami import DtmfError
-    from aidovox.telephony.runtime import KeypadJob
+    from aidovox.telephony.keypad import KeypadJob
 
     def rejected(keys: str) -> KeypadJob:
-        future: Future = Future()
+        future = asyncio.get_running_loop().create_future()
         future.set_exception(DtmfError(""))
         return KeypadJob(keys, future)
 
@@ -293,7 +293,7 @@ def test_real_audio_session_saves_redacted_transcript_to_history(calls, agent_ha
         synthesize=lambda *_: array("h", [1000] * 480).tobytes(),
     )
     coordinator = RuntimeCoordinator(
-        voice, NoTasks(), None, account_id, artifacts=app.state.artifacts
+        Voice(voice), NoTasks(), None, account_id, artifacts=app.state.artifacts
     )
 
     pressed: list[str] = []
@@ -404,7 +404,11 @@ def test_recording_and_prompt_from_confirmed_scenario(calls):
         transcribe=lambda *_: "Hablemos en español.",
     )
     coordinator = RuntimeCoordinator(
-        voice, app.state.tasks, app.state.identity_vault, account, artifacts=app.state.artifacts
+        Voice(voice),
+        app.state.tasks,
+        app.state.identity_vault,
+        account,
+        artifacts=app.state.artifacts,
     )
     app.state.runtime_coordinator = coordinator
     assert coordinator.factory(MediaSession()).recording is None
@@ -414,7 +418,7 @@ def test_recording_and_prompt_from_confirmed_scenario(calls):
     assert response.status_code == 200, response.text
     runtime = coordinator.factory(MediaSession())
     assert runtime.recording is not None
-    assert runtime.reply("Hablemos en español.").text == "[скрыто]"
+    assert drive(runtime.reply("Hablemos en español.")).text == "[скрыто]"
     # The real request adds only today's date to the previewed prompt.
     assert requests[0][0]["content"].startswith(preview["prompt"] + "\nToday is ")
     app.state.runtime_registry.register("language", runtime)
@@ -430,7 +434,7 @@ def test_recording_and_prompt_from_confirmed_scenario(calls):
         ).status_code
         == 200
     )
-    runtime.reply("Okay")
+    drive(runtime.reply("Okay"))
     assert "in Spanish" in requests[-1][0]["content"]
     app.state.runtime_registry.drop("language")
     voice.transcribe = lambda *_: "Hello?"
@@ -668,7 +672,7 @@ def test_saved_transcript_is_translated_once_and_deleted_with_the_call(calls):
     asked = []
 
     class Voice:
-        def chat(self, account_id, messages):
+        async def chat(self, account_id, messages):
             asked.append(messages[-1]["content"])
             return "Добрый день"
 
@@ -689,6 +693,54 @@ def test_saved_transcript_is_translated_once_and_deleted_with_the_call(calls):
     assert client.post(path + "/translation", json={"language": "ru"}).status_code == 404
 
 
+def test_a_long_phrase_is_converted_beside_the_line(monkeypatch):
+    converted = []
+
+    def convert(samples):
+        converted.append(threading.current_thread())
+        return b"RIFF"
+
+    monkeypatch.setattr("aidovox.calls.voice_runtime.speech_wav", convert)
+    voice = SimpleNamespace(transcribe=lambda *_: "Hello.", chat=None, synthesize=None)
+    call = VoiceCallRuntime(voice, "a1").factory(MediaSession())
+    assert call.transcribe(array("h", [2000] * 800)) == "Hello."
+    assert converted[0] is not threading.current_thread()
+
+
+def test_streamed_speech_survives_pieces_that_cut_a_sample():
+    sound = array("h", range(1, 961)).tobytes()
+    voice = SimpleNamespace(
+        chat=None, synthesize=None, synthesize_stream=lambda *_: iter([sound[:101], sound[101:]])
+    )
+    call = VoiceCallRuntime(voice, "a1").factory(MediaSession())
+    heard = array("h")
+    for piece in collected(call.synthesize_stream("Hello.")):
+        heard.extend(piece)
+    assert heard.tobytes() == sound
+
+
+def test_a_failed_translation_of_a_transcript_can_be_asked_again(calls):
+    app, client = calls
+    account = client.get("/auth/me").json()["account"]["id"]
+    turns = [{"role": "user", "text": f"Buenos días número {n}"} for n in range(3)]
+    data = json.dumps(turns).encode()
+    artifact = app.state.artifacts.store(account, "call_transcript", data, "until_deleted")
+    failing = [True]
+
+    class Voice:
+        async def chat(self, account_id, messages):
+            if failing.pop() if failing else False:
+                raise VoiceError("llm_failed")
+            return "Добрый день"
+
+    app.state.voice = Voice()
+    path = f"/api/calls/runtime/history/{artifact}/translation"
+    failed = client.post(path, json={"language": "ru"})
+    assert failed.status_code == 422 and failed.json()["detail"]["code"] == "llm_failed"
+    assert client.get(path.removesuffix("/translation") + "?language=ru").json() == turns
+    assert client.post(path, json={"language": "ru"}).status_code == 200
+
+
 def test_simultaneous_translations_of_a_transcript_are_paid_once(calls):
     app, client = calls
     account = client.get("/auth/me").json()["account"]["id"]
@@ -697,9 +749,9 @@ def test_simultaneous_translations_of_a_transcript_are_paid_once(calls):
     asked = []
 
     class Voice:
-        def chat(self, account_id, messages):
+        async def chat(self, account_id, messages):
             asked.append(1)
-            time.sleep(0.2)
+            await asyncio.sleep(0.2)
             return "Добрый день"
 
     app.state.voice = Voice()

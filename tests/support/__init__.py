@@ -56,7 +56,11 @@ def prepare(fresh, monkeypatch, expired=False):
         AsyncMock(return_value=[endpoint + "-registration/sip:example.invalid Registered"]),
     )
     monkeypatch.setattr(AmiClient, "action", AsyncMock(return_value={"Response": "Success"}))
-    monkeypatch.setattr(state.voice, "synthesize_stream", lambda *a: iter([bytes(960)]))
+
+    async def silence(*_args):
+        yield bytes(960)
+
+    monkeypatch.setattr(state.voice, "synthesize_stream", silence)
     eventually(lambda: state.runtime_server is not None)
     assert c.get("/api/readiness").json()["can_call"]
     task = c.post("/api/simulation-demo").json()

@@ -86,7 +86,7 @@ async def run(args: argparse.Namespace) -> int:
     await server.start()
     port = server.sockets[0].getsockname()[1]
     try:
-        spoken = samples_from_pcm(voice.synthesize(account["id"], args.question, "pcm"))
+        spoken = samples_from_pcm(await voice.synthesize(account["id"], args.question, "pcm"))
         question_8k = resample_pcm16(spoken, DEFAULT_TTS_RATE, SAMPLE_RATE)
         reply_8k = await collect_reply(port, question_8k)
     finally:
@@ -95,7 +95,7 @@ async def run(args: argparse.Namespace) -> int:
     if not reply_8k:
         print("smoke: no audio returned")
         return 1
-    heard = voice.transcribe(
+    heard = await voice.transcribe(
         account["id"],
         pcm16_to_wav(resample_pcm16(reply_8k, SAMPLE_RATE, DEFAULT_TTS_RATE), DEFAULT_TTS_RATE),
     )

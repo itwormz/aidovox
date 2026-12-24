@@ -33,6 +33,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
   `scripts/voice/local_voice_setup.py`. Connect such models as separate servers. A model
   set up this way is turned off by the update and has to be connected again.
 
+### Refactored
+
+- A call runs on one event loop instead of several threads: speech recognition, the reply
+  and its voice are asynchronous. A request nobody waits for any more is cancelled at once.
+
 ## [0.0.6] - 2026-12-24
 
 ### Added

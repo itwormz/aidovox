@@ -8,6 +8,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
+from support.scripted_call import Plain
 
 from aidovox.app import create_app
 from aidovox.config import Settings
@@ -75,6 +76,13 @@ def ollama(message):
     return 200, "text/event-stream", [line % (b"Good ", b"null"), line % (b"day", b'"stop"')]
 
 
+HI = [{"role": "user", "content": "Hi"}]
+
+
+async def listen(voice, owner):
+    return [piece async for piece in voice.chat_stream(owner, HI)]
+
+
 def account(client):
     return client.get("/auth/me").json()["account"]["id"]
 
@@ -94,10 +102,7 @@ def test_a_model_behind_the_tab_is_checked_used_and_missed_when_the_tab_closes(c
         # No key is needed, and the check does not block the loop that brings the answer.
         assert client.post(check, json={}).json()["health"]["ok"] is True
         assert client.post("/api/voice/profiles/llm/activate", json={}).status_code == 200
-        assert list(voice.chat_stream(owner, [{"role": "user", "content": "Hi"}])) == [
-            "Good ",
-            "day",
-        ]
+        assert client.portal.call(listen, voice, owner) == ["Good ", "day"]
         sent = tab.seen[-1]
         place = [sent[name] for name in ("method", "host", "port", "path", "query")]
         assert place == ["POST", "127.0.0.1", 11434, "/v1/chat/completions", ""]
@@ -108,7 +113,7 @@ def test_a_model_behind_the_tab_is_checked_used_and_missed_when_the_tab_closes(c
 
     tab.thread.join(3)
     with pytest.raises(VoiceError, match="llm_failed"):
-        voice.chat(owner, [{"role": "user", "content": "Hi"}])
+        client.portal.call(voice.chat, owner, HI)
     report = readiness(client)
     state = {c["component"]: c["state"] for c in report["components"]}
     assert (state["llm"], state["dialogue"]) == ("browser_offline", "browser_offline")
@@ -136,7 +141,7 @@ def test_closing_the_tab_ends_a_running_reply_at_once(client):
 
     def talk():
         try:
-            voice.chat(owner, [{"role": "user", "content": "Hi"}])
+            client.portal.call(voice.chat, owner, HI)
         except VoiceError as error:
             failed.append(error.code)
 
@@ -156,14 +161,14 @@ def test_a_reply_nobody_waits_for_is_stopped_in_the_tab(client):
         transport = client.app.state.bridge.transport(account(client))
         answers = []
 
-        def ask():
-            with (
-                httpx.Client(transport=transport, timeout=5) as http,
+        async def ask():
+            async with (
+                httpx.AsyncClient(transport=transport, timeout=5) as http,
                 http.stream("GET", "http://127.0.0.1:1/x") as response,
             ):
-                answers.append(next(response.iter_raw()))
+                answers.append(await anext(response.aiter_raw()))
 
-        caller = threading.Thread(target=ask)
+        caller = threading.Thread(target=client.portal.call, args=(ask,))
         caller.start()
         number = socket.receive_json()["id"]
         socket.send_json({"id": number, "status": 200, "type": "text/plain"})
@@ -181,7 +186,7 @@ def test_the_page_that_comes_back_replaces_its_dead_connection(client):
     heard = []
 
     def talk():
-        heard.extend(voice.for_calls().chat_stream(owner, [{"role": "user", "content": "Hi"}]))
+        heard.extend(client.portal.call(listen, voice.for_calls(), owner))
 
     with client.websocket_connect("/api/bridge", headers=ORIGIN) as dead:
         assert dead.receive_json() == {"ready": True}
@@ -267,7 +272,8 @@ def test_speech_is_uploaded_as_a_file_except_to_openrouter(host):
         model_id="whisper",
         base_url=f"http://{host}/v1",
     )
-    adapter = OpenAICompatibleAdapter("stt", profile, None, httpx.MockTransport(handler))
+    model = OpenAICompatibleAdapter("stt", profile, None, httpx.MockTransport(handler))
+    adapter = Plain(model)
     assert adapter.transcribe(b"RIFF-sound", language="es") == "Hello"
     request = seen[0]
     if host == "openrouter.ai":
@@ -291,7 +297,8 @@ def test_a_speech_server_without_a_list_of_models_passes_the_check():
         model_id="whisper",
         base_url="http://127.0.0.1:9000/v1",
     )
-    probe = OpenAICompatibleAdapter("stt", profile, None, httpx.MockTransport(handler)).probe()
+    adapter = OpenAICompatibleAdapter("stt", profile, None, httpx.MockTransport(handler))
+    probe = Plain(adapter).probe()
     assert probe.health.ok
 
 

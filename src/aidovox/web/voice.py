@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import base64
 from typing import Annotated, Literal
 
@@ -69,9 +68,7 @@ def build_voice_router() -> APIRouter:
                 profile = ComponentProfileView(
                     component=component, **config.model_dump(exclude={"token"})
                 )
-                probe = await asyncio.to_thread(
-                    OpenAICompatibleAdapter(component, profile, body.token).probe
-                )
+                probe = await OpenAICompatibleAdapter(component, profile, body.token).probe()
                 if not probe.health.ok:
                     return {"ok": False, "component": component, "error": probe.health.code}
                 configs[component] = config
@@ -127,13 +124,10 @@ def build_voice_router() -> APIRouter:
     ) -> dict:
         auth.require_csrf(principal, csrf_token)
         ensure_idle(request.app.state)
-        # Off the loop: the answer of a model behind the operator's tab arrives through it.
         # Nothing may change the profile or start a call meanwhile.
         request.app.state.setting_up = True
         try:
-            status = await asyncio.to_thread(
-                request.app.state.voice.test_profile, principal.account_id, component
-            )
+            status = await request.app.state.voice.test_profile(principal.account_id, component)
         finally:
             request.app.state.setting_up = False
         return status.model_dump()
@@ -177,9 +171,7 @@ def build_voice_router() -> APIRouter:
     ) -> dict:
         auth.require_csrf(principal, csrf_token)
         audio = base64.b64decode(payload.audio_base64, validate=True)
-        result = await asyncio.to_thread(
-            request.app.state.voice_loopback.run, principal.account_id, audio
-        )
+        result = await request.app.state.voice_loopback.run(principal.account_id, audio)
         return result.model_dump()
 
     return router

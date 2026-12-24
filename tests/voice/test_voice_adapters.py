@@ -6,6 +6,7 @@ import ssl
 
 import httpx
 import pytest
+from support.scripted_call import Plain
 
 from aidovox.voice.adapters import (
     FakeVoiceAdapter,
@@ -30,7 +31,8 @@ def profile(component="llm", **values) -> ComponentProfileView:
 
 def adapter(component="llm", token="synthetic-token", handler=None, **values):
     transport = httpx.MockTransport(handler) if handler else None
-    return OpenAICompatibleAdapter(component, profile(component, **values), token, transport)
+    model = OpenAICompatibleAdapter(component, profile(component, **values), token, transport)
+    return Plain(model)
 
 
 def model_handler(request: httpx.Request) -> httpx.Response:

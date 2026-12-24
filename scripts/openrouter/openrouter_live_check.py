@@ -11,6 +11,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import asyncio
 import os
 import sys
 from pathlib import Path
@@ -69,7 +70,7 @@ def profile_for(component: str, model: str) -> ComponentProfileView:
     )
 
 
-def run_loopback(selected: dict[str, str], key: str) -> bool:
+async def run_loopback(selected: dict[str, str], key: str) -> bool:
     from array import array
 
     from aidovox.voice.audio import encode_pcm16_wav
@@ -81,14 +82,14 @@ def run_loopback(selected: dict[str, str], key: str) -> bool:
     llm = OpenAICompatibleAdapter("llm", profile_for("llm", selected["llm"]), key)
     tts = OpenAICompatibleAdapter("tts", profile_for("tts", selected["tts"]), key)
     wav = encode_pcm16_wav(array("h", [0] * 8000), 16000)
-    transcript = stt.transcribe(wav)
-    reply = llm.chat(
+    transcript = await stt.transcribe(wav)
+    reply = await llm.chat(
         [
             {"role": "system", "content": "Reply with one short sentence."},
             {"role": "user", "content": "Say hello."},
         ]
     )
-    audio = tts.synthesize(reply)
+    audio = await tts.synthesize(reply)
     print(f"loopback: transcript={transcript!r} reply={reply!r} audio_bytes={len(audio)}")
     return bool(audio)
 
@@ -116,7 +117,8 @@ def main() -> int:
             print(f"{component}: no model selected")
             failed = True
             continue
-        result = OpenAICompatibleAdapter(component, profile_for(component, model), key).probe()
+        adapter = OpenAICompatibleAdapter(component, profile_for(component, model), key)
+        result = asyncio.run(adapter.probe())
         latency = [(metric.name, metric.current_ms) for metric in result.latency]
         print(
             f"{component}: model={model} health={result.health.code} ok={result.health.ok} "
@@ -124,7 +126,7 @@ def main() -> int:
         )
         failed = failed or not result.health.ok
     if args.loopback:
-        failed = failed or not run_loopback(selected, key)
+        failed = failed or not asyncio.run(run_loopback(selected, key))
     return 1 if failed else 0
 
 

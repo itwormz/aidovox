@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 
 import pytest
+from support.scripted_call import VoiceCallRuntime
 
 from aidovox.calls.dialogue import DisclosureGuard, TaskDialogue
 from aidovox.calls.goal import goal_outcome, judged
-from aidovox.calls.voice_runtime import VoiceCallRuntime
 from aidovox.tasks.schema import TaskDocument
 from aidovox.voice.contracts import VoiceError
 

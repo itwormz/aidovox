@@ -5,9 +5,10 @@ from __future__ import annotations
 from array import array
 
 import pytest
+from support.scripted_call import CallRuntime, now
 
 from aidovox.telephony.audiosocket import FRAME_SAMPLES
-from aidovox.telephony.runtime import MAX_FAILURES, CallRuntime, SpokenReply
+from aidovox.telephony.runtime import MAX_FAILURES, SpokenReply
 
 PHRASE = array("h", [900] * 1600)
 SPOKEN = array("h", [6000] * (FRAME_SAMPLES * 20) + [0] * (FRAME_SAMPLES * 40)).tobytes()
@@ -46,8 +47,8 @@ def pause_and_resume(runtime):
 
 
 def take_over_and_hand_back(runtime):
-    runtime.set_takeover(True)
-    runtime.set_takeover(False)
+    runtime.take_over()
+    now(runtime.hand_back())
 
 
 def test_a_quick_pause_and_resume_does_not_continue_the_phrase():
@@ -91,7 +92,7 @@ def ending_call(kind):
 
 
 @pytest.mark.parametrize("kind", ["goodbye", "silent", "failures"])
-@pytest.mark.parametrize("step_in", [CallRuntime.pause, lambda call: call.set_takeover(True)])
+@pytest.mark.parametrize("step_in", [CallRuntime.pause, lambda call: call.take_over()])
 def test_stepping_in_cancels_the_planned_hang_up(kind, step_in):
     runtime = ending_call(kind)
     for _ in range(MAX_FAILURES if kind == "failures" else 1):
@@ -139,8 +140,8 @@ def test_stepping_in_while_giving_up_does_not_end_the_call(step_in):
     runtime = ending_call("failures")
     say, said = runtime._say_phrase, []
 
-    def say_then_step_in(kind, **options):
-        say(kind, **options)
+    async def say_then_step_in(kind, **options):
+        await say(kind, **options)
         said.append(kind)
         if kind == "failure":
             step_in(runtime)
@@ -175,9 +176,9 @@ def test_a_goodbye_that_fails_during_an_earlier_pause_does_not_end_the_call():
 
 
 def test_a_goodbye_spoken_while_written_is_cut_by_a_pause():
-    def reply(_text):
+    async def reply(_text):
         runtime.say("Thank you. ")
-        assert runtime.went_ahead()
+        assert await runtime.went_ahead()
         pause_and_resume(runtime)
         return SpokenReply("Thank you. Goodbye.", end_call=True)
 
@@ -364,10 +365,10 @@ def test_a_pause_while_a_failure_phrase_is_prepared_does_not_silence_the_call(st
 
 def test_a_takeover_leaves_nothing_to_go_on_with():
     runtime = ending_call("goodbye")
-    runtime.set_takeover(True)
+    runtime.take_over()
     runtime.speak_operator(bytes(3200))
     runtime.pause()
-    runtime.set_takeover(False)
+    runtime.hand_back()
     runtime.resume()
     asked = []
     runtime.reply = lambda text: asked.append(text) or "Hello?"
@@ -383,12 +384,12 @@ def test_a_takeover_while_the_assistant_holds_back_ends_its_plan():
 
     def held(text):
         asked.append(text)
-        runtime.set_takeover(True)
+        runtime.take_over()
         return SpokenReply("", held_back=True)
 
     runtime.reply = held
     quiet_line(runtime)
-    runtime.set_takeover(False)
+    runtime.hand_back()
     quiet_line(runtime, 3)
     assert asked == [""]
 

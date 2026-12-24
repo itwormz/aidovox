@@ -57,7 +57,7 @@ def fresh(tmp_path, monkeypatch):
         login = client.post("/auth/login", json=auth).json()
         client.headers["X-CSRF-Token"] = login["csrf_token"]
 
-        def probe(adapter):
+        async def probe(adapter):
             assert adapter.token == MODEL["token"]
             ok = adapter.profile.model_id != "invalid"
             return ProbeResult(health=Health(ok=ok, code="ok" if ok else "model"))
