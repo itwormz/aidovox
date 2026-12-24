@@ -1616,7 +1616,7 @@ function renderTelnyxPlan(box, plan, onApplied) {
   box.replaceChildren();
   const heading = document.createElement("strong"); heading.textContent = t("telnyxPlanTitle"); box.append(heading);
   if (!plan.ready) {
-    const blockers = document.createElement("p"); blockers.className = "voice-fail";
+    const blockers = document.createElement("p"); blockers.className = "telnyx-blockers";
     blockers.textContent = `${t("telnyxBlockers")} ${(plan.blockers || []).join("; ")}`;
     box.append(blockers);
     return;

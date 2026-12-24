@@ -53,13 +53,8 @@ class ReadinessService:
             "placeholder": "placeholder",
             "browser_offline": "browser_offline",
         }.get(llm, "missing")
-        synthesis = self.voice.get_profile(account_id, "tts")
-        named_voice = (
-            tts == "active"
-            and synthesis.adapter == "openai_compatible"
-            and bool((synthesis.voice or "").strip())
-        )
-        voice = "ready" if named_voice else "missing"
+        # The check before turning it on has already produced sound, with or without a name.
+        voice = "ready" if tts == "active" else "missing"
         telephony = await self._telephony(account_id)
         components = [
             ReadinessComponent(component="core", state="ready"),
