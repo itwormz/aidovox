@@ -378,8 +378,9 @@ class VoiceCallRuntime:
                 runtime.switch_language(requested)
             reply_language = runtime.language
             said = {"role": "user", "content": text}
-            history.append(said)
-            del history[: -self.history_limit]
+            if text:
+                history.append(said)
+                del history[: -self.history_limit]
 
             def hold_back() -> SpokenReply:
                 history[:] = [line for line in history if line is not said]
@@ -400,6 +401,8 @@ class VoiceCallRuntime:
                 )
             if opening:
                 messages.append({"role": "system", "content": self.prompts.pending_opening})
+            if not text:  # nobody spoke: the assistant goes on after the operator's pause
+                messages.append({"role": "user", "content": self.prompts.after_pause})
             runtime.record_request(messages)
             if chat_stream is None or opening:  # the opening is replaced as a whole
                 answer = self.voice.chat(self.account_id, messages)

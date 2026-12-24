@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from array import array
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from hypothesis import settings
 from hypothesis import strategies as st
@@ -19,7 +19,9 @@ from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, pr
 
 from aidovox.telephony.issues import COMPARED
 from aidovox.telephony.runtime import (
+    FRAME_MS,
     FRAME_SAMPLES,
+    RESUME_QUIET_MS,
     SPEECH_BUFFER_FRAMES,
     CallRuntime,
     SpokenReply,
@@ -65,6 +67,8 @@ class CallOrder(RuleBasedStateMachine):
         self.speaking: tuple[str | None, ...] = ()
         self.expected: int | None = None  # a whole reply that has to be heard
         self.stopped = self.goodbye = self.synthesizing = False
+        self.owed = False  # a pause cut words that nobody has replaced yet
+        self.again: set[int] = set()  # said to make up for them
         self.runtime = CallRuntime(
             transcribe=lambda _: "Да.",
             reply=self.think,
@@ -108,6 +112,10 @@ class CallOrder(RuleBasedStateMachine):
             self.happen(event)
 
     def happen(self, event: str | None) -> None:
+        if event in ("pause", BLIP) and (self.runtime._outgoing or self.goodbye):
+            self.owed = True
+        if event == "takeover":
+            self.owed = False
         if event in ("pause", BLIP, "takeover") and not self.runtime.finished:
             self.goodbye = False  # the operator stepped in: no planned hang-up
         if event == "wait":
@@ -165,11 +173,45 @@ class CallOrder(RuleBasedStateMachine):
         self.reply = SpokenReply(text, end_call=goodbye and bool(text))
         self.thinking, self.speaking = thinking, speaking
         self.now += 1
-        before, self.epoch = self.number, self.runtime._epoch
         if self.runtime.barge_in:
             self.expected = None  # the other side talked over the earlier reply
-        self.runtime._take_turn(PHRASE)
+        taken = not self.runtime.paused
+        if taken:
+            self.owed = False  # they went on by themselves
+        self.assistant_speaks(lambda: self.runtime._take_turn(PHRASE))
+        if taken and not text:
+            self.owed = False  # the assistant chose to say nothing
+
+    @rule(
+        goodbye=st.sampled_from([False] * 3 + [True]),
+        thinking=THINKING,
+        speaking=SPEAKING,
+    )
+    def the_line_is_quiet(
+        self, goodbye: bool, thinking: list[str], speaking: tuple[str | None, ...]
+    ) -> None:
+        """Without a word from the other side only a cut reply is made up for."""
+        call = self.runtime
+        self.reply = SpokenReply(REPLIES[0], end_call=goodbye)
+        self.thinking, self.speaking = thinking, speaking
+        self.now += 1
+        free = not (call.paused or call.takeover or call.finished or call._ending)
+        due = free and self.owed and not call._outgoing
+        before, self.owed = self.number, self.owed and not due
+        silence = bytes(FRAME_SAMPLES * 2)
+        self.assistant_speaks(
+            lambda: [call._go_on_after_pause(silence) for _ in range(RESUME_QUIET_MS // FRAME_MS)]
+        )
+        if self.number > before:
+            self.again.add(self.number)
+        assert not due or self.number > before or call._epoch != self.epoch or call.finished
+
+    def assistant_speaks(self, act: Callable[[], object]) -> None:
+        before, self.epoch = self.number, self.runtime._epoch
+        act()
         self.synthesizing = False
+        if self.number != before and self.number not in self.cut:
+            self.owed = False
         if self.number == before:
             return
         if self.number not in self.cut:
@@ -218,6 +260,8 @@ class CallOrder(RuleBasedStateMachine):
         said: deque[str] = deque(maxlen=COMPARED)
         repeated = 0
         for number in self.heard:
+            if number in self.again:
+                continue  # said again after a pause, on purpose
             repeated += self.texts[number] in said
             said.append(self.texts[number])
         found = [issue for issue in self.runtime.issues.items if issue["kind"] == "repeated"]
