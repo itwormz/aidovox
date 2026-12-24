@@ -238,8 +238,10 @@ function createSetup({ tr, node, button, row, info, panel, options, langs, home,
         ["AudioSocket", data.runtime_enabled, null],
       ];
       for (const [title, ok, where] of checks) {
-        const issue =
-          where === null
+        const offline = states[title.toLowerCase()] === "browser_offline";
+        const issue = offline
+          ? button(tr("Подключить компьютер", "Connect the computer"), () => loadModels(), "text-action")
+          : where === null
             ? info(tr("Включите голосовой сервер", "Enable the voice server"))
             : button(
                 where === 1 ? tr("Проверить линию", "Check line") : tr("Настроить", "Configure"),

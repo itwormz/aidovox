@@ -6,6 +6,21 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Models on the operator's own computer, such as Ollama or LM Studio, work with AidoVox on
+  a remote server: an open AidoVox tab carries the requests. Connect the computer in
+  **Settings → Models**. A call does not start while it is not connected.
+
+### Changed
+
+- Speech recognition servers other than OpenRouter get the audio as a file upload, the
+  format of the OpenAI API.
+- A model server on the same computer or in the local network needs no API key, and one without a list of models
+  passes the check.
+- A stored key is dropped when a model moves to another server, so it never reaches one it
+  does not belong to.
+
 ## [0.0.6] - 2026-12-24
 
 ### Added

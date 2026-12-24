@@ -35,7 +35,7 @@ function form(card) {
 test("a local model is saved, checked and turned on without a key", async () => {
   const { card, sent, reloads } = page();
   const { service, buttons } = form(card(empty));
-  service.value = "2";
+  service.value = "3";
   service.onchange();
   assert.equal(buttons[1].hidden, true);
   await buttons[0].onclick();
@@ -43,6 +43,26 @@ test("a local model is saved, checked and turned on without a key", async () => 
   const { source_kind, base_url, model_id, token } = sent[0][2];
   assert.deepEqual([source_kind, base_url, model_id, token], ["local_endpoint", "http://127.0.0.1:11434/v1", "nimble", undefined]);
   assert.equal(reloads.length, 1);
+});
+
+test("a model on this computer goes through the tab, and only while its address is local", async () => {
+  const { card, sent } = page();
+  const { service, address, buttons } = form(card(empty));
+  service.value = "2";
+  service.onchange();
+  await buttons[0].onclick();
+  assert.deepEqual([sent[0][2].source_kind, sent[0][2].via_browser], ["local_endpoint", true]);
+  // Typing another address by hand does not lose the choice.
+  address.value = "http://127";
+  address.oninput();
+  address.value = "http://127.0.0.1:1234/v1";
+  address.oninput();
+  await buttons[0].onclick();
+  assert.equal(sent[3][2].via_browser, true);
+  address.value = "https://decisions.example/v1";
+  address.oninput();
+  await buttons[0].onclick();
+  assert.deepEqual([sent[6][2].source_kind, sent[6][2].via_browser], ["external_endpoint", false]);
 });
 
 test("a model that fails its check stays off and says why", async () => {
@@ -59,7 +79,7 @@ test("a model that fails its check stays off and says why", async () => {
 test("an active model can be turned off and keeps an unknown address", async () => {
   const { card, sent } = page();
   const { service, address, buttons } = form(card({ state: "active", active: true, model_id: "own", base_url: "http://192.0.2.1/v1" }));
-  assert.equal(service.value, "3");
+  assert.equal(service.value, "4");
   assert.equal(address.value, "http://192.0.2.1/v1");
   await buttons[1].onclick();
   assert.equal(sent[0][1], "/api/voice/profiles/decision/deactivate");

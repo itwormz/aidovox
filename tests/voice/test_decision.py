@@ -78,7 +78,7 @@ def service(tmp_path, monkeypatch):
         connection.execute(ACCOUNT)
     sent = []
 
-    def build(component, profile, token=None):
+    def build(component, profile, token=None, _transport=None):
         def handler(request):
             sent.append(request)
             return answer(0.9)(request)
@@ -157,7 +157,9 @@ def test_a_server_in_the_local_network_needs_no_key(service):
     voice.save_profile("a", "decision", write("http://decisions.lan:8000/v1"))
     assert voice.test_profile("a", "decision").state == "tested"
     with pytest.raises(VoiceError, match="credential_required"):
-        voice.save_profile("a", "llm", write("http://decisions.lan:8000/v1"))
+        voice.save_profile("a", "decision", write("https://decisions.example.com/v1"))
+    # The same for every model.
+    voice.save_profile("a", "llm", write("http://decisions.lan:8000/v1"))
 
 
 def test_migration_keeps_profiles_and_samples(tmp_path, monkeypatch):
@@ -186,5 +188,6 @@ def test_migration_keeps_profiles_and_samples(tmp_path, monkeypatch):
     new = Database(path)
     new.open()
     after = [dict(new.connection.execute(f"SELECT * FROM {name}").fetchone()) for name in tables]
+    assert after[0].pop("via_browser") == 0
     assert after == before
     new.close()

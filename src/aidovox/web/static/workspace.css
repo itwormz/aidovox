@@ -2821,3 +2821,10 @@ input, textarea, select { padding: 7px 10px; }
   #workspace button.ui-select { height: 40px; }
   #workspace .icon-button { width: 38px; height: 38px; }
 }
+/* The bridge to models on this computer: one row above the model cards. */
+#workspace .bridge-card { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--s-3); }
+.bridge-card > div { flex: 1; min-width: 0; }
+.bridge-card h3 { margin: 0 0 var(--s-1); }
+.bridge-card p { margin: 0; }
+.bridge-card > button { flex: none; }
+@media (max-width: 700px) { #workspace .bridge-card { flex-wrap: wrap; } .bridge-card > div { flex-basis: 100%; } }

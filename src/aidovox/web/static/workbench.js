@@ -144,7 +144,7 @@ const messages = {
 
     modelsTitle: "Модели", modelsHelp: "Отдельные профили STT, LLM и TTS. Токен вводится только для записи и не отображается после сохранения. Проверка и активация выполняются отдельно.",
     modelConfigured: "Настроено", modelNotConfigured: "Не настроено", modelEdit: "Изменить",
-    sourceLabel: "Источник", source_local_worker: "Локальный worker", source_local_endpoint: "Локальный endpoint", source_external_endpoint: "Внешний endpoint",
+    otherServer: "Другой сервер", serverLabel: "Сервер", sourceLabel: "Источник", source_local_worker: "Локальный worker", source_local_endpoint: "Локальный endpoint", source_external_endpoint: "Внешний endpoint",
     adapterLabel: "Адаптер", modelIdLabel: "Модель", baseUrlLabel: "Base URL", timeoutLabel: "Тайм-аут, с", voiceLabel: "Голос (TTS)", tokenLabel: "API-токен (только запись)", tokenConfigured: "Токен сохранён", tokenNotConfigured: "Токен не задан",
     saveProfile: "Сохранить", testProfile: "Проверить", activateProfile: "Активировать", voiceProfileSaved: "Профиль сохранён и не проверен.", voiceProfileActivated: "Профиль активирован.", voiceProfileNotTested: "Сначала успешно проверьте профиль.", voiceNotConfigured: "Сначала настройте профиль.",
     local_worker_must_not_have_url: "Для локального worker URL не нужен.", base_url_required: "Укажите Base URL.", invalid_base_url: "Укажите корректный Base URL.", local_endpoint_must_be_loopback_http: "Локальный endpoint должен быть http на loopback.", secret_header_not_allowed: "Секретные заголовки недопустимы — используйте поле токена.", invalid_header_value: "Недопустимое значение заголовка.", credential_required_for_external_endpoint: "Для внешнего endpoint укажите API-токен.", profile_not_configured: "Сначала настройте профиль.", profile_not_tested: "Сначала успешно проверьте профиль.",
@@ -339,7 +339,7 @@ const messages = {
 
     modelsTitle: "Models", modelsHelp: "Separate STT, LLM and TTS profiles. The token is write-only and is never shown after saving. Test and activation are separate steps.",
     modelConfigured: "Configured", modelNotConfigured: "Not configured", modelEdit: "Edit",
-    sourceLabel: "Source", source_local_worker: "Local worker", source_local_endpoint: "Local endpoint", source_external_endpoint: "External endpoint",
+    otherServer: "Another server", serverLabel: "Server", sourceLabel: "Source", source_local_worker: "Local worker", source_local_endpoint: "Local endpoint", source_external_endpoint: "External endpoint",
     adapterLabel: "Adapter", modelIdLabel: "Model", baseUrlLabel: "Base URL", timeoutLabel: "Timeout, s", voiceLabel: "Voice (TTS)", tokenLabel: "API token (write-only)", tokenConfigured: "Token saved", tokenNotConfigured: "No token",
     saveProfile: "Save", testProfile: "Test", activateProfile: "Activate", voiceProfileSaved: "Profile saved and not tested.", voiceProfileActivated: "Profile activated.", voiceProfileNotTested: "Test the profile successfully first.", voiceNotConfigured: "Configure the profile first.",
     local_worker_must_not_have_url: "A local worker does not use a URL.", base_url_required: "Enter a Base URL.", invalid_base_url: "Enter a valid Base URL.", local_endpoint_must_be_loopback_http: "A local endpoint must be loopback http.", secret_header_not_allowed: "Secret headers are not allowed — use the token field.", invalid_header_value: "Invalid header value.", credential_required_for_external_endpoint: "An external endpoint requires an API token.", profile_not_configured: "Configure the profile first.", profile_not_tested: "Test the profile successfully first.",
@@ -533,6 +533,7 @@ function show(view) {
 async function showLogin() {
   administrator=false;
   sessionEpoch += 1;
+  window.Bridge?.leave();
   window.Workspace?.reset();
   Library.reset();
   csrf = null; currentAccount = null; call = null; activeId = null; lastEvent = 0;
@@ -567,6 +568,7 @@ async function signedIn(me) {
   $("username").textContent = me.account.username;
   $("user-role").dataset.i18n = administrator ? "roleAdministrator" : "roleUser";
   $("user-role").textContent = t($("user-role").dataset.i18n);
+  if (administrator) await window.Bridge?.start();
   $("auth-panel").hidden = true; $("workspace").hidden = false; $("logout").hidden = $("account-menu").hidden = false;
   try { catalog = await api("/api/identity-catalog"); }
   catch (error) { if (error.status === 401 || error.message === "stale_session") throw error; }
@@ -1609,6 +1611,9 @@ function voiceField(labelKey, control) {
   return label;
 }
 
+// What a check said about a model, shown in its card after the screen is redrawn.
+const modelNotice = new Map();
+
 function voiceProfileCard(profile) {
   const card = document.createElement("details");
   const configured = Boolean(profile.state && profile.state !== "missing" && !profile.placeholder);
@@ -1625,7 +1630,7 @@ function voiceProfileCard(profile) {
 
   const summary = document.createElement("div"); summary.className = "model-summary";
   const rows = [
-    ["sourceLabel", profile.source_kind ? t("source_" + profile.source_kind) : "—"],
+    ["sourceLabel", profile.source_kind ? t("source_" + (profile.via_browser ? "browser" : profile.source_kind)) : "—"],
     ["modelIdLabel", profile.model_id || "—"],
     ["voiceStateLabel", t("voiceState_" + (profile.state || "missing"))],
   ];
@@ -1643,11 +1648,11 @@ function voiceProfileCard(profile) {
 
   const body = document.createElement("div"); body.className = "model-body";
   const source = document.createElement("select");
-  for (const kind of ["local_worker", "local_endpoint", "external_endpoint"]) {
+  for (const kind of ["external_endpoint", "browser", "local_endpoint", "local_worker"]) {
     const option = document.createElement("option");
     option.value = kind; option.textContent = t("source_" + kind); source.append(option);
   }
-  source.value = profile.source_kind || "local_worker";
+  source.value = profile.via_browser ? "browser" : profile.source_kind || "external_endpoint";
   const adapter = document.createElement("input"); adapter.value = profile.adapter || "";
   const model = document.createElement("input"); model.value = profile.model_id || "";
   const baseUrl = document.createElement("input"); baseUrl.value = profile.base_url || "";
@@ -1662,24 +1667,66 @@ function voiceProfileCard(profile) {
     voiceField("timeoutLabel", timeout), voiceField("voiceLabel", voice),
     voiceField("tokenLabel", token), tokenState,
   );
+  const server = document.createElement("select");
+  for (const [name, address] of window.Bridge?.SERVERS || []) {
+    const option = document.createElement("option"); option.value = address; option.textContent = name; server.append(option);
+  }
+  const custom = document.createElement("option"); custom.value = ""; custom.textContent = t("otherServer"); server.append(custom);
+  const serverField = voiceField("serverLabel", server);
+  source.parentElement?.after?.(serverField);
+  const offered = document.createElement("datalist"); offered.id = `models-${profile.component}`;
+  model.setAttribute("list", offered.id); body.append(offered);
+  const result = document.createElement("p"); result.setAttribute("role", "status");
+  let search = 0;
+  // Asks the server on this computer what it has, so nobody types model names by hand.
+  async function findModels() {
+    const turn = ++search;
+    offered.replaceChildren(); result.textContent = "";
+    if (source.value !== "browser" || !baseUrl.value) return;
+    try {
+      const names = await window.Bridge.models(baseUrl.value);
+      if (turn !== search) return;
+      for (const name of names) { const option = document.createElement("option"); option.value = name; offered.append(option); }
+      if (names.length && !names.includes(model.value)) model.placeholder = names[0];
+    } catch { if (turn === search) result.textContent = window.Bridge.help(); }
+  }
+  server.onchange = () => { if (server.value) baseUrl.value = server.value; else baseUrl.focus(); findModels(); };
+  // The list shows the known server at this address, or "another".
+  const matchServer = () => {
+    const known = window.Bridge?.SERVERS.some(([, address]) => address === baseUrl.value);
+    server.value = known ? baseUrl.value : "";
+    for (const option of server.children) option.toggleAttribute?.("selected", option.value === server.value); // redraws the styled list
+  };
+  baseUrl.onchange = () => { matchServer(); findModels(); };
   function adaptSource(){
+    const browser=source.value==="browser";
+    serverField.hidden=!browser;
+    if(adapter.parentElement) adapter.parentElement.hidden=browser;
+    if(browser&&!window.Bridge.own(baseUrl.value)) baseUrl.value=server.value||window.Bridge.SERVERS[0][1];
+    matchServer();
     const local=source.value==="local_worker";
     for(const input of [baseUrl,token]) if(input.parentElement) input.parentElement.hidden=local;
     tokenState.hidden=local;if(local)token.value="";
     if(voice.parentElement) voice.parentElement.hidden=profile.component!=="tts";
   }
-  source.onchange=adaptSource;adaptSource();
+  source.onchange=()=>{adaptSource();findModels();};adaptSource();
   const actions = document.createElement("div"); actions.className = "actions";
   const save = document.createElement("button"); save.textContent = t("saveProfile");
   const test = document.createElement("button"); test.textContent = t("testProfile");
   const activate = document.createElement("button"); activate.textContent = t("activateProfile");
   actions.append(save, test, activate); body.append(actions);
-  const result = document.createElement("p"); body.append(result);
+  body.append(result);
+  if (modelNotice.has(profile.component)) {
+    result.textContent = modelNotice.get(profile.component);
+    modelNotice.delete(profile.component); card.open = true;
+  }
   card.append(body);
 
   save.onclick = () => run(async () => {
+    const browser = source.value === "browser";
     const payload = {
-      source_kind: source.value, adapter: adapter.value, model_id: model.value,
+      source_kind: browser ? "local_endpoint" : source.value, via_browser: browser,
+      adapter: browser ? "openai_compatible" : adapter.value, model_id: model.value,
       base_url: source.value==="local_worker"?null:baseUrl.value || null, timeout_seconds: Number(timeout.value) || 30,
       voice: profile.component==="tts"?voice.value || null:null, headers: {},
     };
@@ -1689,7 +1736,8 @@ function voiceProfileCard(profile) {
   }, save);
   test.onclick = () => run(async () => {
     const status = await api(`/api/voice/profiles/${profile.component}/test`, {});
-    result.textContent = `${t("voiceState_" + status.state)} · ${t("voiceHealth_" + status.health.code)}`;
+    const advice = !profile.via_browser ? "" : status.health.code === "connect" ? window.Bridge.help() : status.health.code === "browser" ? window.Bridge.offline() : "";
+    modelNotice.set(profile.component, [`${t("voiceState_" + status.state)} · ${t("voiceHealth_" + status.health.code)}.`, advice].filter(Boolean).join(" "));
     await loadModels();
   }, test);
   activate.onclick = () => run(async () => {
@@ -2053,6 +2101,7 @@ $("telephony-add").onclick = () => { integrationAdd = "choose"; openIntegration 
 async function loadModels() {
   const profiles = await api("/api/voice/profiles");
   const parent = $("models-components"); parent.replaceChildren();
+  if (window.Bridge) parent.append(window.Bridge.card());
   for (const profile of profiles)
     parent.append(profile.component === "decision" ? window.Decision.card(profile) : voiceProfileCard(profile));
   show("models-panel");

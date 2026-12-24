@@ -14,6 +14,7 @@ HealthCode = Literal[
     "ok",
     "not_configured",
     "unsupported_source",
+    "browser",
     "dns",
     "connect",
     "tls",
@@ -83,6 +84,8 @@ class ComponentProfileWrite(StrictModel):
     adapter: str = Field(min_length=1, max_length=64)
     model_id: str = Field(min_length=1, max_length=128)
     base_url: str | None = Field(default=None, max_length=512)
+    # The address is on the operator's computer; an open AidoVox tab carries the requests.
+    via_browser: bool = False
     timeout_seconds: int = Field(default=30, ge=1, le=600)
     headers: dict[str, str] = Field(default_factory=dict)
     voice: str | None = Field(default=None, max_length=64)
@@ -95,6 +98,7 @@ class ComponentProfileView(StrictModel):
     adapter: str | None = None
     model_id: str | None = None
     base_url: str | None = None
+    via_browser: bool = False
     timeout_seconds: int | None = None
     headers: dict[str, str] = Field(default_factory=dict)
     voice: str | None = None

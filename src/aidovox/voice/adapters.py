@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import importlib.util
 import io
+import ipaddress
 import json
 import os
 import socket
@@ -18,6 +19,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .bridge import BrowserOffline
 from .contracts import (
     Capability,
     Component,
@@ -51,7 +53,16 @@ class VoiceAdapter(Protocol):
     def probe(self) -> ProbeResult: ...
 
 
+def is_local_host(host: str) -> bool:
+    try:
+        return not ipaddress.ip_address(host).is_global
+    except ValueError:
+        return "." not in host or host.endswith((".local", ".lan", ".internal"))
+
+
 def _error_code(error: Exception) -> HealthCode:
+    if isinstance(error, BrowserOffline):
+        return "browser"
     cause: BaseException | None = error
     while cause is not None:
         if isinstance(cause, socket.gaierror):
@@ -233,7 +244,7 @@ class OpenAICompatibleAdapter:
     def probe(self) -> ProbeResult:
         if not self.profile.base_url:
             return ProbeResult(health=Health(ok=False, code="not_configured"))
-        if not self.token:
+        if not self.token and not is_local_host(urlsplit(self.profile.base_url).hostname or ""):
             return ProbeResult(health=Health(ok=False, code="auth"))
         health = self._health()
         if not health.ok:
@@ -256,20 +267,34 @@ class OpenAICompatibleAdapter:
         return str(self._transcribe(audio, audio_format, language=language).get("text") or "")
 
     def transcribe_with_language(self, audio: bytes) -> tuple[str, str | None]:
-        verbose = (
-            self.profile.model_id.startswith("openai/whisper-")
-            and urlsplit(self.profile.base_url or "").hostname == "openrouter.ai"
-        )
+        verbose = (self.profile.model_id or "").startswith("openai/whisper-") and self._openrouter
         result = self._transcribe(audio, "wav", verbose=verbose)
         language = result.get("language")
         return str(result.get("text") or ""), language if isinstance(language, str) else None
+
+    @property
+    def _openrouter(self) -> bool:
+        return urlsplit(self.profile.base_url or "").hostname == "openrouter.ai"
 
     def _transcribe(
         self, audio: bytes, audio_format: str, *, verbose: bool = False, language: str = ""
     ) -> dict:
         if self.component != "stt":
             raise VoiceError("unsupported_source")
-        payload = {
+        if not self._openrouter:
+            # The OpenAI format is a file upload; only OpenRouter takes the audio as JSON.
+            form = {"model": self.profile.model_id or "", "response_format": "json"}
+            if language:
+                form["language"] = language
+            with self._client() as client:
+                response = client.post(
+                    "/audio/transcriptions",
+                    data=form,
+                    files={"file": (f"speech.{audio_format}", audio, f"audio/{audio_format}")},
+                )
+                response.raise_for_status()
+            return response.json()
+        payload: dict[str, object] = {
             "model": self.profile.model_id,
             "input_audio": {
                 "data": base64.b64encode(audio).decode("ascii"),
@@ -371,11 +396,15 @@ class OpenAICompatibleAdapter:
                 response = client.get("/models", params=params)
                 if response.status_code in (401, 403):
                     return Health(ok=False, code="auth")
-                if response.status_code != 200:
+                # Small speech servers have no list of models: the trial request decides.
+                listed = self._openrouter or response.status_code not in (404, 405, 501)
+                if listed and response.status_code != 200:
                     return Health(ok=False, code=_status_code(response.status_code))
-                models = response.json().get("data", [])
+                models = response.json().get("data") or [] if listed else []
                 ids = {item.get("id") for item in models}
-                if self.profile.model_id and ids and self.profile.model_id not in ids:
+                # Ollama lists "name:latest" for a model asked for as "name".
+                wanted = {self.profile.model_id, f"{self.profile.model_id}:latest"}
+                if self.profile.model_id and ids and not wanted & ids:
                     return Health(ok=False, code="model")
                 if "openrouter.ai" in (self.profile.base_url or ""):
                     key = client.get("/key")
@@ -395,17 +424,8 @@ class OpenAICompatibleAdapter:
         return self._warmup_tts()
 
     def _warmup_stt(self) -> list[LatencyMetric]:
-        payload = {
-            "model": self.profile.model_id,
-            "input_audio": {
-                "data": base64.b64encode(_silence_wav()).decode("ascii"),
-                "format": "wav",
-            },
-        }
         start = time.monotonic()
-        with self._client() as client:
-            response = client.post("/audio/transcriptions", json=payload)
-            response.raise_for_status()
+        self._transcribe(_silence_wav(), "wav")
         elapsed = round((time.monotonic() - start) * 1000, 1)
         return [
             LatencyMetric(name="stt_final", current_ms=elapsed, p95_ms=elapsed, target_ms=400.0)
