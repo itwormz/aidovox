@@ -58,7 +58,7 @@ jobs:
               README.md | README.ru.md | docs/* | CONTRIBUTING.md | SECURITY.md | \
               .github/ISSUE_TEMPLATE/* | .github/pull_request_template.md) ;;
               scripts/* | packaging/* | compose*.yaml) ;;
-              .github/workflows/* | .github/dependabot.yml | Dockerfile | .dockerignore | .gitignore) ;;
+              .github/workflows/* | .github/dependabot.yml | codecov.yml | Dockerfile | .dockerignore | .gitignore) ;;
               *) blocked+=("$file") ;;
             esac
           done < <(git diff --name-only "$BASE_SHA...$HEAD_SHA")

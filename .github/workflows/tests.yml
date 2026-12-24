@@ -21,6 +21,8 @@ jobs:
     name: Python
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      coverage: ${{ steps.coverage.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,6 +35,12 @@ jobs:
           enable-cache: false
       - run: uv sync --frozen
       - run: uv run pytest --cov=aidovox --cov-report=xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: coverage
+        with:
+          name: coverage
+          path: coverage.xml
+          retention-days: 7
       - name: Check that new code is tested
         if: github.event_name == 'pull_request'
         env:
@@ -48,6 +56,34 @@ jobs:
         run: uv run python scripts/privacy_scan.py
       - name: Check the changelog
         run: uv run python scripts/release.py check
+
+  coverage:
+    name: Coverage report
+    needs: python
+    # Pull requests into dev are checked by diff-cover above. A failed check after the tests
+    # is no reason to hide the untested lines.
+    if: >-
+      ${{ !cancelled() && needs.python.outputs.coverage == 'success'
+      && (github.event_name == 'push' || github.base_ref == 'main') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write # signs in to Codecov; kept away from the job that runs the tests
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        continue-on-error: true # an outage of Codecov must not stop a release
+        with:
+          use_oidc: true
+          files: coverage.xml
+          disable_search: true
+          fail_ci_if_error: true # otherwise a CLI with a wrong signature would still run
 
   web:
     name: Web UI
