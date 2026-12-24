@@ -80,8 +80,12 @@ const Library = (() => {
     const person = people().find(p => p.id === id);
     const groups = (catalog?.groups || []).filter(g => g.person_id === id).map(g => ({ key: g.id, id: g.id, name: g.name, also: g.field_ids.filter(x => !(g.missing_fields || {})[x]), missing: Object.entries(g.missing_fields || {}).map(([id, label]) => ({ id, label })) }));
     // A value in several sections is shown in the oldest one, whatever order they stand in.
-    const born = key => (catalog?.groups || []).find(g => g.id === key)?.created_at || "";
-    const byAge = [...groups].sort((a, b) => born(a.key) < born(b.key) ? -1 : born(a.key) > born(b.key) ? 1 : 0);
+    // Sections made in the same second are told apart by their ids.
+    const born = key => `${(catalog?.groups || []).find(g => g.id === key)?.created_at || ""} ${key}`;
+    const byAge = [...groups].sort((a, b) => born(a.key) < born(b.key) ? -1 : 1);
+    // Its place comes from that section only; `arrange` then puts the sections in order.
+    const places = new Map();
+    for (const g of byAge) g.also.forEach((key, at) => { if (!places.has(key)) places.set(key, at); });
     const section = field => {
       const home = byAge.find(g => g.also.includes(field.id));
       if (home) { home.also = home.also.filter(x => x !== field.id); return home.key; }
@@ -93,8 +97,8 @@ const Library = (() => {
       return own.key;
     };
     const known = (catalog?.fields || []).filter(f => f.person_id === id);
-    const placed = groups.flatMap(g => g.also), rank = f => placed.includes(f.id) ? placed.indexOf(f.id) : placed.length;
-    const fields = [...known].sort((a, b) => rank(a) - rank(b) || CATEGORIES.indexOf(typeOf(a.field_type).category) - CATEGORIES.indexOf(typeOf(b.field_type).category))
+    const rank = f => places.get(f.id) ?? Infinity;
+    const fields = [...known].sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)) || CATEGORIES.indexOf(typeOf(a.field_type).category) - CATEGORIES.indexOf(typeOf(b.field_type).category))
       .map(f => ({ key: f.id, id: f.id, section: section(f), type: f.field_type, label: f.label, value: f.value ?? "", expires: f.expires_at || null, reviewed: false }));
     if (!groups.length) groups.push({ key: `new-${++counter}`, id: null, name: text("category_basic"), also: [], missing: [] });
     draft = {

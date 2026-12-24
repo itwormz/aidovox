@@ -1010,17 +1010,31 @@ class CallRuntime:
 
     def check_goal(self) -> None:
         """Let the decision model check the success criteria. Blocking; after the report."""
-        if self._judge is None or not any(t["role"] == "user" and t["text"] for t in self.turns):
+        judge = self._judge
+        if judge is None or not self._has_goal_check():
             return
         outcome = self.outcome
         try:
-            judged, self.criteria = self._judge(outcome)
+            judged, criteria = judge(outcome)
         except Exception as error:  # noqa: BLE001 - the main model's outcome stands
             logger.warning("Could not check the goal: %s", describe_failure(error))
             self.judge_failed = True
             return
-        if self.outcome == outcome:  # a late report may have brought another one meanwhile
-            self.outcome = judged
+        with self._lock:
+            if self.judge_failed:  # too late: the call is saved without this check
+                return
+            self.criteria = criteria
+            if self.outcome == outcome:  # a late report may have brought another one meanwhile
+                self.outcome = judged
+
+    def _has_goal_check(self) -> bool:
+        said = any(turn["role"] == "user" and turn["text"] for turn in self.turns)
+        return self._judge is not None and said
+
+    def give_up_goal_check(self) -> None:
+        """The check took too long: whatever it still finds is ignored."""
+        with self._lock:
+            self.judge_failed = self._has_goal_check()
 
     def summary(self) -> dict[str, object]:
         """The call's outcome; a call that ends without one gets the runtime's reason."""
@@ -1960,12 +1974,15 @@ class AudioSocketServer:
                 with suppress(asyncio.CancelledError):
                     await task
             writer.close()  # hang up first: the report may take a few seconds
+            # One limit for both, so that the call is saved before a stopping app is killed.
+            deadline = time.monotonic() + REPORT_SECONDS
             with suppress(TimeoutError, asyncio.CancelledError):
                 await asyncio.wait_for(asyncio.to_thread(runtime.complete_report), REPORT_SECONDS)
             try:
-                await asyncio.wait_for(asyncio.to_thread(runtime.check_goal), REPORT_SECONDS)
+                left = max(0.0, deadline - time.monotonic())
+                await asyncio.wait_for(asyncio.to_thread(runtime.check_goal), left)
             except (TimeoutError, asyncio.CancelledError):
-                runtime.judge_failed = True
+                runtime.give_up_goal_check()
             summary = runtime.summary()
             if self.registry is not None:
                 self.registry.drop(key, str(summary["outcome"]))

@@ -97,8 +97,13 @@ window.Decision = (() => {
     const reload = async () => { if (box.isConnected && !$("models-panel").hidden) await loadModels(); };
     const result = el("p");
     result.setAttribute("role", "status");
+    // Saving and turning off never overlap, or a late save would turn the model on again.
+    const alone = (button, other, action) => run(async () => {
+      other.disabled = true;
+      try { await action(); } finally { other.disabled = false; }
+    }, button);
     const on = el("button", profile.active ? tr("Сохранить", "Save") : tr("Проверить и включить", "Check and turn on"), "primary");
-    on.onclick = () => run(async () => {
+    on.onclick = () => alone(on, off, async () => {
       const url = address.value.trim(), path = "/api/voice/profiles/decision";
       const payload = {
         source_kind: loopback(url) ? "local_endpoint" : "external_endpoint",
@@ -131,15 +136,15 @@ window.Decision = (() => {
         throw error;
       }
       await reload();
-    }, on);
+    });
     const actions = el("div", null, "actions");
     actions.append(on);
     const off = el("button", tr("Выключить", "Turn off"));
     off.hidden = !profile.active;
-    off.onclick = () => run(async () => {
+    off.onclick = () => alone(off, on, async () => {
       await api("/api/voice/profiles/decision/deactivate", {});
       await reload();
-    }, off);
+    });
     actions.append(off);
     body.append(actions, result);
     box.append(head, body);

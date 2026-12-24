@@ -1407,6 +1407,57 @@ def test_a_goal_check_that_hangs_is_reported_and_the_call_is_saved(monkeypatch):
     assert saved[0]["goal_check"] == "failed" and "criteria" not in saved[0]
 
 
+def test_a_check_that_answers_after_its_time_changes_nothing():
+    def judge(_outcome: str):
+        runtime.give_up_goal_check()  # the time runs out while the model still thinks
+        return "resolved", [{"text": "Price", "met": True}]
+
+    runtime = make_runtime(judge=judge)
+    runtime.turns.append({"role": "user", "text": "Hello", "turn": 1})
+    runtime.outcome = "refused"
+    runtime.check_goal()
+    summary = runtime.summary()
+    assert (summary["outcome"], summary["goal_check"]) == ("refused", "failed")
+    assert "criteria" not in summary
+
+
+@pytest.mark.parametrize("with_model", [True, False])
+def test_a_slow_report_leaves_no_time_for_the_goal_check(monkeypatch, with_model):
+    monkeypatch.setattr("aidovox.telephony.runtime.REPORT_SECONDS", 0.1)
+    saved, judged = [], []
+
+    def judge(outcome: str):
+        judged.append(outcome)
+        return outcome, []
+
+    def report():
+        time.sleep(0.4)
+        return "resolved", {}
+
+    runtime = make_runtime(report=report, **({"judge": judge} if with_model else {}))
+    runtime.turns += [
+        {"role": "agent", "text": "Hello", "turn": 1},
+        {"role": "user", "text": "Hello", "turn": 1},
+    ]
+    runtime.on_finish = lambda _turns, summary: saved.append(summary)
+
+    async def scenario() -> None:
+        server = AudioSocketServer("127.0.0.1", 0, lambda _session: runtime)
+        await server.start()
+        port = server.sockets[0].getsockname()[1]
+        _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(encode_frame(TYPE_UUID, bytes(16)) + encode_frame(TYPE_TERMINATE))
+        await writer.drain()
+        await _reader.read()  # the server hangs up before the report
+        writer.close()
+        await server.stop()
+
+    asyncio.run(scenario())
+    assert len(saved) == 1 and not judged
+    # Without a decision model there is nothing to report as failed.
+    assert saved[0].get("goal_check") == ("failed" if with_model else None)
+
+
 def test_stopping_the_server_waits_for_the_report_of_a_call_that_has_hung_up():
     reporting, saved = threading.Event(), []
 

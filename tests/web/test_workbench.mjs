@@ -589,6 +589,15 @@ test("a value in two sections stays where it was shown when they change places",
   };
   assert.deepEqual(await chips(groups), ["library-also-h-phone"]);
   assert.deepEqual(await chips([...groups].reverse()), ["library-also-h-phone"]);
+  // The order inside the section stays too, even for sections made in the same second.
+  for (const created_at of ["2030-01-01", "2030-01-02"]) {
+    const both = [groups[0], { ...groups[1], created_at }];
+    for (const order of [both, [...both].reverse()]) {
+      assert.deepEqual(await chips(order), ["library-also-h-phone"]);
+      const rows = ui.element("library-panel").querySelectorAll("*").map(e => String(e.id)).filter(id => id.startsWith("library-drag-"));
+      assert.ok(rows.indexOf("library-drag-ref") >= 0 && rows.indexOf("library-drag-ref") < rows.indexOf("library-drag-phone"));
+    }
+  }
 });
 
 test("adding or deleting a section does not send an order the user did not touch", async () => {

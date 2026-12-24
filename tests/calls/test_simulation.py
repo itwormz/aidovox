@@ -574,6 +574,8 @@ def test_sections_keep_the_order_the_user_gave_them(instance):
     assert {g.id: g.version for g in vault.list_groups(account, owner.id)} == {
         g.id: g.version for g in groups
     }
+    body = {**card, "group_order": [*(g.id for g in groups), *(f"gone-{n}" for n in range(300))]}
+    assert client.put(path, json=body).status_code == 200
     vault.create_group(account, owner.id, reference_key="y", name="Last")
     assert names()[-1] == "Last"
 

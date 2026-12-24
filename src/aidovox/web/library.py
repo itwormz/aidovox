@@ -98,7 +98,8 @@ class PersonCard(Body):
     fields: tuple[CardField, ...] = Field(default=(), max_length=500)
     groups: tuple[CardGroup, ...] = Field(default=(), max_length=200)
     # Ids of all sections, or keys of the new ones, when their order changed.
-    group_order: tuple[str, ...] = Field(default=(), max_length=200)
+    # A person may have more sections than one save can change.
+    group_order: tuple[str, ...] = Field(default=(), max_length=5000)
     removed_fields: tuple[Removed, ...] = Field(default=(), max_length=500)
     removed_groups: tuple[Removed, ...] = Field(default=(), max_length=200)
 

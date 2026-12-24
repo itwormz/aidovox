@@ -131,7 +131,7 @@ def test_another_port_is_another_service(service):
         "a", "decision", write("https://decisions.lan:8443/v2")
     ).credential_configured
     assert not voice.save_profile(
-        "a", "decision", write("http://decisions.lan:9000/v1")
+        "a", "decision", write("https://decisions.lan:9000/v1")
     ).credential_configured
 
 

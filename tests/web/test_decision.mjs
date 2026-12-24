@@ -65,6 +65,19 @@ test("an active model can be turned off and keeps an unknown address", async () 
   assert.equal(sent[0][1], "/api/voice/profiles/decision/deactivate");
 });
 
+test("saving and turning off cannot overlap", async () => {
+  const { card } = page();
+  const { buttons: [on, off] } = form(card({ state: "active", active: true, model_id: "own", base_url: "http://192.0.2.1/v1" }));
+  const saving = on.onclick();
+  assert.equal(off.disabled, true);
+  await saving;
+  assert.equal(off.disabled, false);
+  const stopping = off.onclick();
+  assert.equal(on.disabled, true);
+  await stopping;
+  assert.equal(on.disabled, false);
+});
+
 test("the call page shows each criterion, a failed check or nothing", () => {
   const { checks } = page();
   const [, list] = checks({ criteria: [{ text: "Price", met: true }, { text: "Visit", met: false }, { text: "Name", met: null }] });
