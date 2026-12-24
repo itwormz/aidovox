@@ -39,6 +39,7 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import aclosing, suppress
+from functools import partial
 
 from ..voice.contracts import describe_failure
 from .ami import DtmfError
@@ -341,6 +342,9 @@ class CallRuntime:
         self._prompt = prompt
         self.coach_notes: list[str] = []
         self._outgoing: deque[bytes] = deque()
+        self._played = 0  # frames handed off so far
+        # What to call once playback gets to a frame, by its number.
+        self._marks: deque[tuple[int, Callable[[], None]]] = deque()
         self._started: float | None = None
         self._ended: float | None = None
         self._echo_until = 0.0
@@ -460,8 +464,7 @@ class CallRuntime:
             self._cut_off = True
             if self._outgoing and (not self.turns or self.turns[-1]["text"] == self.greeting):
                 self._opening_cut = True
-        self._outgoing.clear()
-        self._pending_metrics = None
+        self._drop_playback()
         self._cancel_hang_up()
 
     def resume(self) -> None:
@@ -478,8 +481,7 @@ class CallRuntime:
         """End the call; the server closes the socket so Asterisk hangs up."""
         self.end_reason = self.end_reason or reason
         self.finished = True
-        self._outgoing.clear()
-        self._pending_metrics = None
+        self._drop_playback()
         self.close()
 
     def close(self) -> None:
@@ -614,8 +616,7 @@ class CallRuntime:
         self.takeover = True
         self._cut_off = self._opening_cut = False  # the operator goes on instead
         self.issues.add("takeover", self._turn_index)
-        self._outgoing.clear()
-        self._pending_metrics = None
+        self._drop_playback()
         # The assistant's plans end here: no hang-up after its goodbye, no more keys.
         self._cancel_hang_up()
         if self._keypad_job is not None:
@@ -650,8 +651,7 @@ class CallRuntime:
                 await self._note_operator(rest)
             self.takeover = False
             self.mic_owner = None
-            self._outgoing.clear()
-            self._pending_metrics = None
+            self._drop_playback()
         if any(turn["role"] == "operator" for turn in self.turns):
             self.coach("The operator spoke with the other side directly; continue from there.")
 
@@ -1018,7 +1018,18 @@ class CallRuntime:
     def poll(self) -> list[bytes]:
         frames = list(self._outgoing)
         self._outgoing.clear()
+        self._note_played(len(frames))
         return frames
+
+    def _drop_playback(self) -> None:
+        self._outgoing.clear()
+        self._marks.clear()
+        self._pending_metrics = None
+
+    def _note_played(self, frames: int) -> None:
+        self._played += frames
+        while self._marks and self._marks[0][0] < self._played:
+            self._marks.popleft()[1]()
 
     def take_frame(
         self,
@@ -1033,6 +1044,7 @@ class CallRuntime:
         frame = self._outgoing.popleft() if self._outgoing else None
         metrics = self._pending_metrics
         if frame is not None:
+            self._note_played(1)
             self._echo_until = self.clock() + 0.2
             if metrics is not None and "first_pcm" not in metrics:
                 if metrics["frames_ahead"]:
@@ -1040,7 +1052,6 @@ class CallRuntime:
                 else:
                     metrics["first_pcm"] = self.clock()
                     metrics.pop("frames_ahead")
-                    metrics.pop("on_sound")()
         elif self._ending:
             self.finished = True
         if metrics is not None and {"first_pcm", "reply_audio_ms"} <= metrics.keys():
@@ -1236,6 +1247,7 @@ class CallRuntime:
             return
         if self.barge_in:
             self._outgoing.clear()  # barge-in: drop queued playback
+            self._marks.clear()
             if self._pending_metrics and "first_pcm" not in self._pending_metrics:
                 self._pending_metrics = None  # none of that reply was heard
         self._stage = "stt"
@@ -1297,21 +1309,19 @@ class CallRuntime:
             await speech.close()
 
     def _keep_only_heard(self, speech: ReplySpeech, number: int) -> None:
-        """Take back the words of a reply already noted down that never got a sound."""
+        """Take back the words of a reply already noted down that were never played."""
         index = next(
             i
             for i in reversed(range(len(self.turns)))
             if self.turns[i]["role"] == "agent" and self.turns[i]["turn"] == number
         )
-        if speech.task is not None:
-            self.turns[index]["text"] = speech.heard()
-        elif not speech.sounded:
-            self.turns[index]["text"] = ""
+        self.turns[index]["text"] = speech.heard()
         self.translations.pop(index, None)
 
     def line_closed(self) -> None:
         """The other side is gone: nothing more is said, but their last words still count."""
         self.closed = True
+        self._marks.clear()  # what is still queued will not be heard
         if self._keypad_job is not None:
             self._keypad_job.stop()
         if self._speech is not None:
@@ -1479,13 +1489,13 @@ class CallRuntime:
         epoch: int | None = None,
         end_call: Callable[[], bool] = lambda: False,
         begin: Callable[[], bool] = lambda: True,
-        on_sound: Callable[[], None] = lambda: None,
+        on_sound: Callable[[str], None] = lambda _part: None,
     ) -> None:
         """Queue the speech while it is still being synthesized, so it starts sooner.
 
         The text may come in parts while it is written; ``end_call`` is asked at the end.
         ``begin`` is asked before the first sound and may still cancel the speech;
-        ``on_sound`` is told with the first frame played, so never for a discarded reply.
+        ``on_sound`` is told each part with its first frame played, so never a discarded one.
         """
         synth_started = self.clock()
         ratio, uneven = divmod(self.tts_rate, self.sample_rate)
@@ -1495,10 +1505,11 @@ class CallRuntime:
         pauses = 0  # before the first sound
         queued = 0
         pending = array("h")
+        unmarked = ""  # the text whose sound is not queued yet
 
         def queue(samples: array, last: bool) -> bool:
             """Append audio; False once the operator took over or the call ended."""
-            nonlocal record, silenced, queued, pauses
+            nonlocal record, silenced, queued, pauses, unmarked
             line = resample_pcm16(samples, self.tts_rate, self.sample_rate)
             frames = pcm_frames(line, FRAME_SAMPLES)
             if self.takeover or self._overtaken(epoch) or self.finished:
@@ -1512,10 +1523,14 @@ class CallRuntime:
             if not silenced and frames:
                 if record is None and metrics is not None:
                     waited = round((self.clock() - synth_started) * 1000)
-                    record = {**metrics, "tts_buffer_ms": waited, "on_sound": on_sound}
+                    record = {**metrics, "tts_buffer_ms": waited}
                     record["frames_ahead"] = len(self._outgoing)
                     record["output_rate_hz"] = self.sample_rate
                     self._pending_metrics = record
+                if unmarked:
+                    number = self._played + len(self._outgoing)
+                    self._marks.append((number, partial(on_sound, unmarked)))
+                    unmarked = ""
                 self._outgoing.extend(frames)
                 queued += len(frames)
             if last:
@@ -1534,6 +1549,8 @@ class CallRuntime:
 
         async def play(part: str) -> bool:
             """Synthesize one part of the text; False once there is nobody to play it to."""
+            nonlocal unmarked
+            unmarked += part
             async with aclosing(self._sound(part)) as sound:
                 async for chunk in sound:
                     pending.extend(chunk)

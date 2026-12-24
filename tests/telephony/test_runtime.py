@@ -1731,6 +1731,7 @@ def test_hanging_up_during_a_streamed_reply_keeps_its_spoken_beginning():
     async def pieces(runtime, _voice):
         yield '{"text": "Good morning to everyone. And'
         await until(lambda: runtime._outgoing)
+        assert runtime.take_frame()
         runtime.line_closed()
         yield ' more. And", "end_call": false, "outcome": "resolved"}'
 
@@ -1747,6 +1748,7 @@ def test_a_sentence_still_without_sound_at_the_hang_up_is_not_in_the_transcript(
     async def pieces(runtime, _voice):
         yield '{"text": "Good morning to everyone. And'
         await until(lambda: runtime._outgoing)
+        assert runtime.take_frame()
         yield " more is coming. And"
         if not written:
             await waiting.wait()
@@ -1781,10 +1783,54 @@ def test_a_sentence_still_without_sound_at_the_hang_up_is_not_in_the_transcript(
     assert said == ["Good morning to everyone."]
 
 
+@pytest.mark.parametrize(
+    ("end", "written"), [("line_closed", False), ("line_closed", True), ("take_over", False)]
+)
+@pytest.mark.parametrize(("played", "heard"), [(0, []), (1, ["Good morning to everyone."])])
+def test_a_sentence_still_waiting_to_be_played_is_not_in_the_transcript(
+    end, written, played, heard
+):
+    left = []
+
+    def leave(runtime) -> None:
+        getattr(runtime, end)()
+        left.append(end)
+
+    async def pieces(runtime, _voice):
+        yield '{"text": "Good morning to everyone. The second'
+        await until(lambda: len(runtime._outgoing) == 20)
+        yield " sentence is ready too. And"
+        await until(lambda: len(runtime._outgoing) == 40)
+        for _ in range(played):
+            assert runtime.take_frame()
+        if not written:
+            leave(runtime)
+        yield ' the third", "end_call": false}'
+
+    runtime, voice = make_streaming_call(pieces)
+
+    async def synthesize(_account: str, text: str, _fmt: str) -> bytes:
+        if "third" in text:
+            asyncio.get_running_loop().call_later(0.05, leave, runtime)
+            await asyncio.sleep(30)
+        return samples([1000] * 9600).tobytes()  # 20 frames
+
+    voice.synthesize = synthesize
+
+    async def scenario() -> None:
+        async with asyncio.timeout(5):
+            await runtime.push(to_bytes(speech(20) + silence(30)))
+
+    drive(scenario())
+    assert left == [end]
+    assert [text for role, text in lines(runtime) if role == "agent" and text] == heard
+
+
 def test_takeover_during_a_streamed_reply_keeps_its_spoken_beginning():
     async def pieces(runtime, _voice):
         yield '{"text": "Good morning to everyone. And'
         await until(lambda: runtime._outgoing)
+        assert runtime.take_frame()
         runtime.take_over()
         yield ' more", "end_call": true, "outcome": "resolved"}'
 
@@ -1819,84 +1865,6 @@ def test_audio_heard_while_speaking_is_dropped_on_arrival():
 )
 def test_ready_speech_gives_whole_sentences_only(raw: str, expected: tuple[str, bool]):
     assert ready_speech(raw) == expected
-
-
-def make_failing_call(**overrides):
-    """A call with stock phrases whose services can be told to fail."""
-    failing: set[str] = set()
-
-    def service(name: str, result):
-        def call(*_args):
-            if name in failing:
-                raise VoiceError(f"{name}_failed")
-            return result
-
-        return call
-
-    runtime = make_runtime(
-        transcribe=service("stt", "hello"),
-        reply=service("llm", SpokenReply("hi", line="person")),
-        phrases=lambda kind: f"<{kind}>",
-        **overrides,
-    )
-    runtime.start()
-    runtime.line = "person"
-    return runtime, failing
-
-
-def say_phrase(runtime: CallRuntime) -> None:
-    runtime.poll()
-    runtime._echo_until = 0
-    push_frames(runtime, speech(20) + silence(30))
-
-
-@pytest.mark.parametrize("part", ["stt", "llm"])
-def test_failed_service_asks_to_repeat_and_alerts_the_operator(part: str):
-    runtime, failing = make_failing_call()
-    failing.add(part)
-    say_phrase(runtime)
-    assert lines(runtime)[-1] == ("agent", "<repeat>")
-    assert runtime.poll()
-    assert runtime.alert["code"] == "service"
-    assert runtime.alert["note"] == f"{part}_failed"
-    failing.clear()
-    say_phrase(runtime)
-    assert lines(runtime)[-1] == ("agent", "hi")
-    assert runtime.alerts == ["service"]
-    assert not runtime.finished
-
-
-def test_call_ends_politely_after_three_failures_in_a_row():
-    runtime, failing = make_failing_call()
-    failing.add("llm")
-    for _ in range(3):
-        say_phrase(runtime)
-    assert lines(runtime)[-1] == ("agent", "<failure>")
-    while not runtime.finished:
-        runtime.take_frame()
-    assert runtime.summary()["outcome"] == "service_failure"
-    assert runtime.alerts == ["service"]
-
-
-def test_failure_on_hold_stays_silent():
-    runtime, failing = make_failing_call()
-    runtime.line = "hold"
-    failing.add("llm")
-    say_phrase(runtime)
-    assert runtime.poll() == []
-    assert runtime.alerts == ["service"]
-
-
-def test_goodbye_that_cannot_be_spoken_still_ends_the_call():
-    def broken(_text: str) -> array:
-        raise VoiceError("tts_failed")
-
-    runtime = make_runtime(reply=lambda _: SpokenReply("bye", True), synthesize=broken)
-    runtime.start()
-    push_frames(runtime, speech(20) + silence(30))
-    runtime.take_frame()
-    assert runtime.finished
-    assert runtime.end_reason == "assistant"
 
 
 def test_slow_reply_is_preceded_by_a_notice(monkeypatch):

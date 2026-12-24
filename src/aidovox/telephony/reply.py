@@ -34,15 +34,13 @@ class ReplySpeech:
     pauses: int  # the operator's pauses before this reply
     metrics: dict = field(default_factory=dict)
     text: str = ""
-    first: str = ""  # the part the playback starts with
-    voiced: str = ""  # the parts whose sound is ready
+    spoken: str = ""  # the parts whose sound began to play
     end_call: bool = False
     parts: asyncio.Queue[str | None] = field(default_factory=asyncio.Queue)
     task: asyncio.Task | None = None  # speaks the parts
     error: Exception | None = None
     audible: bool = False  # its first sound is on the way to the other side
     dropped: bool = False  # they went on talking before that sound
-    sounded: bool = False  # its first frame was handed off for playback
     when_heard: Callable[[], None] | None = None
     settled: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -53,17 +51,19 @@ class ReplySpeech:
         return self.audible
 
     def heard(self) -> str:
-        """The beginning that was spoken: whole parts, or the first one as soon as it starts."""
-        return (self.voiced or self.first).strip() if self.audible else ""
+        """What the other side heard, up to the end of the part that was playing."""
+        return self.spoken.strip()
 
-    def note_sound(self) -> None:
-        self.sounded = True
+    def note_sound(self, part: str) -> None:
+        """Called when the first frame of ``part`` is handed off for playback."""
+        self.spoken += part
         if self.when_heard is not None:
             self.when_heard()
+            self.when_heard = None
 
     def tell_when_heard(self, tell: Callable[[], None]) -> None:
         """Call ``tell`` once any of the reply plays: now, with its first frame, or never."""
-        if self.sounded:
+        if self.spoken:
             tell()
         else:
             self.when_heard = tell
@@ -106,9 +106,7 @@ class ReplySpeech:
 
     async def _written(self) -> AsyncGenerator[str]:
         while (part := await self.parts.get()) is not None:
-            self.first = self.first or part
             yield part
-            self.voiced += part
             # Synthesized. Without any sound there is nothing to wait for either.
             self.settled.set()
 
