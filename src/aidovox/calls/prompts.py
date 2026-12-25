@@ -9,6 +9,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .rules import Rules, earlier_rules, own_rules, restore_rules, shipped_rules
+
 TOKEN = re.compile(r"\{([a-z_]+)\}")
 MAX_TEXT = 12000
 
@@ -22,13 +24,6 @@ ENGLISH = _read("prompts.json")
 SHIPPED = {"en": ENGLISH, "ru": {**ENGLISH, **_read("prompts.ru.json")}}
 TOKENS = set(TOKEN.findall(ENGLISH["scenario"]))
 IVR_TOKENS = {"attempts", "departments"}
-# The rule that tells the model when to add "alert"; saved custom playbooks get it appended.
-ALERT_RULES = {
-    code: next(line for line in texts["playbook"].splitlines() if '"alert"' in line)
-    for code, texts in SHIPPED.items()
-}
-# A playbook has room for that rule on top of the usual limit, so migration keeps custom text.
-PLAYBOOK_MAX = MAX_TEXT + max(map(len, ALERT_RULES.values())) + 1
 # Texts of earlier releases (sha256, 16 digits). Older versions saved every text, also the ones
 # nobody had changed; such copies follow the shipped text again.
 RETIRED = {
@@ -45,6 +40,14 @@ RETIRED = {
     "60e7c51eae136b7c",
     "3deb325fc8d1f79d",
     "e39e74cea3c041ca",
+    "55e9d0191430f86a",
+    "fbddccee6cb5c3c5",
+    "2e598d4f25e94ef6",
+    "7ed468c803ebf6fb",
+    "b33ee67f76be9fb7",
+    "a07906572b634d8d",
+    "344527206ea6997b",
+    "83b9e4a135e0b192",
 }
 LANGUAGE_NAMES_RU = {
     "Russian": "русский",
@@ -102,8 +105,9 @@ class Prompts(BaseModel):
     outcome: str = Field(default=ENGLISH["outcome"])
     survey: str = Field(default=ENGLISH["survey"])
     survey_rate: str = Field(default=ENGLISH["survey_rate"])
+    alert: str = Field(default=ENGLISH["alert"])
     # Reactions to common situations: transfers, menus, refusals, closed offices.
-    playbook: str = Field(default=ENGLISH["playbook"], max_length=PLAYBOOK_MAX)
+    rules: Rules = Field(default_factory=lambda: shipped_rules(None))
     language: str
     coach: str
     translate: str = Field(default=ENGLISH["translate"])
@@ -133,7 +137,7 @@ class Prompts(BaseModel):
             raise ValueError('Keep "outcome" and the fields placeholder')
         if any('"survey"' not in text for text in (self.survey, self.survey_rate)):
             raise ValueError('Keep the "survey" field')
-        if '"alert"' not in self.playbook:
+        if '"alert"' not in self.alert:
             raise ValueError('Keep the "alert" field')
         return self
 
@@ -158,10 +162,11 @@ class Prompts(BaseModel):
         return self.render(values, self.ivr)
 
     def report(self, fields: dict[str, str], survey: str = "decline") -> str:
-        """Common situations, how the model reports the outcome and answers a rating request."""
+        """How the model reports the outcome, answers a rating request and handles situations."""
         values = {"fields": ", ".join(f'"{name}" ({kind})' for name, kind in fields.items())}
         rating = self.survey_rate if survey == "rate" else self.survey
-        return "\n".join([self.playbook, self.render(values, self.outcome), rating])
+        parts = (self.render(values, self.outcome), rating, self.alert, self.rules.render())
+        return "\n".join(parts)
 
     def named(self, language: str) -> str:
         """A language name in the language of the instructions."""
@@ -190,7 +195,8 @@ class Prompts(BaseModel):
 
 def shipped(language: str | None = None) -> Prompts:
     """The texts that come with this release."""
-    return Prompts.model_validate({**SHIPPED[language or "en"], "text_language": language})
+    texts = {**SHIPPED[language or "en"], "text_language": language}
+    return Prompts.model_validate({**texts, "rules": shipped_rules(language)})
 
 
 DEFAULTS = shipped()
@@ -200,20 +206,41 @@ def load_prompts(db, account_id: str) -> Prompts:
     if db is None:
         return DEFAULTS
     row = db.connection.execute(
-        "SELECT settings FROM assistant_preferences WHERE account_id=?", (account_id,)
+        "SELECT settings, rules FROM assistant_preferences WHERE account_id=?", (account_id,)
     ).fetchone()
-    return restore(json.loads(row["settings"])) if row else DEFAULTS
+    if row is None:
+        return DEFAULTS
+    return restore(json.loads(row["settings"]), json.loads(row["rules"] or "null"))
 
 
-def restore(saved: dict) -> Prompts:
-    """The user's own texts over the shipped ones in the chosen language."""
+def store_prompts(connection, account_id: str, prompts: Prompts) -> None:
+    connection.execute(
+        "INSERT OR REPLACE INTO assistant_preferences (account_id, settings, rules) "
+        "VALUES (?, ?, ?)",
+        (
+            account_id,
+            json.dumps(own_texts(prompts.model_dump(exclude={"rules"})), ensure_ascii=False),
+            # Never null: that marks settings from before the rules.
+            json.dumps(own_rules(prompts.rules) or {}, ensure_ascii=False),
+        ),
+    )
+
+
+def restore(saved: dict, rules: dict | None = None) -> Prompts:
+    """The user's own texts over the shipped ones in the chosen language.
+
+    Without `rules` the settings come from 0.0.7 or earlier.
+    """
     language = saved.get("text_language")
-    texts = shipped(language).model_dump()
-    for key, value in own_texts(saved).items():
+    texts = shipped(language).model_dump(exclude={"rules"})
+    own = own_texts(saved)
+    if rules is None:
+        texts["rules"] = earlier_rules(own, language)
+    else:
+        texts["rules"] = restore_rules(rules, language)
+    own.pop("playbook", None)
+    for key, value in own.items():
         texts[key] = {**texts[key], **value} if isinstance(value, dict) else value
-    playbook = texts["playbook"]
-    if '"alert"' not in playbook:
-        texts["playbook"] = playbook.rstrip() + "\n" + ALERT_RULES[language or "en"]
     return Prompts.model_validate(texts)
 
 

@@ -245,12 +245,18 @@ and the cost at the provider's rates. You can cancel dialing; after the answer
 you can pause, send hints and end the call. A repeat needs a new review.
 Text simulation never dials.
 
-- 🗣️ **Assistant.** **Settings → Assistant** holds the base prompt, greetings
-  and instruction templates. An empty scenario greeting falls back to the
+- 🗣️ **Assistant.** **Settings → Assistant** holds the base prompt, greetings,
+  rules and service texts. An empty scenario greeting falls back to the
   shared one; a custom greeting is spoken word for word. The model sees both
   notes in "Scenario memory", so keep secrets out of them: the exact-match
   filter does not prevent paraphrasing. The instructions follow the interface
   language, English or Russian; texts you changed stay as you wrote them.
+- 📏 **Rules.** **Settings → Assistant → Rules** lists what the assistant does in common
+  situations: when it applies and what to do. The groups are safety, money and consent, way
+  of speaking, accurate details, menus and waiting, obstacles, and ending the call. Search,
+  edit, turn off or drag rules, and add your own rules and groups. The model gets them in the
+  same order. Three rules cannot be turned off. A model may still break a rule, so
+  data you never want spoken should not be allowed in the scenario at all.
 - 🗂️ **People and data.** Names, contacts and numbers live in sections you name
   yourself. A scenario may share a whole section or single values. Drag values and
   sections by the handle or move them with the arrow keys.
@@ -334,8 +340,8 @@ Text simulation never dials.
   **Speak yourself** and **Got it**, the browser plays two short tones, and a
   background tab shows a system notification if you allowed notifications when
   opening the call. Alerts appear in the conversation and in the call result.
-- 📝 **Templates.** Menu, hold, common situations, outcome, survey and translation rules are in
-  **Settings → Assistant → Templates and response format**.
+- 📝 **Service texts.** The reply format and the texts for menus, holds, the outcome, surveys
+  and translation are in **Settings → Assistant → Service texts**.
 - ⏱️ **Limits.** Each scenario sets its own **Maximum call duration** in the editor,
   30 minutes in a new one, waiting on hold included. Scenario money limits do not
   stop billing, so set limits with your providers.

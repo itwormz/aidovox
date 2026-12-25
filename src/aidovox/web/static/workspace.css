@@ -915,6 +915,10 @@ details[open] > summary .section-digest {
   background: var(--warning-soft);
   color: var(--warning);
 }
+.pill.info {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .pill.idle {
   background: var(--surface-2);
   color: var(--muted);
@@ -2827,3 +2831,42 @@ input, textarea, select { padding: 7px 10px; }
 .bridge-card p { margin: 0; }
 .bridge-card > button { flex: none; }
 @media (max-width: 700px) { #workspace .bridge-card { flex-wrap: wrap; } .bridge-card > div { flex-basis: 100%; } }
+
+/* Settings → Assistant: the rules by group. */
+.assistant-body, .rule-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); }
+.rule-list { gap: var(--s-3); }
+.rule-list > .add-line { justify-self: start; }
+#workspace .rule-expand { justify-self: end; }
+.rule-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+#workspace .rule-tools input { flex: 1 1 220px; width: auto; min-width: 0; margin: 0; }
+.rule-group { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.rule-head, .rule-line { display: flex; align-items: center; gap: var(--s-1); padding: var(--s-2) var(--s-3) var(--s-2) var(--s-1); }
+.rule-items { margin: 0 var(--s-3) var(--s-3) 32px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); }
+.rule-item + .rule-item { border-top: 1px solid var(--border); }
+.rule-items > .add-line { margin: var(--s-1) !important; }
+#workspace .rule-open { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: var(--s-2); min-width: 0; margin: 0; padding: 2px var(--s-1); border: 0; background: none; color: inherit; font-weight: 400; text-align: left; opacity: 1; }
+.rule-open > span { min-width: 0; }
+.rule-open strong { font-weight: 550; overflow-wrap: anywhere; }
+.rule-head strong { font-weight: 650; }
+#workspace .rule-open small { display: inline; margin: 0 0 0 var(--s-1); color: var(--muted); }
+#workspace .rule-open .rule-hint { display: block; margin: 0; }
+#workspace .rule-line .rule-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rule-open .pill { margin-left: var(--s-1); }
+.rule-open > svg { flex: none; width: 16px; height: 16px; color: var(--muted); transition: transform .15s; }
+.rule-open[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.rule-item.is-off .rule-open { opacity: .55; }
+.rule-lock { display: grid; place-items: center; flex: none; width: 34px; color: var(--muted); }
+.rule-lock svg { width: 16px; height: 16px; }
+.rule-editor { display: grid; gap: var(--s-3); padding: var(--s-1) var(--s-3) var(--s-3) 32px; }
+.rule-editor .wide { grid-column: 1 / -1; }
+#workspace .rule-head .rename { padding: 0; }
+:is(.rule-item, .rule-group).dragging { opacity: .35; }
+input.switch { width: 34px; height: 20px; margin: 0; justify-content: start; border: 0; border-radius: 999px; background: var(--border-strong); }
+input.switch::before, input.switch:checked::before { width: 16px; height: 16px; margin-left: 2px; border-radius: 50%; background: #fff; clip-path: none; transform: none; transition: margin .12s; }
+input.switch:checked::before { margin-left: 16px; }
+@media (max-width: 720px) {
+  #workspace #assistant-panel > .tabs { flex-wrap: nowrap; overflow-x: auto; }
+  .rule-items { margin: 0 var(--s-2) var(--s-2) var(--s-4); }
+  #workspace .rule-line .rule-hint { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+  .rule-editor { padding-left: var(--s-3); }
+}
