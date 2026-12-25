@@ -31,7 +31,7 @@ window.Assistant = (() => {
   ];
   const WORDS = ["title", "when", "text"];
   let data = null, draft = null, tab = "rules", query = "", filter = "all", counter = 0;
-  let openRule = "", renaming = "", expanded = new Set(), bar = null, list = null, preview = null;
+  let openRule = "", renaming = null, busy = 0, expanded = new Set(), bar = null, list = null, preview = null;
 
   const el = (tag, text, cls) => ui().node(tag, text, cls);
   const button = (text, action, cls) => { const node = el("button", text, cls); node.type = "button"; node.onclick = action; return node; };
@@ -50,16 +50,27 @@ window.Assistant = (() => {
   const summary = rule => [rule.when, rule.text].filter(Boolean).join(" → ");
   const isEmpty = rule => isOwn(rule) && !WORDS.some(name => rule[name].trim());
 
-  function reset() { data = draft = bar = list = preview = null; tab = "rules"; query = openRule = renaming = ""; filter = "all"; expanded = new Set(); }
+  function reset() { data = draft = bar = list = preview = null; tab = "rules"; query = openRule = ""; renaming = null; filter = "all"; expanded = new Set(); }
+  // The answer replaces the draft, so nothing can be edited until it is there.
+  async function locked(work) {
+    busy += 1; $("assistant-panel").inert = true;
+    try { return await work(); } finally { busy -= 1; $("assistant-panel").inert = busy > 0; }
+  }
   async function open() {
-    if (!hasChanges()) {
+    if (!hasChanges()) await locked(async () => {
       const loaded = await api(API);
       data = loaded.settings.text_language === language ? loaded : await api(API + "/language", { language }, "PUT");
       draft = structuredClone(data.settings);
-    }
+    });
     draw();
     show("assistant-panel");
     return data;
+  }
+  // The setup wizard has saved these texts; an unsaved draft must not bring the old ones back.
+  function adopt(settings) {
+    if (!draft) return;
+    data.settings = settings;
+    for (const key of ["base", "greetings", "initial_language"]) draft[key] = structuredClone(settings[key]);
   }
 
   function draw() {
@@ -74,8 +85,8 @@ window.Assistant = (() => {
     const body = el("div", null, "assistant-body");
     ({ role: drawRole, rules: drawRules, service: drawService })[tab](body);
     bar = el("div", null, "save-bar");
-    const saver = button(tr("Сохранить", "Save"), () => run(save, saver), "primary");
-    bar.append(el("span", tr("Есть несохранённые изменения", "You have unsaved changes")), button(tr("Отменить", "Discard"), () => { draft = structuredClone(data.settings); renaming = ""; draw(); }), saver);
+    const saver = button(tr("Сохранить", "Save"), () => run(() => locked(save), saver), "primary");
+    bar.append(el("span", tr("Есть несохранённые изменения. После сохранения сценарии нужно будет проверить заново.", "You have unsaved changes. Scenarios need a new check after saving.")), button(tr("Отменить", "Discard"), () => { draft = structuredClone(data.settings); renaming = null; draw(); }), saver);
     $("assistant-panel").replaceChildren(head, tabs, body, bar);
     touch();
   }
@@ -167,16 +178,16 @@ window.Assistant = (() => {
     const box = el("div", null, "rule-group"), head = el("div", null, "rule-head"), isOpen = !sortable() || expanded.has(group.id);
     box.dataset.group = group.id;
     if (sortable()) head.append(grip(group.title, box, groupSpot, ({ next }) => placeGroup(group, next && draft.rules.groups.find(g => g.id === next.dataset.group)), down => stepGroup(group, down)));
-    if (renaming === group.id) head.append(renameForm(group));
+    if (renaming?.group === group) head.append(renameForm(group));
     else {
-      const toggle = button(null, () => { if (!expanded.delete(group.id)) expanded.add(group.id); drawList(); }, "rule-open"), name = el("span"), title = el("strong", group.title);
+      const toggle = button(null, () => { if (!expanded.delete(group.id)) expanded.add(group.id); drawList(); }, "rule-open"), name = el("span"), title = el("strong", group.title || tr("Группа без названия", "Unnamed group"));
       name.append(title, el("small", String(rules.length)));
       for (const [key, ru, en, test] of FILTERS.slice(1)) { const count = rules.filter(test).length; if (count) name.append(el("span", `${tr(ru, en).toLowerCase()} ${count}`, `pill ${TONES[key]}`)); }
       if (group.hint) name.append(el("small", group.hint, "rule-hint"));
       toggle.append(name, ui().icon("chevron-right"));
       toggle.setAttribute("aria-expanded", String(isOpen));
       toggle.disabled = !sortable();
-      head.append(toggle, iconButton("pencil", tr("Переименовать группу: ", "Rename group: ") + group.title, () => { renaming = group.id; drawList(); list.querySelector(".rename input").focus(); }));
+      head.append(toggle, iconButton("pencil", tr("Переименовать группу: ", "Rename group: ") + group.title, () => rename(group)));
       if (!rulesOf(group).length && draft.rules.groups.length > 1) head.append(iconButton("trash", tr("Удалить пустую группу: ", "Delete empty group: ") + group.title, () => { draft.rules.groups = draft.rules.groups.filter(g => g !== group); drawList(); }));
     }
     box.append(head);
@@ -193,10 +204,13 @@ window.Assistant = (() => {
     const form = el("form", null, "rename"), title = el("input"), hint = el("input");
     title.value = group.title; title.maxLength = 80; title.placeholder = tr("Название группы", "Group name"); title.setAttribute("aria-label", title.placeholder);
     hint.value = group.hint; hint.maxLength = 160; hint.placeholder = tr("Что сюда относится", "What belongs here"); hint.setAttribute("aria-label", hint.placeholder);
+    title.oninput = hint.oninput = () => { group.title = title.value.trim(); group.hint = hint.value.trim(); touch(); };
     const done = keep => {
-      if (keep && title.value.trim()) Object.assign(group, { title: title.value.trim(), hint: hint.value.trim() });
-      if (!group.title) draft.rules.groups = draft.rules.groups.filter(g => g !== group); // never named
-      renaming = ""; drawList();
+      if (!keep || !group.title) Object.assign(group, renaming.before);
+      dropBlankGroups();
+      if (group.title || !draft.rules.groups.includes(group)) renaming = null;
+      drawList();
+      if (renaming) focusName();
     };
     form.onsubmit = event => { event.preventDefault(); done(true); };
     form.onkeydown = event => { if (event.key === "Escape") done(false); };
@@ -204,6 +218,10 @@ window.Assistant = (() => {
     form.append(title, hint, ok);
     return form;
   }
+  const focusName = () => list.querySelector(".rename input").focus();
+  function rename(group) { renaming = { group, before: { title: group.title, hint: group.hint } }; drawList(); focusName(); }
+  // A group without a name stays only while it has rules.
+  function dropBlankGroups() { draft.rules.groups = draft.rules.groups.filter(group => group.title || rulesOf(group).length); }
   function ruleView(rule) {
     const row = el("div", null, "rule-item" + (rule.on ? "" : " is-off")), line = el("div", null, "rule-line"), required = data.required.includes(rule.id);
     row.dataset.rule = rule.id;
@@ -261,8 +279,7 @@ window.Assistant = (() => {
   }
   function addGroup() {
     const group = { id: newId(), title: "", hint: "" };
-    draft.rules.groups.push(group); renaming = group.id; expanded.add(group.id);
-    drawList(); list.querySelector(".rename input").focus();
+    draft.rules.groups.push(group); expanded.add(group.id); rename(group);
   }
   const below = (nodes, y) => nodes.find(node => { const place = node.getBoundingClientRect(); return y < place.top + place.height / 2; });
   const groupBoxes = () => [...list.querySelectorAll(".rule-group")];
@@ -300,21 +317,23 @@ window.Assistant = (() => {
     const missing = data.defaults.scenario.match(/\{[a-z_]+\}/g).filter(mark => !draft.scenario.includes(mark));
     for (const [key, , , marks] of SERVICE) missing.push(...marks.filter(mark => !draft[key].includes(mark)));
     if (missing.length) { tab = "service"; return tr("Восстановите обязательные поля · ", "Restore the required fields · ") + missing.join(", "); }
+    const unnamed = draft.rules.groups.find(group => !group.title);
+    if (unnamed) { tab = "rules"; query = ""; filter = "all"; renaming = { group: unnamed, before: { title: "", hint: unnamed.hint } }; return tr("Назовите группу.", "Name the group."); }
     const unfinished = draft.rules.items.find(rule => !rule.title.trim() || !rule.text.trim());
     if (unfinished) { tab = "rules"; query = ""; filter = "all"; openRule = unfinished.id; expanded.add(unfinished.group); return tr("У правила должны быть название и текст.", "A rule needs a name and a text."); }
     return "";
   }
   async function save() {
     draft.rules.items = draft.rules.items.filter(rule => !isEmpty(rule));
-    draft.rules.groups = draft.rules.groups.filter(group => group.title);
+    dropBlankGroups();
     const wrong = problem();
     if (wrong) { draw(); $("message").textContent = wrong; return; }
     const sent = draft;
     data.settings = await api(API, { ...sent, text_language: language }, "PUT");
     if (draft !== sent) return; // signed out meanwhile
-    openRule = renaming = ""; draft = structuredClone(data.settings);
+    openRule = ""; renaming = null; draft = structuredClone(data.settings);
     if (data.defaults.text_language === language) draw(); else await open();
     note("prefsSaved");
   }
-  return { open, hasChanges, reset };
+  return { open, adopt, hasChanges, reset };
 })();

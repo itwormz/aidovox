@@ -36,12 +36,13 @@ async function page(saved = () => {}) {
   };
   const settings = structuredClone(defaults), sent = [], panel = element("section"), message = element("p"), notes = [];
   saved(settings);
+  let gate = null;
   const context = vm.createContext({
     window: {}, language: "en", structuredClone, t: (key) => key, show() {}, note: (key) => notes.push(key), run: (action) => action(),
     $: (id) => ({ "assistant-panel": panel, message })[id] || all(panel).find((item) => item.id === id),
     pickerControl(parent, id, title, tag = "select") { const label = element("label"), control = element(tag); control.id = id; label.append(control); parent.append(label); return control; },
     pickerOption() {},
-    api: async (path, body) => { if (body) sent.push(structuredClone(body)); return body || { settings: structuredClone(settings), defaults, required: ["private_data", "price_limit", "approval"] }; },
+    api: async (path, body) => { await gate; if (body) sent.push(structuredClone(body)); return body || { settings: structuredClone(settings), defaults, required: ["private_data", "price_limit", "approval"] }; },
   });
   const node = (tag, text, cls) => Object.assign(element(tag), { textContent: text || "", className: cls || "" });
   context.window.Workspace = { ui: { node, icon: () => element("svg"), actions: (...items) => { const box = element("div"); box.append(...items); return box; } } };
@@ -54,7 +55,7 @@ async function page(saved = () => {}) {
   const type = (id, value) => { const field = context.$(id); field.value = value; field.oninput(); };
   const order = (name) => all(panel).filter((item) => item.dataset[name]).map((item) => item.dataset[name]);
   const key = (root, name) => root.querySelector(".grip").onkeydown({ key: name, preventDefault() {} });
-  return { Assistant, panel, message, notes, sent, press, group, rule, unfold, type, order, key, $: context.$, saveBar: () => panel.children.at(-1) };
+  return { hold: (promise) => { gate = promise; }, Assistant, panel, message, notes, sent, press, group, rule, unfold, type, order, key, $: context.$, saveBar: () => panel.children.at(-1) };
 }
 
 test("groups start folded and a required rule has no switch", async () => {
@@ -72,7 +73,7 @@ test("an own rule in a new group is saved with everything else in one request", 
   const ui = await page();
   ui.press("Add group");
   const [title, hint] = ui.panel.querySelectorAll("input").slice(-2);
-  title.value = "Delivery"; hint.value = "Couriers";
+  title.value = "Delivery"; hint.value = "Couriers"; hint.oninput();
   ui.panel.querySelector("form").onsubmit({ preventDefault() {} });
   const made = ui.order("group").at(-1);
   ui.press("Add rule", ui.group(made));
@@ -154,4 +155,78 @@ test("coming back to the screen keeps unsaved edits", async () => {
   assert.equal(ui.$("prompt-base").value, "Be brief.");
   ui.Assistant.reset();
   assert.equal(ui.Assistant.hasChanges(), false);
+});
+
+const nameGroup = (ui, value) => { const [title] = ui.panel.querySelector("form").querySelectorAll("input"); title.value = value; title.oninput(); };
+
+test("a group name is saved without pressing Done, and its rules stay with it", async () => {
+  const ui = await page();
+  ui.press("Add group");
+  nameGroup(ui, "Delivery");
+  const made = ui.order("group").at(-1);
+  ui.press("Add rule", ui.group(made));
+  ui.type("rule-title", "Entrance"); ui.type("rule-text", "Say the entrance.");
+  await ui.press("Save");
+  assert.deepEqual([ui.sent[0].rules.groups.at(-1).title, ui.sent[0].rules.items.at(-1).group], ["Delivery", made]);
+});
+
+test("a group with rules but no name asks for one and loses nothing", async () => {
+  const ui = await page();
+  ui.press("Add group");
+  const made = ui.order("group").at(-1);
+  ui.press("Add rule", ui.group(made));
+  ui.type("rule-title", "Entrance"); ui.type("rule-text", "Say the entrance.");
+  ui.panel.querySelector("form").onkeydown({ key: "Escape" });
+  await ui.press("Save");
+  assert.equal(ui.message.textContent, "Name the group.");
+  assert.equal(ui.sent.length, 0);
+  nameGroup(ui, "Delivery");
+  await ui.press("Save");
+  assert.equal(ui.sent[0].rules.items.at(-1).group, made);
+});
+
+test("Escape brings the old group name back", async () => {
+  const ui = await page();
+  ui.press("Rename group: Safety");
+  nameGroup(ui, "Danger");
+  assert.equal(ui.saveBar().hidden, false);
+  ui.panel.querySelector("form").onkeydown({ key: "Escape" });
+  assert.equal(ui.Assistant.hasChanges(), false);
+});
+
+test("the screen is locked until the answer replaces the draft", async () => {
+  const ui = await page();
+  ui.press("Role and greetings");
+  ui.type("prompt-base", "Be brief.");
+  let answer;
+  ui.hold(new Promise((resolve) => { answer = resolve; }));
+  const saving = ui.press("Save");
+  assert.equal(ui.panel.inert, true);
+  answer();
+  await saving;
+  assert.equal(ui.panel.inert, false);
+  assert.equal(ui.Assistant.hasChanges(), false);
+});
+
+test("a failed save unlocks the screen and keeps the edits", async () => {
+  const ui = await page();
+  ui.press("Role and greetings");
+  ui.type("prompt-base", "Be brief.");
+  ui.hold(Promise.reject(new Error("offline")));
+  await assert.rejects(ui.press("Save"), /offline/);
+  assert.equal(ui.panel.inert, false);
+  assert.equal(ui.$("prompt-base").value, "Be brief.");
+  assert.equal(ui.Assistant.hasChanges(), true);
+});
+
+test("a draft takes over what the setup wizard has saved", async () => {
+  const ui = await page();
+  ui.unfold("safety");
+  const toggle = ui.rule("budget").querySelector(".switch");
+  toggle.checked = false; toggle.onchange();
+  ui.Assistant.adopt({ ...structuredClone(texts), initial_language: "ru", text_language: "en", base: "From the wizard.", rules: { groups: [], items: [] } });
+  await ui.press("Save");
+  assert.equal(ui.sent[0].base, "From the wizard.");
+  assert.equal(ui.sent[0].initial_language, "ru");
+  assert.equal(ui.sent[0].rules.items.find((rule) => rule.id === "budget").on, false);
 });

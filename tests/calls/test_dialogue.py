@@ -9,7 +9,7 @@ from aidovox.calls.dialogue import (
     forbidden_values,
 )
 from aidovox.calls.prompts import DEFAULTS
-from aidovox.calls.rules import with_earlier_text
+from aidovox.calls.rules import earlier_rules
 from aidovox.calls.voice_runtime import clean_result
 from aidovox.tasks.policy import PolicySnapshot, ResolvedDisclosure
 from aidovox.tasks.schema import TaskDocument
@@ -140,7 +140,9 @@ def test_prompt_covers_common_situations_with_custom_text():
         '"alert": "code"',
     ):
         assert rule in prompt
-    custom = DEFAULTS.model_copy(update={"rules": with_earlier_text("Synthetic rule.", "en")})
+    custom = DEFAULTS.model_copy(
+        update={"rules": earlier_rules({"playbook": "Synthetic rule."}, "en")}
+    )
     prompt = build_system_prompt(task, custom)
     assert "Synthetic rule." in prompt and "Before it, ask" not in prompt
 

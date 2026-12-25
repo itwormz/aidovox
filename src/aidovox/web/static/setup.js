@@ -219,7 +219,7 @@ function createSetup({ tr, node, button, row, info, panel, options, langs, home,
           }
           settings.initial_language = lang.value;
           settings.base = base.value.trim();
-          await api("/api/calls/runtime/prompts", settings, "PUT");
+          window.Assistant.adopt(await api("/api/calls/runtime/prompts", settings, "PUT"));
           await lines();
           await next();
         },

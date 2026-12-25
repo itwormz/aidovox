@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .rules import Rules, own_rules, restore_rules, shipped_rules, with_earlier_text
+from .rules import Rules, earlier_rules, own_rules, restore_rules, shipped_rules
 
 TOKEN = re.compile(r"\{([a-z_]+)\}")
 MAX_TEXT = 12000
@@ -214,30 +214,33 @@ def load_prompts(db, account_id: str) -> Prompts:
 
 
 def store_prompts(connection, account_id: str, prompts: Prompts) -> None:
-    rules = own_rules(prompts.rules)
     connection.execute(
         "INSERT OR REPLACE INTO assistant_preferences (account_id, settings, rules) "
         "VALUES (?, ?, ?)",
         (
             account_id,
             json.dumps(own_texts(prompts.model_dump(exclude={"rules"})), ensure_ascii=False),
-            json.dumps(rules, ensure_ascii=False) if rules else None,
+            # Never null: that marks settings from before the rules.
+            json.dumps(own_rules(prompts.rules) or {}, ensure_ascii=False),
         ),
     )
 
 
 def restore(saved: dict, rules: dict | None = None) -> Prompts:
-    """The user's own texts over the shipped ones in the chosen language."""
+    """The user's own texts over the shipped ones in the chosen language.
+
+    Without `rules` the settings come from 0.0.7 or earlier.
+    """
     language = saved.get("text_language")
     texts = shipped(language).model_dump(exclude={"rules"})
     own = own_texts(saved)
-    earlier = own.pop("playbook", None)  # all rules in one text, up to 0.0.7
-    for key, value in own.items():
-        texts[key] = {**texts[key], **value} if isinstance(value, dict) else value
-    if earlier and rules is None:
-        texts["rules"] = with_earlier_text(earlier, language)
+    if rules is None:
+        texts["rules"] = earlier_rules(own, language)
     else:
         texts["rules"] = restore_rules(rules, language)
+    own.pop("playbook", None)
+    for key, value in own.items():
+        texts[key] = {**texts[key], **value} if isinstance(value, dict) else value
     return Prompts.model_validate(texts)
 
 

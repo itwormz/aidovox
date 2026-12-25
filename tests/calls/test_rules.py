@@ -12,6 +12,7 @@ from aidovox.calls.rules import (
     EARLIER,
     FROM_EARLIER,
     MAX_RULE,
+    MAX_RULES_TEXT,
     REQUIRED,
     SHIPPED_RULES,
     Rules,
@@ -144,7 +145,7 @@ def test_a_custom_text_from_before_the_groups_becomes_one_rule(language):
     first = prompts.rules.items[0]
     assert (first.id, first.text) == (EARLIER, custom)
     # It replaces the shipped rules it was a version of; the others stay.
-    assert {rule.id for rule in prompts.rules.items if not rule.on} == FROM_EARLIER
+    assert {rule.id for rule in prompts.rules.items if not rule.on} == FROM_EARLIER["playbook"]
     assert "Be brief on transfers." in prompts.report({})
     assert '"alert"' in prompts.report({})
     assert restore({"text_language": language}, own_rules(prompts.rules)) == prompts
@@ -156,3 +157,23 @@ def test_an_unchanged_copy_of_the_earlier_text_follows_the_shipped_rules(monkeyp
     monkeypatch.setattr("aidovox.calls.prompts.RETIRED", {digest})
     assert restore({"playbook": earlier}) == DEFAULTS
     assert restore({"playbook": earlier, "text_language": "ru"}) == shipped("ru")
+
+
+def test_a_custom_text_from_before_the_groups_does_not_meet_its_own_rules_again():
+    own = DEFAULTS.turn + " Keep it to five sentences, about 90 words."
+    prompts = restore({"turn": own})
+    assert {rule.id for rule in prompts.rules.items if not rule.on} == FROM_EARLIER["turn"]
+    assert "30 words" not in prompts.compose(prompts.report({}), "English")
+    # Written with the rules already there: they stay as the user left them.
+    assert restore({"turn": own}, {}).rules == DEFAULTS.rules
+
+
+def test_a_saved_set_loads_even_if_another_language_makes_it_too_long():
+    spare = MAX_RULES_TEXT - sum(len(rule.when) + len(rule.text) for rule in EN.items)
+    parts = [MAX_RULE] * (spare // MAX_RULE) + [spare % MAX_RULE]
+    mine = [{**MINE, "id": f"own-{i}", "text": "x" * size} for i, size in enumerate(parts)]
+    saved = own_rules(edited(lambda _g, _r, data: data["items"].extend(mine)))
+    russian = restore_rules(saved, "ru")
+    assert len(russian.items) == len(EN.items) + len(mine)
+    with pytest.raises(ValidationError):
+        Rules.model_validate(russian.model_dump())

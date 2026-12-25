@@ -3,30 +3,47 @@
 import json
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
 
 ID = r"^[a-z0-9_-]{1,48}$"
 OWN = "own-"  # starts the id of everything the user added
 EARLIER = "own-earlier"  # the single text that held all of this up to 0.0.7
 MAX_RULE = 13_000  # that text was allowed to be this long
+MAX_RULES = 300
 MAX_RULES_TEXT = 60_000
+# A saved set must load even if another language or a release made it longer.
+STORED = {"stored": True}
 SHIPPED_GROUPS = json.loads(Path(__file__).with_name("rules.json").read_text(encoding="utf-8"))
 SHIPPED_RULES = {rule["id"]: rule for group in SHIPPED_GROUPS for rule in group["rules"]}
 REQUIRED = {key for key, rule in SHIPPED_RULES.items() if rule.get("required")}
-# These rules come from the earlier single text; a custom one takes their place.
+# The texts these rules were part of up to 0.0.7; a custom one already has its own version.
+# The rules that protect codes and keyed-in data stay on all the same.
 FROM_EARLIER = {
-    "upsell",
-    "no_guess",
-    "misheard",
-    "no_option",
-    "callback_offer",
-    "voicemail",
-    "ai_refused",
-    "holder",
-    "transfer",
-    "other_channel",
-    "call_later",
-    "closed",
+    "playbook": {
+        "upsell",
+        "no_guess",
+        "misheard",
+        "no_option",
+        "callback_offer",
+        "voicemail",
+        "ai_refused",
+        "holder",
+        "transfer",
+        "other_channel",
+        "call_later",
+        "closed",
+    },
+    "scenario": {"third_person", "off_topic"},
+    "turn": {
+        "short",
+        "clarify_once",
+        "unconfirmed",
+        "no_new_question",
+        "wrong_person",
+        "repeat_back",
+        "spell",
+        "not_too_early",
+    },
 }
 EARLIER_TITLE = {
     "en": ("My earlier instructions", "Your own text from before the rules had groups"),
@@ -57,10 +74,10 @@ class Rules(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     groups: list[RuleGroup] = Field(max_length=40)
-    items: list[Rule] = Field(max_length=300)
+    items: list[Rule]
 
     @model_validator(mode="after")
-    def check(self):
+    def check(self, info: ValidationInfo):
         groups = {group.id for group in self.groups}
         if len(groups) != len(self.groups) or len({r.id for r in self.items}) != len(self.items):
             raise ValueError("Rules and groups need different ids")
@@ -71,7 +88,8 @@ class Rules(BaseModel):
                 raise ValueError("Unknown rule")
         if REQUIRED - {rule.id for rule in self.items if rule.on}:
             raise ValueError("Required rules stay on")
-        if sum(len(rule.when) + len(rule.text) for rule in self.items) > MAX_RULES_TEXT:
+        size = sum(len(rule.when) + len(rule.text) for rule in self.items)
+        if info.context != STORED and (len(self.items) > MAX_RULES or size > MAX_RULES_TEXT):
             raise ValueError("The rules are too long")
         return self
 
@@ -146,7 +164,7 @@ def own_rules(rules: Rules) -> dict | None:
 
 def restore_rules(saved: dict | None, language: str | None) -> Rules:
     """The user's rules over the shipped ones, with the rules this release has added."""
-    if saved is None:
+    if not saved:
         return shipped_rules(language)
     shipped = shipped_rules(language).model_dump()
     known_groups = {group["id"]: group for group in shipped["groups"]}
@@ -180,15 +198,17 @@ def restore_rules(saved: dict | None, language: str | None) -> Rules:
             place = next((i + 1 for i, r in enumerate(items) if r["id"] == before), len(items))
             items.insert(place, {**rule, "group": group_for(rule["group"])})
         before = rule["id"]
-    return Rules.model_validate({"groups": groups, "items": items})
+    return Rules.model_validate({"groups": groups, "items": items}, context=STORED)
 
 
-def with_earlier_text(text: str, language: str | None) -> Rules:
-    """Keep a custom text from before the groups as one rule instead of those it replaced."""
+def earlier_rules(own: dict, language: str | None) -> Rules:
+    """Rules for settings from before the groups, where custom texts already hold some of them."""
     rules = shipped_rules(language)
-    title, hint = EARLIER_TITLE[language or "en"]
-    items = [r.model_copy(update={"on": r.id not in FROM_EARLIER}) for r in rules.items]
-    return Rules(
-        groups=[RuleGroup(id=EARLIER, title=title, hint=hint), *rules.groups],
-        items=[Rule(id=EARLIER, group=EARLIER, title=title, text=text), *items],
-    )
+    held = set().union(*(ids for key, ids in FROM_EARLIER.items() if key in own))
+    groups = list(rules.groups)
+    items = [rule.model_copy(update={"on": rule.id not in held}) for rule in rules.items]
+    if text := own.get("playbook"):
+        title, hint = EARLIER_TITLE[language or "en"]
+        groups.insert(0, RuleGroup(id=EARLIER, title=title, hint=hint))
+        items.insert(0, Rule(id=EARLIER, group=EARLIER, title=title, text=text))
+    return Rules(groups=groups, items=items)

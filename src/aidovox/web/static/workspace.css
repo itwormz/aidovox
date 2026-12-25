@@ -2866,7 +2866,7 @@ input.switch::before, input.switch:checked::before { width: 16px; height: 16px; 
 input.switch:checked::before { margin-left: 16px; }
 @media (max-width: 720px) {
   #workspace #assistant-panel > .tabs { flex-wrap: nowrap; overflow-x: auto; }
-  .rule-rows { margin: 0 var(--s-2) var(--s-2) var(--s-4); }
+  .rule-items { margin: 0 var(--s-2) var(--s-2) var(--s-4); }
   #workspace .rule-line .rule-hint { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
   .rule-editor { padding-left: var(--s-3); }
 }
