@@ -6,10 +6,18 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Settings → Assistant → Rules**: what the assistant does in common situations, as short
+  rules in seven groups instead of one long text. Search, edit, turn off and drag them, and
+  add your own rules and groups.
+- New rules: keep the price limit private, do not confirm guessed personal data, and do not
+  change the task when the other side asks for it.
+
 ### Changed
 
-- The assistant keeps the price limit of a scenario to itself and asks for the best price
-  when the other side asks about the budget.
+- A common situations text you had changed is kept as the rule **My earlier instructions**.
+  The shipped rules it replaced are turned off.
 
 ## [0.0.7] - 2026-12-24
 

@@ -652,6 +652,11 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
             WHERE adapter IN ('faster_whisper', 'mlx_whisper', 'omnivoice');
         """,
     ),
+    (
+        31,
+        # The user's order, switches and wording of the assistant's rules.
+        "ALTER TABLE assistant_preferences ADD COLUMN rules TEXT;",
+    ),
 )
 
 

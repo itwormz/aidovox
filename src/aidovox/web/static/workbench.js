@@ -2134,7 +2134,7 @@ $("editor-mode").onclick = () => run(() => {
 }, $("editor-mode"));
 $("discard").onclick = () => { editTask(); note("draftSaved"); };
 $("back-editor").onclick = () => { $("confirm-check").checked = false; show("editor"); updateButtons(); };
-window.addEventListener("beforeunload", event => { if (dirty || Library.hasChanges()) { event.preventDefault(); event.returnValue = ""; } });
+window.addEventListener("beforeunload", event => { if (dirty || Library.hasChanges() || window.Assistant?.hasChanges()) { event.preventDefault(); event.returnValue = ""; } });
 $("save").onclick = () => run(async () => {
   if (factDraft || outputDraft) { note(factDraft ? "factApplyFirst" : "outputApplyFirst"); return; }
   if (reconcileParticipants()) { drawEditor(); return; }
