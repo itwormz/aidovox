@@ -22,6 +22,19 @@ window.About = (() => {
     return anchor;
   };
 
+  // The author on hold: a phone at the ear and hold music in the air.
+  function onHold() {
+    const box = el("div", null, "about-hold");
+    box.setAttribute("aria-hidden", "true");
+    box.innerHTML = `<svg viewBox="0 0 96 80" width="96" height="80" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="34" cy="17" r="9"/><path d="M34 26v24M34 50l-9 24M34 50l9 24M34 34 21 46"/>
+      <path d="M34 34l14-3-2-10"/><path class="phone" d="M45 9q5 8 0 16" stroke-width="6"/>
+      <g class="notes"><path d="M60 27V15l9-2v12"/><circle cx="57.5" cy="27" r="2.5"/><circle cx="66.5" cy="25" r="2.5"/></g>
+      <g class="notes late"><path d="M82 21V8l5 3"/><circle cx="79.5" cy="21" r="2.5"/></g>
+    </svg>`;
+    return box;
+  }
+
   // The card logo also opens the line-tone check; its script loads only when needed.
   let presses = 0, lastPress = 0, tones = null;
   const loadTones = () =>
@@ -100,23 +113,28 @@ window.About = (() => {
       list.append(el("li", tr(ru, en)));
     rules.append(el("h3", tr("Правила работы", "Ground rules")), list);
 
-    const support = el("div", null, "card about-support"), words = el("div"), ways = el("div", null, "about-ways");
+    const support = el("div", null, "card about-support"), words = el("div", null, "about-words"), ways = el("div", null, "about-ways");
+    const way = (href, icon, text) => {
+      const anchor = link(href, "");
+      anchor.append(window.Workspace.ui.icon(icon), el("span", text));
+      return anchor;
+    };
     words.append(
-      el("h3", tr("Поддержать разработку", "Support development")),
+      el("h3", tr("Поддержать автора", "Support the author")),
       el(
         "p",
         tr(
-          "AidoVox бесплатный. Если он вам помог, буду благодарен за донат на развитие.",
-          "AidoVox is free. If it helped you, I would appreciate a donation to support its development.",
+          "Ваш донат очень важен для нас. Автор остаётся на линии.",
+          "Your donation is important to us. The author is holding the line.",
         ),
         "muted",
       ),
     );
     ways.append(
-      link("https://github.com/sponsors/itwormz", "GitHub Sponsors"),
-      link("https://nowpayments.io/donation/itworm", tr("Криптовалютой", "Crypto")),
+      way("https://github.com/sponsors/itwormz", "card", tr("Картой", "By card")),
+      way("https://nowpayments.io/donation/itworm", "bitcoin", tr("Криптовалютой", "With crypto")),
     );
-    support.append(words, ways);
+    support.append(onHold(), words, ways);
 
     panel.replaceChildren(el("h1", tr("О программе", "About")), hero, facts, rules, support);
   }

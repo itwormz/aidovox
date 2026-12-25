@@ -85,7 +85,7 @@ def test_the_price_limit_is_marked_private_where_the_model_reads_it(language):
     line = next(line for line in prompts.scenario.splitlines() if "{limit}" in line)
     rule = next(rule for rule in prompts.rules.items if rule.id == "price_limit")
     assert {"en": "never say it", "ru": "не называй его"}[language] in line
-    assert {"en": "never say what it is", "ru": "не говори, какой он"}[language] in rule.text
+    assert {"en": "Never say what the limit is", "ru": "Не говори, какой он"}[language] in rule.text
 
 
 def test_required_rules_can_neither_be_switched_off_nor_reworded():
