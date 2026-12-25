@@ -6,6 +6,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The assistant keeps the price limit of a scenario to itself and asks for the best price
+  when the other side asks about the budget.
+
 ## [0.0.7] - 2026-12-24
 
 ### Added

@@ -45,6 +45,8 @@ RETIRED = {
     "60e7c51eae136b7c",
     "3deb325fc8d1f79d",
     "e39e74cea3c041ca",
+    "55e9d0191430f86a",
+    "b33ee67f76be9fb7",
 }
 LANGUAGE_NAMES_RU = {
     "Russian": "русский",
