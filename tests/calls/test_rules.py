@@ -78,6 +78,16 @@ def test_the_prompt_follows_the_order_and_leaves_out_what_is_off():
     assert "- Ask one question per turn" in text  # it always applies
 
 
+@pytest.mark.parametrize("language", ["en", "ru"])
+def test_the_price_limit_is_marked_private_where_the_model_reads_it(language):
+    # A price above the limit used to make the model say the limit while refusing it.
+    prompts = shipped(language)
+    line = next(line for line in prompts.scenario.splitlines() if "{limit}" in line)
+    rule = next(rule for rule in prompts.rules.items if rule.id == "price_limit")
+    assert {"en": "never say it", "ru": "не называй его"}[language] in line
+    assert {"en": "never say what it is", "ru": "не говори, какой он"}[language] in rule.text
+
+
 def test_required_rules_can_neither_be_switched_off_nor_reworded():
     def off(_groups, rules, _data):
         rules["private_data"]["on"] = False
