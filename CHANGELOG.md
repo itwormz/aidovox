@@ -6,6 +6,16 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Rules as text**: switch **Settings → Assistant → Rules** from the list to one Markdown
+  text to copy, download, edit or paste a whole set, or add rules from a file. The screen shows
+  what will change before you save and names the line with an error.
+
+### Removed
+
+- **What the model gets** and **Expand all** in **Rules**: the text shows every rule.
+
 ## [0.0.8] - 2026-12-25
 
 ### Added

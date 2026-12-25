@@ -31,7 +31,9 @@ window.Assistant = (() => {
   ];
   const WORDS = ["title", "when", "text"];
   let data = null, draft = null, tab = "rules", query = "", filter = "all", counter = 0;
-  let openRule = "", renaming = null, busy = 0, expanded = new Set(), bar = null, list = null, preview = null;
+  let openRule = "", renaming = null, busy = 0, expanded = new Set(), bar = null, list = null;
+  // The rules as text: what is typed, its errors and the rules it is compared with.
+  let view = "list", source = null, errors = [], before = null, kept = [];
 
   const el = (tag, text, cls) => ui().node(tag, text, cls);
   const button = (text, action, cls) => { const node = el("button", text, cls); node.type = "button"; node.onclick = action; return node; };
@@ -41,8 +43,9 @@ window.Assistant = (() => {
     return node;
   };
   const adder = (label, action) => { const node = button(null, action, "add-line"); node.append(ui().icon("plus"), el("span", label)); return node; };
-  const hasChanges = () => Boolean(draft) && JSON.stringify(draft) !== JSON.stringify(data.settings);
-  const touch = () => { if (bar) bar.hidden = !hasChanges(); };
+  const hasChanges = () => Boolean(draft) && (errors.length > 0 || JSON.stringify(draft) !== JSON.stringify(data.settings));
+  const touch = () => { if (!bar) return; bar.hidden = !hasChanges(); bar.querySelector(".primary").disabled = tab === "rules" && errors.length > 0; };
+  function dropText() { source = before = null; errors = []; kept = []; }
   const shippedRule = rule => data.defaults.rules.items.find(r => r.id === rule.id);
   const isOwn = rule => rule.id.startsWith(OWN);
   const isChanged = rule => { const shipped = shippedRule(rule); return Boolean(shipped) && WORDS.some(name => rule[name].trim() !== shipped[name]); };
@@ -50,7 +53,7 @@ window.Assistant = (() => {
   const summary = rule => [rule.when, rule.text].filter(Boolean).join(" → ");
   const isEmpty = rule => isOwn(rule) && !WORDS.some(name => rule[name].trim());
 
-  function reset() { data = draft = bar = list = preview = null; tab = "rules"; query = openRule = ""; renaming = null; filter = "all"; expanded = new Set(); }
+  function reset() { data = draft = bar = list = null; tab = "rules"; query = openRule = ""; renaming = null; filter = "all"; expanded = new Set(); view = "list"; dropText(); }
   // The answer replaces the draft, so nothing can be edited until it is there.
   async function locked(work) {
     busy += 1; $("assistant-panel").inert = true;
@@ -60,7 +63,7 @@ window.Assistant = (() => {
     if (!hasChanges()) await locked(async () => {
       const loaded = await api(API);
       data = loaded.settings.text_language === language ? loaded : await api(API + "/language", { language }, "PUT");
-      draft = structuredClone(data.settings);
+      draft = structuredClone(data.settings); dropText();
     });
     draw();
     show("assistant-panel");
@@ -76,7 +79,7 @@ window.Assistant = (() => {
   function draw() {
     const head = el("div", null, "spread"), tabs = el("div", null, "tabs");
     head.append(el("h1", t("assistant")));
-    if (tab === "rules") head.append(button(tr("Добавить правило", "Add rule"), () => addRule(draft.rules.groups[0]), "primary"));
+    if (tab === "rules" && view === "list") head.append(button(tr("Добавить правило", "Add rule"), () => addRule(draft.rules.groups[0]), "primary"));
     for (const [key, ru, en] of TABS) {
       const item = button(tr(ru, en), () => { tab = key; draw(); });
       if (key === tab) item.setAttribute("aria-current", "page");
@@ -86,7 +89,7 @@ window.Assistant = (() => {
     ({ role: drawRole, rules: drawRules, service: drawService })[tab](body);
     bar = el("div", null, "save-bar");
     const saver = button(tr("Сохранить", "Save"), () => run(() => locked(save), saver), "primary");
-    bar.append(el("span", tr("Есть несохранённые изменения. После сохранения сценарии нужно будет проверить заново.", "You have unsaved changes. Scenarios need a new check after saving.")), button(tr("Отменить", "Discard"), () => { draft = structuredClone(data.settings); renaming = null; draw(); }), saver);
+    bar.append(el("span", tr("Есть несохранённые изменения. После сохранения сценарии нужно будет проверить заново.", "You have unsaved changes. Scenarios need a new check after saving.")), button(tr("Отменить", "Discard"), () => { draft = structuredClone(data.settings); renaming = null; dropText(); draw(); }), saver);
     $("assistant-panel").replaceChildren(head, tabs, body, bar);
     touch();
   }
@@ -125,6 +128,131 @@ window.Assistant = (() => {
   }
 
   function drawRules(body) {
+    if (view === "text") drawText(body); else drawAsList(body);
+  }
+  function viewSwitch() {
+    const box = el("div", null, "segmented rule-view");
+    box.setAttribute("role", "group"); box.setAttribute("aria-label", tr("Вид правил", "View of the rules"));
+    for (const [key, ru, en] of [["list", "Список", "List"], ["text", "Текст", "Text"]]) {
+      const item = button(tr(ru, en), () => showAs(key), key === view ? "active" : "");
+      item.setAttribute("aria-pressed", String(key === view));
+      box.append(item);
+    }
+    return box;
+  }
+  function showAs(next) {
+    if (next === view || errors.length) return;
+    closeRule(); dropBlankGroups();
+    const wrong = next === "text" ? unfinished() : "";
+    if (!wrong) { view = next; renaming = null; dropText(); }
+    draw();
+    $("message").textContent = wrong;
+    if (!wrong) [...$("assistant-panel").querySelectorAll(".rule-view button")].find(item => item.className.includes("active"))?.focus();
+  }
+  function drawText(body) {
+    list = null;
+    if (source === null) { before = structuredClone(draft.rules); source = RulesText.write(before, textLanguage()); }
+    const tools = el("div", null, "rule-tools"), field = el("textarea", null, "rules-source"), report = el("div", null, "rules-report"), views = viewSwitch();
+    field.id = "rules-source"; field.value = source; field.spellcheck = false;
+    field.setAttribute("aria-label", tr("Правила текстом", "Rules as text"));
+    report.setAttribute("aria-live", "polite");
+    const [asList] = views.children;
+    const check = () => {
+      const line = (text, tone, about) => { const row = el("p"); row.append(typeof text === "string" ? el("span", text, `pill ${tone}`) : text, el("span", about)); return row; };
+      const rows = errors.slice(0, 20).map(error => {
+        if (!error.line) return line(tr("Ошибка", "Error"), "bad", error.text);
+        return line(button(`${tr("Строка", "Line")} ${error.line}`, () => select(field, error.line), "pill bad"), "", error.text);
+      });
+      if (!errors.length) for (const [names, tone, ru, en] of textChanges()) if (names.length) rows.push(line(`${tr(ru, en)} ${names.length}`, tone, names.join(", ")));
+      report.replaceChildren(...rows); report.hidden = !rows.length;
+      asList.disabled = errors.length > 0;
+      asList.title = errors.length ? tr("Сначала исправьте строки с ошибками", "Fix the lines with errors first") : "";
+      touch();
+    };
+    field.oninput = () => { source = field.value; readText(); check(); };
+    tools.append(
+      button(tr("Скопировать", "Copy"), () => run(() => copyText(field))),
+      button(tr("Скачать .md", "Download .md"), () => download(source)),
+      button(tr("Добавить из файла", "Add from a file"), pickFile), views);
+    body.append(el("p", tr("Те же правила одним текстом: его можно скопировать, поправить или вставить другой. Перед тем как делиться, проверьте, нет ли в нём личных данных.", "The same rules as one text: copy it, edit it or paste another one. Before you share it, check it for personal data."), "muted"), tools, field, report);
+    check();
+  }
+  // A draft made before the interface changed its language is still in the old one.
+  const textLanguage = () => data.settings.text_language || language;
+  const context = () => ({ shipped: [data.shipped[textLanguage()], ...Object.values(data.shipped)], required: data.required, isOwn, newId });
+  function readText() {
+    const parsed = RulesText.read(source, tr);
+    errors = parsed.errors;
+    if (errors.length) return;
+    const next = RulesText.apply(parsed.groups, before, context()), much = RulesText.tooMuch(next.rules, tr);
+    if (much) { errors = [{ line: 0, text: much }]; return; }
+    kept = next.kept;
+    // The same text again is no change, whatever the order of the groups' rules in the list was.
+    draft.rules = RulesText.write(next.rules, textLanguage()) === RulesText.write(before, textLanguage()) ? structuredClone(before) : next.rules;
+  }
+  // What saving will do, compared with the saved rules.
+  function textChanges() {
+    const saved = data.settings.rules, now = draft.rules, old = new Map(saved.items.map(rule => [rule.id, rule]));
+    const added = [], changed = [], off = [], ids = new Set(now.items.map(rule => rule.id));
+    for (const rule of now.items) {
+      const was = old.get(rule.id);
+      if (!was) added.push(rule.title);
+      else if (was.on && !rule.on) off.push(rule.title);
+      else if (was.on !== rule.on || WORDS.some(name => rule[name] !== was[name])) changed.push(rule.title);
+    }
+    const gone = saved.items.filter(rule => !ids.has(rule.id)).map(rule => rule.title);
+    // Groups that are new, renamed, gone or hold other rules; all of them when only their order differs.
+    const common = (rules, group) => rules.items.filter(rule => rule.group === group.id && old.has(rule.id) && ids.has(rule.id)).map(rule => rule.id).join();
+    const sameGroup = group => saved.groups.some(was => was.id === group.id && was.title === group.title && was.hint === group.hint && common(saved, was) === common(now, group));
+    const lost = saved.groups.filter(was => !now.groups.some(group => group.id === was.id));
+    let moved = [...now.groups.filter(group => !sameGroup(group)), ...lost];
+    if (!moved.length && now.groups.some((group, at) => group.id !== saved.groups[at].id)) moved = now.groups;
+    return [[added, "ok", "Добавится", "Added"], [changed, "info", "Изменится", "Changed"], [off, "warn", "Выключится", "Turned off"], [gone, "bad", "Удалится", "Deleted"],
+      [moved.map(group => group.title), "idle", "Группы", "Groups"], [kept, "idle", "Обязательное, останется прежним", "Required, stays as it was"]];
+  }
+  function select(field, number) {
+    const lines = field.value.split("\n"), start = lines.slice(0, number - 1).join("\n").length + (number > 1 ? 1 : 0);
+    field.focus(); field.setSelectionRange(start, start + lines[number - 1].length);
+    field.scrollTop = Math.max(0, field.scrollHeight * (number / lines.length) - field.clientHeight / 2);
+  }
+  async function copyText(field) {
+    // Plain HTTP on a home network has no clipboard API.
+    if (navigator.clipboard) await navigator.clipboard.writeText(source);
+    else { field.select(); if (!document.execCommand("copy")) throw new Error(tr("Не удалось скопировать. Выделите текст и скопируйте сами.", "Could not copy. Select the text and copy it yourself.")); }
+    note("copied");
+  }
+  function download(text) {
+    const anchor = el("a");
+    anchor.href = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
+    anchor.download = "aidovox-rules.md";
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(anchor.href), 10_000);
+  }
+  function pickFile() {
+    const picker = el("input");
+    picker.type = "file"; picker.accept = ".md,.txt,text/markdown,text/plain";
+    picker.onchange = () => run(async () => {
+      const file = picker.files?.[0], asked = draft;
+      if (!file) return;
+      if (file.size > 1_000_000) throw new Error(tr("Файл слишком большой.", "The file is too large."));
+      const text = await file.text();
+      if (draft === asked && busy === 0 && view === "text" && source !== null) addText(text);
+    });
+    picker.click();
+  }
+  function addText(text) {
+    if (errors.length) throw new Error(tr("Сначала исправьте строки с ошибками.", "Fix the lines with errors first."));
+    const { groups, errors: wrong } = RulesText.read(text, tr);
+    if (wrong.length) throw new Error(`${tr("Файл не подходит", "The file does not fit")}${wrong[0].line ? ` · ${tr("строка", "line")} ${wrong[0].line}` : ""}: ${wrong[0].text}`);
+    if (!groups.some(group => group.rules.length)) throw new Error(tr("В файле нет правил.", "The file has no rules."));
+    const merged = RulesText.merge(groups, draft.rules, context());
+    const much = RulesText.tooMuch(merged.rules, tr);
+    if (much) throw new Error(`${tr("Файл не добавлен", "The file was not added")}: ${much}`);
+    source = RulesText.write(merged.rules, textLanguage());
+    readText(); kept = merged.kept;
+    if (tab === "rules") draw();
+  }
+  function drawAsList(body) {
     const tools = el("div", null, "rule-tools"), search = el("input"), chips = el("div", null, "chips");
     search.type = "search"; search.value = query;
     search.placeholder = tr("Найти: бюджет, почта, меню…", "Find: budget, email, menu…");
@@ -135,29 +263,15 @@ window.Assistant = (() => {
       chip.setAttribute("aria-pressed", String(filter === key));
       chips.append(chip);
     }
-    tools.append(search, chips);
+    tools.append(search, chips, viewSwitch());
     list = el("div", null, "rule-list");
-    const fold = el("details"), pre = el("pre");
-    fold.append(el("summary", tr("Что получит модель", "What the model gets")), pre);
-    preview = () => { if (fold.open) pre.textContent = asPrompt(); };
-    fold.ontoggle = preview;
-    body.append(el("p", tr("Правило состоит из ситуации и того, что делать. Порядок групп и правил такой же, как в инструкции для модели.", "A rule is a situation and what to do in it. The model gets the groups and rules in this order."), "muted"), tools, list, fold);
+    body.append(el("p", tr("Правило состоит из ситуации и того, что делать. Порядок групп и правил такой же, как в инструкции для модели.", "A rule is a situation and what to do in it. The model gets the groups and rules in this order."), "muted"), tools, list);
     drawList();
-  }
-  function asPrompt() {
-    return draft.rules.groups.map(group => {
-      const rules = rulesOf(group).filter(rule => rule.on && !isEmpty(rule));
-      return rules.length ? [`${group.title}:`, ...rules.map(r => (r.when ? `- ${r.when}: ${r.text}` : `- ${r.text}`))].join("\n") : "";
-    }).filter(Boolean).join("\n\n");
   }
   const sortable = () => !query.trim() && filter === "all";
   function drawList() {
     const words = query.trim().toLowerCase(), test = FILTERS.find(([key]) => key === filter)[3], nodes = [];
     const fits = rule => rule.id === openRule || (test(rule) && WORDS.some(name => rule[name].toLowerCase().includes(words)));
-    if (sortable()) {
-      const all = draft.rules.groups.every(group => expanded.has(group.id));
-      nodes.push(button(all ? tr("Свернуть все", "Collapse all") : tr("Развернуть все", "Expand all"), () => { expanded = new Set(all ? [] : draft.rules.groups.map(g => g.id)); drawList(); }, "text-action rule-expand"));
-    }
     for (const group of draft.rules.groups) {
       const rules = rulesOf(group).filter(fits);
       if (rules.length || sortable()) nodes.push(groupView(group, rules));
@@ -165,7 +279,6 @@ window.Assistant = (() => {
     if (!nodes.length) nodes.push(el("p", tr("Ничего не нашлось.", "Nothing found."), "muted"));
     if (sortable()) nodes.push(adder(tr("Добавить группу", "Add group"), addGroup));
     list.replaceChildren(...nodes);
-    preview?.();
     touch();
   }
   function grip(name, row, spot, drop, step) {
@@ -229,7 +342,7 @@ window.Assistant = (() => {
     const describe = () => {
       title.textContent = rule.title || tr("Новое правило", "New rule"); about.textContent = summary(rule);
       marks.replaceChildren(...(isOwn(rule) ? [el("span", tr("моё", "mine"), "pill info")] : isChanged(rule) ? [el("span", tr("изменено", "changed"), "pill warn")] : []));
-      preview?.(); touch();
+      touch();
     };
     name.append(title, marks, about); toggle.append(name); toggle.setAttribute("aria-expanded", String(openRule === rule.id));
     if (sortable()) line.append(grip(rule.title || tr("Новое правило", "New rule"), row, ruleSpot, ({ box, next }) => placeRule(rule, box.closest("[data-group]").dataset.group, next && draft.rules.items.find(r => r.id === next.dataset.rule)), down => stepRule(rule, down)));
@@ -317,10 +430,14 @@ window.Assistant = (() => {
     const missing = data.defaults.scenario.match(/\{[a-z_]+\}/g).filter(mark => !draft.scenario.includes(mark));
     for (const [key, , , marks] of SERVICE) missing.push(...marks.filter(mark => !draft[key].includes(mark)));
     if (missing.length) { tab = "service"; return tr("Восстановите обязательные поля · ", "Restore the required fields · ") + missing.join(", "); }
+    if (errors.length) { tab = "rules"; return tr("Исправьте строки с ошибками в тексте правил.", "Fix the lines with errors in the text of the rules."); }
+    return unfinished();
+  }
+  function unfinished() {
     const unnamed = draft.rules.groups.find(group => !group.title);
     if (unnamed) { tab = "rules"; query = ""; filter = "all"; renaming = { group: unnamed, before: { title: "", hint: unnamed.hint } }; return tr("Назовите группу.", "Name the group."); }
-    const unfinished = draft.rules.items.find(rule => !rule.title.trim() || !rule.text.trim());
-    if (unfinished) { tab = "rules"; query = ""; filter = "all"; openRule = unfinished.id; expanded.add(unfinished.group); return tr("У правила должны быть название и текст.", "A rule needs a name and a text."); }
+    const blank = draft.rules.items.find(rule => !rule.title.trim() || !rule.text.trim());
+    if (blank) { tab = "rules"; query = ""; filter = "all"; openRule = blank.id; expanded.add(blank.group); return tr("У правила должны быть название и текст.", "A rule needs a name and a text."); }
     return "";
   }
   async function save() {
@@ -332,7 +449,7 @@ window.Assistant = (() => {
     try { data.settings = await api(API, { ...sent, text_language: language }, "PUT"); }
     catch (error) { if (draft === sent) draw(); throw error; } // no fields of a dropped blank rule
     if (draft !== sent) return; // signed out meanwhile
-    openRule = ""; renaming = null; draft = structuredClone(data.settings);
+    openRule = ""; renaming = null; draft = structuredClone(data.settings); dropText();
     if (data.defaults.text_language === language) draw(); else await open();
     note("prefsSaved");
   }

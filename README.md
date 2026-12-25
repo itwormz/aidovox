@@ -262,7 +262,8 @@ Text simulation never dials.
   situations: when it applies and what to do. The groups are safety, money and consent, way
   of speaking, accurate details, menus and waiting, obstacles, and ending the call. Search,
   edit, turn off or drag rules, and add your own rules and groups. The model gets them in the
-  same order. Three rules cannot be turned off. A model may still break a rule, so
+  same order. **Text** shows the same rules as Markdown to copy, download, edit or paste, and
+  adds rules from a file. Three rules cannot be turned off. A model may still break a rule, so
   data you never want spoken should not be allowed in the scenario at all.
 - 🗂️ **People and data.** Names, contacts and numbers live in sections you name
   yourself. A scenario may share a whole section or single values. Drag values and
