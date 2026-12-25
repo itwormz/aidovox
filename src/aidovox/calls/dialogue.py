@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from aidovox.identity.vault import IdentityVault, VaultError
 from aidovox.tasks.policy import PolicySnapshot
-from aidovox.tasks.schema import TaskDocument
+from aidovox.tasks.schema import TaskDocument, decimal_amount
 
 from .prompts import DEFAULTS, Prompts
 
@@ -62,6 +62,7 @@ class DisclosureGuard:
 
 def build_system_prompt(task: TaskDocument, prompts: Prompts = DEFAULTS) -> str:
     identity = task.identity
+    limit = task.authority.monetary_limit
     entries = [entry for entry in task.disclosure.fields if entry.mode == "allowed"]
     values = {
         "goal": task.objective.primary,
@@ -86,7 +87,8 @@ def build_system_prompt(task: TaskDocument, prompts: Prompts = DEFAULTS) -> str:
         "actions": ", ".join(task.authority.allowed_actions),
         "approval": ", ".join(task.authority.requires_approval),
         "forbidden": ", ".join(task.authority.forbidden_actions),
-        "limit": f"{task.authority.monetary_limit.amount} {task.authority.monetary_limit.currency}",
+        # New drafts start at zero: without a limit no price is "above" it.
+        "limit": f"{limit.amount} {limit.currency}" if decimal_amount(limit.amount) else None,
         "redirects": str(task.conversation.off_topic.redirect_attempts),
         "hangup": "; ".join(task.safety.hangup_when),
     }

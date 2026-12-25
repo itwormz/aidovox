@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from aidovox.calls.dialogue import (
     DisclosureGuard,
     TaskDialogue,
@@ -45,6 +47,18 @@ def test_prompt_derives_from_task_document():
     assert "Opening disclosure:" in prompt
     assert "Never disclose any other personal data" in prompt
     assert "Never agree to pay more than" in prompt
+
+
+@pytest.mark.parametrize("amount", [0, "0"])
+def test_a_new_scenario_without_a_limit_does_not_make_every_price_too_high(amount):
+    task = TaskDocument.from_yaml(TEMPLATE)
+    task.authority.monetary_limit.currency = "EUR"
+    task.authority.monetary_limit.amount = amount
+    prompt = build_system_prompt(task)
+    assert "Price limit of this call" not in prompt
+    assert "if no limit is given, agree to no payment" in prompt
+    task.authority.monetary_limit.amount = "100"
+    assert "Price limit of this call, never say it: 100 EUR" in build_system_prompt(task)
 
 
 def test_dialogue_greeting_matches_opening():

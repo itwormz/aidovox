@@ -470,11 +470,11 @@ class TaskDocument(StrictModel):
             ("safety.max_call_cost", self.safety.max_call_cost),
             ("safety.max_task_total_cost", self.safety.max_task_total_cost),
         ):
-            if _decimal_amount(money.amount) is None:
+            if decimal_amount(money.amount) is None:
                 _issue(issues, "invalid_money", f"{path}.amount", "Use a non-negative amount")
 
-        call_cost = _decimal_amount(self.safety.max_call_cost.amount)
-        task_cost = _decimal_amount(self.safety.max_task_total_cost.amount)
+        call_cost = decimal_amount(self.safety.max_call_cost.amount)
+        task_cost = decimal_amount(self.safety.max_task_total_cost.amount)
         if (
             call_cost is not None
             and task_cost is not None
@@ -707,7 +707,7 @@ def _issue(issues: list[ValidationIssue], code: str, path: str, message: str) ->
     issues.append(ValidationIssue(code=code, path=path, message=message))
 
 
-def _decimal_amount(value: Decimal | str) -> Decimal | None:
+def decimal_amount(value: Decimal | str) -> Decimal | None:
     try:
         amount = Decimal(value)
     except (InvalidOperation, ValueError):

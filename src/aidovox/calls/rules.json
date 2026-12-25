@@ -125,8 +125,8 @@
           "ru": "Называют цену"
         },
         "text": {
-          "en": "Never agree to pay more than the price limit of this call.",
-          "ru": "Никогда не соглашайся платить больше предела цены для этого звонка."
+          "en": "Never agree to pay more than the price limit of this call; if no limit is given, agree to no payment. Never say what the limit is. If they want you to accept a price above it, say it is too high and ask for a lower one.",
+          "ru": "Никогда не соглашайся платить больше предела цены для этого звонка; если он не задан, не соглашайся ни на какую оплату. Не говори, какой он. Если предлагают принять цену выше него, скажи, что это дорого, и спроси цену ниже."
         },
         "required": true
       },
