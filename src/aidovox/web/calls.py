@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..auth import AuthService, Principal, get_auth_service, get_web_administrator
 from ..calls.dialogue import TaskDialogue
 from ..calls.prompts import Prompts, load_prompts, shipped, store_prompts
-from ..calls.rules import REQUIRED
+from ..calls.rules import REQUIRED, shipped_rules
 from ..calls.voice_runtime import LANGUAGE_NAMES, transcript_language, translate_line
 from ..tasks.cases import with_case
 from ..tasks.schema import TaskDocument
@@ -96,7 +96,13 @@ class PromptLanguage(BaseModel):
 def prompt_settings(db, account_id: str) -> dict:
     settings = load_prompts(db, account_id)
     defaults = shipped(settings.text_language)
-    return {"settings": settings, "defaults": defaults, "required": sorted(REQUIRED)}
+    return {
+        "settings": settings,
+        "defaults": defaults,
+        "required": sorted(REQUIRED),
+        # A text with rules may come from an interface in the other language.
+        "shipped": {language: shipped_rules(language) for language in ("en", "ru")},
+    }
 
 
 async def translate_all(
