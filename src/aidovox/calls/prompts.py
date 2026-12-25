@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .rules import Rules, earlier_rules, own_rules, restore_rules, shipped_rules
+from .rules import STORED, Rules, earlier_rules, own_rules, restore_rules, shipped_rules
 
 TOKEN = re.compile(r"\{([a-z_]+)\}")
 MAX_TEXT = 12000
@@ -241,7 +241,7 @@ def restore(saved: dict, rules: dict | None = None) -> Prompts:
     own.pop("playbook", None)
     for key, value in own.items():
         texts[key] = {**texts[key], **value} if isinstance(value, dict) else value
-    return Prompts.model_validate(texts)
+    return Prompts.model_validate(texts, context=STORED)
 
 
 def own_texts(settings: dict) -> dict:

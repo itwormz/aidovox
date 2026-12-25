@@ -143,9 +143,11 @@ def test_a_rule_that_is_gone_stays_only_if_the_user_reworded_it():
     saved["items"] += [
         {"id": "gone", "group": "manner"},
         {"id": "gone-too", "group": "gone-group", "title": "Mine", "text": "Keep it."},
+        {"id": "gone-too-2", "group": "manner", "text": "Only the text was mine."},
     ]
-    ids = [rule.id for rule in restore_rules(saved, "en").items]
-    assert "gone" not in ids and "own-gone-too" in ids
+    rules = {rule.id: rule for rule in restore_rules(saved, "en").items}
+    assert "gone" not in rules and "own-gone-too" in rules
+    assert rules["own-gone-too-2"].title == "Only the text was mine."
 
 
 @pytest.mark.parametrize("language", ["en", "ru"])
@@ -185,5 +187,6 @@ def test_a_saved_set_loads_even_if_another_language_makes_it_too_long():
     saved = own_rules(edited(lambda _g, _r, data: data["items"].extend(mine)))
     russian = restore_rules(saved, "ru")
     assert len(russian.items) == len(EN.items) + len(mine)
+    assert restore({"text_language": "ru"}, saved).rules == russian
     with pytest.raises(ValidationError):
         Rules.model_validate(russian.model_dump())

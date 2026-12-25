@@ -186,8 +186,9 @@ def restore_rules(saved: dict | None, language: str | None) -> Rules:
     items = []
     for entry in saved["items"]:
         rule = {**known.get(entry["id"], {}), **entry}
-        if "title" not in rule or "text" not in rule:
-            continue  # shipped once, never changed by the user and gone since
+        if "text" not in rule:
+            continue  # shipped once, its text never changed by the user and gone since
+        rule.setdefault("title", rule["text"][:80])  # its name went with the shipped rule
         if rule["id"] not in known and not rule["id"].startswith(OWN):
             rule["id"] = OWN + rule["id"]  # the user's wording of a rule that is gone
         items.append({**rule, "group": group_for(rule["group"])})

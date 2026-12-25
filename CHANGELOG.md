@@ -22,7 +22,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - A common situations text you had changed is kept as the rule **My earlier instructions**.
   The shipped rules it replaced are turned off, except the one about one-time codes.
 - If you had changed **Scenario instructions** or **Format and ending**, the rules taken out
-  of these texts are turned off, because your text still has them.
+  of these texts start turned off, whatever your text says. Look through them in **Rules** and
+  turn on the ones you need.
 
 ## [0.0.7] - 2026-12-24
 

@@ -230,3 +230,19 @@ test("a draft takes over what the setup wizard has saved", async () => {
   assert.equal(ui.sent[0].initial_language, "ru");
   assert.equal(ui.sent[0].rules.items.find((rule) => rule.id === "budget").on, false);
 });
+
+test("a rule typed after a failed save is not lost", async () => {
+  const ui = await page();
+  ui.press("Role and greetings");
+  ui.type("prompt-base", "Be brief.");
+  ui.press("Rules");
+  ui.press("Add rule");
+  ui.hold(Promise.reject(new Error("offline")));
+  await assert.rejects(ui.press("Save"), /offline/);
+  assert.equal(ui.$("rule-title"), undefined); // the blank rule was dropped together with its fields
+  ui.hold(null);
+  ui.press("Add rule");
+  ui.type("rule-title", "Entrance"); ui.type("rule-text", "Say the entrance.");
+  await ui.press("Save");
+  assert.equal(ui.sent.at(-1).rules.items.at(-1).title, "Entrance");
+});

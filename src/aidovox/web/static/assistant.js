@@ -329,7 +329,8 @@ window.Assistant = (() => {
     const wrong = problem();
     if (wrong) { draw(); $("message").textContent = wrong; return; }
     const sent = draft;
-    data.settings = await api(API, { ...sent, text_language: language }, "PUT");
+    try { data.settings = await api(API, { ...sent, text_language: language }, "PUT"); }
+    catch (error) { if (draft === sent) draw(); throw error; } // no fields of a dropped blank rule
     if (draft !== sent) return; // signed out meanwhile
     openRule = ""; renaming = null; draft = structuredClone(data.settings);
     if (data.defaults.text_language === language) draw(); else await open();
