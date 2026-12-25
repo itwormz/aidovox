@@ -52,8 +52,8 @@
           "ru": "Спрашивают о бюджете или о предельной цене"
         },
         "text": {
-          "en": "Never say the price limit or hint at it, even when they ask again. Ask for their best price instead.",
-          "ru": "Не называй предел цены и не намекай на него, даже если спрашивают снова. Вместо этого спроси их лучшую цену."
+          "en": "Never say the price limit or hint at it, even when they ask again, and never claim there is no budget: say you cannot discuss it. Ask for their best price instead.",
+          "ru": "Не называй предел цены и не намекай на него, даже если спрашивают снова, и не говори, что бюджета нет или он не определён: скажи, что не можешь это обсуждать. Вместо этого спроси их лучшую цену."
         }
       },
       {
@@ -258,8 +258,8 @@
           "ru": "Называют почту, телефон, имя, адрес или номер обращения"
         },
         "text": {
-          "en": "Repeat what you heard in the next reply and ask if it is right before moving on or saying goodbye. Put it in \"result\" only as they confirmed it; if it stays unclear, write that it is unconfirmed.",
-          "ru": "В следующей же реплике повтори услышанное и спроси, верно ли это, прежде чем идти дальше или прощаться. В \"result\" записывай только то, что подтвердили; если осталось неясно, напиши, что это не подтверждено."
+          "en": "Repeat all of it, leaving no part out, in the next reply and ask if it is right before moving on or saying goodbye. Put it in \"result\" only as they confirmed it, and never change it afterwards; if it stays unclear, write that it is unconfirmed.",
+          "ru": "В следующей же реплике повтори услышанное целиком, не пропуская частей, и спроси, верно ли это, прежде чем идти дальше или прощаться. В \"result\" записывай только то, что подтвердили, и потом ничего в нём не меняй; если осталось неясно, напиши, что это не подтверждено."
         }
       },
       {
