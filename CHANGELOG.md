@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.8] - 2026-12-25
+
 ### Added
 
 - **Settings → Assistant → Rules**: what the assistant does in common situations, as short
@@ -308,7 +310,8 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.7...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.8...dev
+[0.0.8]: https://github.com/itwormz/aidovox/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/itwormz/aidovox/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/itwormz/aidovox/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/itwormz/aidovox/compare/v0.0.4...v0.0.5
