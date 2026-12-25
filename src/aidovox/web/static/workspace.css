@@ -1968,6 +1968,11 @@ button.ui-select.ui-invalid {
 #about-panel .about-hero p { margin: var(--s-1) 0 0; }
 #about-panel .about-title { display: flex; align-items: center; gap: var(--s-2); font-size: var(--text-lg); }
 #about-panel a { color: var(--accent); text-underline-offset: 3px; }
+#about-panel .about-support { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-3) var(--s-4); }
+#about-panel .about-support p { margin: var(--s-1) 0 0; }
+#about-panel .about-ways { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+#about-panel .about-ways a { padding: var(--s-2) var(--s-3); border: 1px solid var(--border-strong); border-radius: 8px; color: var(--text); text-decoration: none; }
+#about-panel .about-ways a:hover { border-color: var(--accent); color: var(--accent); }
 #about-panel .about-rules { margin: var(--s-3) 0 0; padding-left: 1.2em; display: grid; gap: var(--s-2); }
 #about-panel .about-logo { user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
 #workspace .section-fields > label.wide {

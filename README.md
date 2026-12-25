@@ -20,6 +20,13 @@ send a hint, pause the call, resume it or end it.
 > Scheduled attempts are not yet linked to real call results. A clean install
 > on macOS and WSL2 still needs verification.
 
+**💜 Support development**
+
+If AidoVox helped you, I would appreciate a donation to support its development.
+
+[![Support on GitHub](https://img.shields.io/badge/Support%20on%20GitHub-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/itwormz)
+[![Donate with crypto](https://img.shields.io/badge/Donate%20with%20crypto-5b5bd6)](https://nowpayments.io/donation/itworm)
+
 ## ✨ Features
 
 - 📝 **Call scenario**: whom to call, what to achieve, what may be shared and promised.

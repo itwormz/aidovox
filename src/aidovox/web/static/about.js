@@ -100,7 +100,25 @@ window.About = (() => {
       list.append(el("li", tr(ru, en)));
     rules.append(el("h3", tr("Правила работы", "Ground rules")), list);
 
-    panel.replaceChildren(el("h1", tr("О программе", "About")), hero, facts, rules);
+    const support = el("div", null, "card about-support"), words = el("div"), ways = el("div", null, "about-ways");
+    words.append(
+      el("h3", tr("Поддержать разработку", "Support development")),
+      el(
+        "p",
+        tr(
+          "AidoVox бесплатный. Если он вам помог, буду благодарен за донат на развитие.",
+          "AidoVox is free. If it helped you, I would appreciate a donation to support its development.",
+        ),
+        "muted",
+      ),
+    );
+    ways.append(
+      link("https://github.com/sponsors/itwormz", "GitHub Sponsors"),
+      link("https://nowpayments.io/donation/itworm", tr("Криптовалютой", "Crypto")),
+    );
+    support.append(words, ways);
+
+    panel.replaceChildren(el("h1", tr("О программе", "About")), hero, facts, rules, support);
   }
 
   return { render };
