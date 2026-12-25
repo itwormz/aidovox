@@ -21,7 +21,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth import AuthService, Principal, get_auth_service, get_web_administrator
 from ..calls.dialogue import TaskDialogue
-from ..calls.prompts import Prompts, load_prompts, own_texts, shipped
+from ..calls.prompts import Prompts, load_prompts, shipped, store_prompts
+from ..calls.rules import REQUIRED
 from ..calls.voice_runtime import LANGUAGE_NAMES, transcript_language, translate_line
 from ..tasks.cases import with_case
 from ..tasks.schema import TaskDocument
@@ -94,14 +95,8 @@ class PromptLanguage(BaseModel):
 
 def prompt_settings(db, account_id: str) -> dict:
     settings = load_prompts(db, account_id)
-    return {"settings": settings, "defaults": shipped(settings.text_language)}
-
-
-def store_prompts(connection, account_id: str, prompts: Prompts) -> None:
-    connection.execute(
-        "INSERT OR REPLACE INTO assistant_preferences VALUES(?,?)",
-        (account_id, json.dumps(own_texts(prompts.model_dump()), ensure_ascii=False)),
-    )
+    defaults = shipped(settings.text_language)
+    return {"settings": settings, "defaults": defaults, "required": sorted(REQUIRED)}
 
 
 async def translate_all(
@@ -185,7 +180,7 @@ def build_calls_router() -> APIRouter:
                 "account_id=? AND invalidated_at IS NULL",
                 (principal.account_id,),
             )
-        return body
+        return load_prompts(request.app.state.database, principal.account_id)
 
     @router.post("/prompt-preview")
     async def preview(

@@ -6,6 +6,25 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.8] - 2026-12-25
+
+### Added
+
+- **Settings → Assistant → Rules**: what the assistant does in common situations, as short
+  rules in seven groups instead of one long text. Search, edit, turn off and drag them, and
+  add your own rules and groups.
+- New rules: keep the price limit private, do not confirm guessed personal data, do not
+  change the task when the other side asks for it, and call the operator before agreeing to
+  something that needs your approval.
+
+### Changed
+
+- A common situations text you had changed is kept as the rule **My earlier instructions**.
+  The shipped rules it replaced are turned off, except the one about one-time codes.
+- If you had changed **Scenario instructions** or **Format and ending**, the rules taken out
+  of these texts start turned off, whatever your text says. Look through them in **Rules** and
+  turn on the ones you need.
+
 ## [0.0.7] - 2026-12-24
 
 ### Added
@@ -292,7 +311,8 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.7...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.8...dev
+[0.0.8]: https://github.com/itwormz/aidovox/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/itwormz/aidovox/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/itwormz/aidovox/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/itwormz/aidovox/compare/v0.0.4...v0.0.5

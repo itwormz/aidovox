@@ -218,6 +218,7 @@ window.Workspace = (() => {
     savedTasks = [];
     phoneLines = [];
     prefs = assistant = null;
+    window.Assistant.reset();
     active = [];
     watchKey = selected = viewId = "";
     frozen = false;
@@ -258,7 +259,7 @@ window.Workspace = (() => {
     if (viewId === "home-panel") run(home);
     else if (viewId === "history-panel") window.Calls.drawHistory();
     else if (viewId === "record-panel") run(() => window.Calls.open(window.Calls.current));
-    else if (viewId === "assistant-panel" && !assistant?.edited()) run(prompts);
+    else if (viewId === "assistant-panel" && !window.Assistant.hasChanges()) run(prompts);
   }
   // The assistant's instructions are written in the interface language.
   async function promptLanguage() {
@@ -647,151 +648,7 @@ window.Workspace = (() => {
     show("storage-panel");
   }
   async function prompts() {
-    assistant = await api(root + "/prompts");
-    if (assistant.settings.text_language !== language)
-      assistant = await api(root + "/prompts/language", { language }, "PUT");
-    const form = node("form", null, "pane card"),
-      values = structuredClone(assistant.settings);
-    assistant.edited = () => JSON.stringify(values) !== JSON.stringify(assistant.settings);
-    const top = node("div", null, "section-fields");
-    form.append(top);
-    const initial = pickerControl(
-      top,
-      "default-language",
-      tr("Начальный язык новых звонков", "Initial language for new calls"),
-    );
-    options(
-      initial,
-      [["", tr("Язык интерфейса", "Interface language")], ...Object.entries(langs)],
-      values.initial_language || "",
-    );
-    initial.onchange = () => (values.initial_language = initial.value || null);
-    function area(parent, key, title, src = values) {
-      const el = pickerControl(
-        parent,
-        "prompt-" + (src === values.farewells ? "bye-" : "") + key,
-        title,
-        "textarea",
-      );
-      el.rows = Math.min(18, Math.max(2, Math.ceil(src[key].length / 75), src[key].split("\n").length));
-      el.value = src[key];
-      el.required = true;
-      el.oninput = () => (src[key] = el.value);
-    }
-    area(
-      top,
-      "base",
-      tr("Базовый промпт · роль, задачи и стиль", "Base prompt · role, objectives and style"),
-    );
-    form.append(
-      node("h2", tr("Как представиться", "How to introduce yourself")),
-      info(
-        tr(
-          "Первая фраза звучит дословно, если сценарий не задаёт свою.",
-          "Spoken verbatim unless the scenario overrides it.",
-        ),
-      ),
-    );
-    const greetings = node("div", null, "section-fields");
-    form.append(greetings);
-    for (const [code, label] of Object.entries(langs)) {
-      area(greetings, code, label, values.greetings);
-      greetings.lastElementChild.classList.add("half");
-    }
-    const extra = details(
-      tr("Шаблоны и протокол ответа", "Templates and response format"),
-      info(
-        tr(
-          "Сохраните переменные в фигурных скобках и поля text, end_call и dtmf. Строки с пустыми переменными пропускаются.",
-          "Keep the placeholders and the text, end_call and dtmf fields. Lines with empty placeholders are omitted.",
-        ),
-      ),
-    );
-    for (const [key, ru, en] of [
-      ["scenario", "Инструкции сценария", "Scenario instructions"],
-      ["turn", "Формат и завершение", "Format and ending"],
-      ["ivr", "Голосовое меню и кнопки", "Phone menus and keypad"],
-      ["hold", "Кто на линии и ожидание", "Who answered and holds"],
-      ["outcome", "Исход и итог звонка", "Call outcome and result"],
-      ["survey", "Опрос о качестве: отказаться", "Satisfaction survey: decline"],
-      ["survey_rate", "Опрос о качестве: оценить", "Satisfaction survey: rate"],
-      ["playbook", "Типовые ситуации", "Common situations"],
-      ["language", "Язык ответа", "Response language"],
-      ["coach", "Подсказка оператора", "Operator note"],
-      ["translate", "Перевод для оператора", "Operator translation"],
-      ["fallback", "Без сценария", "Without scenario"],
-      ["loopback", "Проверка голоса", "Voice test"],
-    ])
-      area(extra, key, tr(ru, en));
-    for (const [code, label] of Object.entries(langs))
-      area(
-        extra,
-        code,
-        tr("Прощание при запрете смены языка · ", "Language mismatch closing · ") + label,
-        values.farewells,
-      );
-    const save = node("button", t("save"), "primary");
-    form.append(
-      extra,
-      info(
-        tr(
-          "После изменения инструкций нужно повторно проверить сценарии. Текущий разговор сохраняет прежние инструкции.",
-          "Changes require new preflight reviews. Ongoing calls keep their current instructions.",
-        ),
-      ),
-      actions(
-        save,
-        button(tr("Вернуть исходный текст", "Restore original text"), () => {
-          for (const [k, v] of Object.entries(assistant.defaults)) {
-            if (k === "text_language") continue;
-            if (k === "initial_language") {
-              initial.value = v || "";
-              initial.onchange();
-              continue;
-            }
-            for (const [key, text] of ["greetings", "farewells"].includes(k) ? Object.entries(v) : [[k, v]]) {
-              const el = $("prompt-" + (k === "farewells" ? "bye-" : "") + key);
-              el.value = text;
-              el.oninput();
-            }
-          }
-        }),
-      ),
-    );
-    form.onsubmit = (e) => {
-      e.preventDefault();
-      run(async () => {
-        const expected = assistant.defaults.scenario.match(/\{[a-z_]+\}/g);
-        const missing = expected.filter((key) => !values.scenario.includes(key));
-        for (const [key, required] of [
-          ["turn", ["text", "end_call"]],
-          ["ivr", ["dtmf", "{attempts}", "{departments}"]],
-          ["hold", ['"line"', '"hold"']],
-          ["outcome", ['"outcome"', "{fields}"]],
-          ["survey", ['"survey"']],
-          ["survey_rate", ['"survey"']],
-          ["playbook", ['"alert"']],
-          ["language", ["{language}"]],
-          ["coach", ["{note}"]],
-          ["translate", ["{language}"]],
-        ])
-          for (const keyName of required) if (!values[key].includes(keyName)) missing.push(keyName);
-        if (missing.length) {
-          extra.open = true;
-          $("message").textContent =
-            tr("Восстановите обязательные поля · ", "Restore the required fields · ") + missing.join(", ");
-          return;
-        }
-        const switched = values.text_language !== language; // the form was kept for its unsaved edits
-        values.text_language = language;
-        assistant.settings = await api(root + "/prompts", values, "PUT");
-        if (switched) await prompts();
-        else assistant.edited = () => JSON.stringify(values) !== JSON.stringify(assistant.settings);
-        note("prefsSaved");
-      }, save);
-    };
-    $("assistant-panel").replaceChildren(node("h1", t("assistant")), form);
-    show("assistant-panel");
+    assistant = await window.Assistant.open();
   }
   function hidden(path, d) {
     const mode = d.conversation.language.when_other_language;
@@ -1660,6 +1517,8 @@ window.Workspace = (() => {
     return svg;
   }
   const icons = {
+    card: '<rect width="20" height="14" x="2" y="5" rx="2" /><path d="M2 10h20" />',
+    bitcoin: '<circle cx="12" cy="12" r="10" /><path d="M9.5 7.5h4a2.25 2.25 0 0 1 0 4.5h-4zM9.5 12h4.5a2.25 2.25 0 0 1 0 4.5H9.5zM11 5.5v2M13.5 5.5v2M11 16.5v2M13.5 16.5v2" />',
     phone:
       '<path d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384" />',
     files:
@@ -1681,6 +1540,7 @@ window.Workspace = (() => {
     ban: '<circle cx="12" cy="12" r="10" /><path d="m4.9 4.9 14.2 14.2" />',
     redo: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" />',
     pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" />',
+    lock: '<rect width="18" height="11" x="3" y="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" />',
     "chevron-right": '<path d="m9 18 6-6-6-6" />',
     "chevron-left": '<path d="m15 18-6-6 6-6" />',
     cpu: '<rect width="16" height="16" x="4" y="4" rx="2" /><rect width="6" height="6" x="9" y="9" rx="1" /><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2" />',

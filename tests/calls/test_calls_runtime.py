@@ -579,18 +579,19 @@ def test_saved_custom_playbook_survives_migration_and_the_next_save(calls):
     root = "/api/calls/runtime"
     stored = client.get(root + "/prompts").json()["settings"]
     custom = "Common situations:\n" + "Keep it short. " * 790
+    del stored["rules"], stored["alert"]
     stored["playbook"] = custom
     with app.state.database.transaction() as connection:
         connection.execute(
-            "INSERT OR REPLACE INTO assistant_preferences VALUES(?,?)",
+            "INSERT INTO assistant_preferences (account_id, settings) VALUES (?, ?)",
             (account, json.dumps(stored)),
         )
     settings = client.get(root + "/prompts").json()["settings"]
-    assert settings["playbook"].startswith(custom.rstrip()) and '"alert"' in settings["playbook"]
+    assert settings["rules"]["items"][0]["text"] == custom.rstrip()
     settings["coach"] = "Operator says: {note}"
     assert client.put(root + "/prompts", json=settings).status_code == 200
     saved = client.get(root + "/prompts").json()["settings"]
-    assert saved["playbook"].startswith(custom.rstrip()) and saved["coach"] == settings["coach"]
+    assert saved["rules"] == settings["rules"] and saved["coach"] == settings["coach"]
 
 
 def test_instructions_follow_the_interface_language_and_keep_own_texts(calls):

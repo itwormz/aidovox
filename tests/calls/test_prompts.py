@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 from datetime import datetime
 
@@ -9,17 +7,15 @@ import pytest
 from pydantic import ValidationError
 from support.scripted_call import VoiceCallRuntime
 
-from aidovox.calls import prompts as prompts_module
 from aidovox.calls.prompts import (
-    ALERT_RULES,
     DEFAULTS,
     SHIPPED,
     Prompts,
-    load_prompts,
     own_texts,
     restore,
     shipped,
 )
+from aidovox.calls.rules import SHIPPED_RULES
 
 
 def test_saved_settings_from_before_new_templates_get_the_shipped_text():
@@ -69,18 +65,19 @@ def test_outcome_rules_list_scenario_fields_only_when_there_are_some():
     assert "scenario fields" not in DEFAULTS.report({})
     assert DEFAULTS.survey in DEFAULTS.report({})
     assert DEFAULTS.survey_rate in DEFAULTS.report({}, "rate")
-    assert DEFAULTS.playbook in DEFAULTS.report({})
+    assert DEFAULTS.rules.render() in text and DEFAULTS.alert in text
 
 
 def test_saved_settings_get_the_outcome_and_survey_templates():
     saved = Prompts.model_validate(
-        DEFAULTS.model_dump(exclude={"outcome", "survey", "survey_rate", "playbook"})
+        DEFAULTS.model_dump(exclude={"outcome", "survey", "survey_rate", "alert", "rules"})
     )
-    assert (saved.outcome, saved.survey, saved.survey_rate, saved.playbook) == (
+    assert (saved.outcome, saved.survey, saved.survey_rate, saved.alert, saved.rules) == (
         DEFAULTS.outcome,
         DEFAULTS.survey,
         DEFAULTS.survey_rate,
-        DEFAULTS.playbook,
+        DEFAULTS.alert,
+        DEFAULTS.rules,
     )
 
 
@@ -91,45 +88,12 @@ def test_saved_settings_get_the_outcome_and_survey_templates():
         {"outcome": 'Add "outcome" with a code.'},
         {"survey": "Decline every survey."},
         {"survey_rate": "Rate every survey 5."},
-        {"playbook": "Handle transfers politely."},
+        {"alert": "Call for help when needed."},
     ],
 )
 def test_outcome_and_survey_templates_keep_their_fields(change):
     with pytest.raises(ValidationError):
         Prompts.model_validate({**DEFAULTS.model_dump(), **change})
-
-
-def test_saved_playbooks_without_alert_are_migrated_on_load(monkeypatch):
-    older = "Common situations:\n- An older shipped rule."
-    custom = "Common situations:\n- Be brief on transfers."
-    digest = hashlib.sha256(older.encode()).hexdigest()[:16]
-    monkeypatch.setattr(prompts_module, "RETIRED", {digest})
-
-    class Db:
-        def __init__(self, settings):
-            self.connection = self
-            self.settings = settings
-
-        def execute(self, *_):
-            return self
-
-        def fetchone(self):
-            return {"settings": json.dumps(self.settings)}
-
-    saved = DEFAULTS.model_dump()
-    assert load_prompts(Db({**saved, "playbook": older}), "a").playbook == DEFAULTS.playbook
-    migrated = load_prompts(Db({**saved, "playbook": custom}), "a").playbook
-    assert migrated.startswith(custom) and migrated.endswith(ALERT_RULES["en"])
-    # Even a custom text at the usual limit keeps every word and gains the rule.
-    full = "Common situations:\n" + "x" * (12000 - 19)
-    assert len(full) == 12000
-    kept = load_prompts(Db({**saved, "playbook": full}), "a")
-    assert kept.playbook.startswith(full) and kept.playbook.endswith(ALERT_RULES["en"])
-    # Saving the settings back, as the editor does, keeps the custom text.
-    assert Prompts.model_validate(kept.model_dump()).playbook == kept.playbook
-    # New edits still have to keep the field.
-    with pytest.raises(ValidationError):
-        Prompts.model_validate({**saved, "playbook": custom})
 
 
 def test_russian_instructions_keep_the_protocol_of_the_english_ones():
@@ -140,21 +104,27 @@ def test_russian_instructions_keep_the_protocol_of_the_english_ones():
             russian = SHIPPED["ru"][key]
             assert set(marks.findall(russian)) == set(marks.findall(english)) - {'"operator"'}, key
             assert re.search("[а-я]", russian), key
-    assert len(shipped("ru").playbook.splitlines()) == len(DEFAULTS.playbook.splitlines())
+    for rule in SHIPPED_RULES.values():
+        for name in ("title", "when", "text"):
+            english, russian = rule[name]["en"], rule[name]["ru"]
+            assert set(marks.findall(russian)) == set(marks.findall(english)) - {'"operator"'}
+            assert bool(english) == bool(re.search("[а-я]", russian)), rule["id"]
 
 
 def test_only_the_users_own_texts_are_stored_and_the_rest_follows_the_language():
     mine = DEFAULTS.model_copy(
         update={"base": "Be brief.", "greetings": {**DEFAULTS.greetings, "en": "Hi."}}
     )
-    saved = own_texts(mine.model_dump())
+    saved = own_texts(mine.model_dump(exclude={"rules"}))
     assert saved == {"base": "Be brief.", "greetings": {"en": "Hi."}}
     russian = restore({**saved, "text_language": "ru"})
     assert (russian.base, russian.greeting("en")) == ("Be brief.", "Hi.")
     assert russian.greeting("ru") == DEFAULTS.greeting("ru")
     assert russian.turn == SHIPPED["ru"]["turn"]
     # A full copy saved by an earlier release switches too.
-    assert restore({**DEFAULTS.model_dump(), "text_language": "ru"}) == shipped("ru")
+    assert restore({**DEFAULTS.model_dump(exclude={"rules"}), "text_language": "ru"}) == shipped(
+        "ru"
+    )
 
 
 def test_russian_instructions_name_the_language_and_the_day_in_russian():

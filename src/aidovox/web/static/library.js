@@ -230,28 +230,8 @@ const Library = (() => {
     return { box: boxes[0].parentNode, next: below(boxes, y), end: boxes.at(-1).nextSibling };
   }
   function drag(event, title, row, spot, drop) {
-    if (busy || event.button) return;
-    event.preventDefault();
-    const version = epoch, line = el("div", null, "drop-line"), ghost = el("div", title, "drag-ghost");
-    let x = event.clientX, y = event.clientY, frame = 0, target = null;
-    const follow = () => {
-      const edge = 90, over = y < edge ? y - edge : Math.max(0, y - (window.innerHeight - edge));
-      if (over) window.scrollBy(0, over / 5);
-      line.remove(); // it must not be taken for the end
-      target = spot(y); target.box.insertBefore(line, target.next || target.end);
-      ghost.style.transform = `translate(${x + 14}px, ${y - 14}px)`;
-      frame = requestAnimationFrame(follow);
-    };
-    const move = e => { x = e.clientX; y = e.clientY; };
-    const end = done => {
-      cancelAnimationFrame(frame); line.remove(); ghost.remove(); row.classList.remove("dragging"); document.body.classList.remove("sorting");
-      for (const [name, handler] of Object.entries(handlers)) document.removeEventListener(name, handler);
-      if (done && target && version === epoch && !busy && target.next?.dataset.key !== row.dataset.key) drop(target);
-    };
-    const handlers = { pointermove: move, pointerup: () => end(true), pointercancel: () => end(false), keydown: e => { if (e.key === "Escape") end(false); } };
-    for (const [name, handler] of Object.entries(handlers)) document.addEventListener(name, handler);
-    row.classList.add("dragging"); document.body.classList.add("sorting"); document.body.append(ghost);
-    follow();
+    const version = epoch;
+    if (!busy) window.dragRow(event, title, row, spot, target => { if (version === epoch && !busy) drop(target); });
   }
   function sectionView(group) {
     const box = el("div", null, "data-section"); box.dataset.key = group.key;
