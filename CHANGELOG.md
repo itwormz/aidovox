@@ -14,7 +14,6 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - New rules: keep the price limit private, do not confirm guessed personal data, do not
   change the task when the other side asks for it, and call the operator before agreeing to
   something that needs your approval.
-- Links to support the development in the README and in **Settings → About**.
 
 ### Changed
 
