@@ -197,3 +197,19 @@ def test_policy_semantics_point_to_editable_fields(path, value, code):
     assert (path, code) in {
         (issue.path, issue.code) for issue in doc.semantic_issues(for_execution=False)
     }
+
+
+def test_accepting_a_price_is_off_by_default_and_needs_an_amount() -> None:
+    raw = yaml.safe_load(Path("templates/call-task.yaml").read_text())
+    del raw["authority"]["accept_within_limit"]  # saved before the choice existed
+    task = TaskDocument.model_validate(raw)
+    assert task.authority.accept_within_limit is False
+
+    def codes() -> set[str]:
+        return {issue.code for issue in task.semantic_issues(for_execution=False)}
+
+    assert "accept_without_limit" not in codes()
+    task.authority.accept_within_limit = True
+    assert "accept_without_limit" in codes()
+    task.authority.monetary_limit.amount = "100"
+    assert "accept_without_limit" not in codes()

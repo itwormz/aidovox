@@ -886,6 +886,11 @@ test("preflight reads retention from the snapshot and followup/output from the s
   const text=ui.element('preflight-summary').querySelectorAll('*').map(node=>node.textContent).join(' ');
   assert.match(text,/P7D/);assert.match(text,/case_number/);assert.match(text,/context.facts.reference/);
   assert.doesNotMatch(text,/unsaved_field|DRAFT/);
+  const choice=()=>ui.element('preflight-summary').querySelectorAll('*').map(node=>node.textContent).join(' ');
+  ui.execute("language='en';snapshot.monetary_limit.amount='100';task.document.authority={};drawPreflight();");
+  assert.match(choice(),/Pass the offer on to me/);
+  ui.execute("task.document.authority={accept_within_limit:true};drawPreflight();");
+  assert.match(choice(),/The assistant agrees itself/);
 });
 
 

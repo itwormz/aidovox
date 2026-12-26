@@ -1886,3 +1886,23 @@ def test_off_topic_approval_is_one_time_and_timeout_still_finishes(instance):
     app.state.simulations.tick()
     failed = app.state.simulations.get(account, call["id"])
     assert failed["result"]["reason"] == "approval_timeout"
+
+
+@pytest.mark.parametrize("accept", [False, True])
+def test_a_price_within_the_limit_needs_approval_unless_the_scenario_accepts_it(instance, accept):
+    app, client, account, task, snapshot = instance
+    doc = task["document"]
+    doc["authority"].update(
+        allowed_actions=["accept_fee"],
+        requires_approval=[],
+        monetary_limit={"amount": "100", "currency": "EUR"},
+        accept_within_limit=accept,
+    )
+    path = f"/api/tasks/{task['id']}"
+    client.put(path, json={"document": doc, "expected_revision": 1})
+    checked = client.post(path + "/preflight").json()["snapshot"]["id"]
+    call = start((app, client, account, task, checked))
+    fee = {"action": "accept_fee", "amount": "90", "currency": "EUR"}
+    result = turn(client, call["id"], "action", **fee).json()
+    assert (result["pending"] is None) is accept
+    assert any(e["kind"] == "action_simulated" for e in result["events"]) is accept

@@ -133,6 +133,8 @@ authority:
   monetary_limit:
     currency: "<currency>"
     amount: 0
+  # true: помощник сам соглашается на цену не выше monetary_limit; false: передаёт предложение вам.
+  accept_within_limit: false
 
 conversation:
   language:

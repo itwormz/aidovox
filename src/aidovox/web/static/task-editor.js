@@ -57,6 +57,7 @@ const TaskEditor = (() => {
       ["authority.forbidden_actions", "Запрещённые действия", "Forbidden actions", "lines"],
       ["authority.monetary_limit.amount", "Максимальное финансовое обязательство", "Maximum financial commitment", "money"],
       ["authority.monetary_limit.currency", "Валюта обязательства", "Commitment currency"],
+      ["authority.accept_within_limit", "Цена в пределах этой суммы", "A price within this amount", "boolean", [["false","Передать предложение мне","Pass the offer on to me"],["true","Помощник соглашается сам","The assistant agrees itself"]]],
     ]},
     {id:"schedule", ru:"Когда звонить", en:"When to call", fields:[
       ["schedule.allowed_window.days", "Дни звонков", "Call days", "lines"],

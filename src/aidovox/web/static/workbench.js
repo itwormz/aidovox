@@ -74,7 +74,7 @@ const messages = {
     participantsLabel: "Участники (ссылки)", factsLabel: "Факты сценария", retentionLabel: "Хранение (запрошенные настройки)", verificationFields: "Что перепроверять", revisionLabel: "Версия", snapshotLabel: "Снимок разрешений", noEntries: "Нет выбранных элементов", invalidJson: "JSON не распознан. Исправьте синтаксис или отмените изменения.",
     callBudget: "Бюджет звонка", taskBudget: "Бюджет всей задачи", commitmentBudget: "Лимит финансовых обязательств",
     dialogue_driver_required: "Выбран режим только диагностики. Для разговорного прогона выберите встроенную LLM или внешнего агента.",
-    int_parsing: "Введите целое число.", int_type: "Введите целое число.", greater_than_equal: "Значение меньше разрешённого минимума.", string_too_short: "Заполните это поле.", invalid_money: "Введите конечную неотрицательную сумму.",
+    int_parsing: "Введите целое число.", int_type: "Введите целое число.", greater_than_equal: "Значение меньше разрешённого минимума.", string_too_short: "Заполните это поле.", accept_without_limit: "Укажите сумму, до которой помощник может согласиться сам.", invalid_money: "Введите конечную неотрицательную сумму.",
     scenario: "Сценарий JSON", save: "Сохранить версию", validate: "Проверить", preflight: "Проверка перед запуском",
     syntheticOnly: "Проверка относится только к текстовому прогону. Данные профилей и факты заменяются тестовыми значениями.",
     details: "Полномочия, лимиты и настройки", confirmText: "Я просмотрел эту версию и разрешаю прогон с тестовым драйвером и вымышленными значениями.",
@@ -103,9 +103,9 @@ const messages = {
     end_assistant: "помощник", end_operator: "оператор", end_hangup: "другая сторона",
     end_hold_limit: "лимит ожидания", end_time_limit: "лимит длительности", end_service_failure: "сбой сервиса",
     result_case_number: "Номер обращения", result_staff_name: "Сотрудник", result_next_step: "Следующий шаг",
-    result_deadline: "Срок", result_offers: "Предложения", result_survey: "Оценка качества", result_hours: "Часы работы", callAlerts: "Сигналы",
+    result_agreed_price: "Согласованная цена", result_deadline: "Срок", result_offers: "Предложения", result_survey: "Оценка качества", result_hours: "Часы работы", callAlerts: "Сигналы",
     alert_code: "Просят код, пароль или PIN", alert_holder: "Просят владельца договора",
-    alert_ai_refused: "Не хотят говорить с ИИ", alert_question: "Вопрос, на который ответить можете только вы", alert_service: "Сбой голосового сервиса", holdAlert: "Долго ждём на линии — проверьте звонок.",
+    alert_ai_refused: "Не хотят говорить с ИИ", alert_question: "Вопрос, на который ответить можете только вы", alert_price: "Согласована цена, которую сценарий не разрешает: проверьте и при необходимости отмените", alert_service: "Сбой голосового сервиса", holdAlert: "Долго ждём на линии — проверьте звонок.",
     deleteTranscript: "Удалить расшифровку", confirmDeleteTranscript: "Удалить расшифровку этого звонка?",
     saved: "Версия сохранена. Выполните проверку заново.", valid: "Сценарий проверен. Можно открыть preflight.", invalid: "Исправьте указанные поля.",
     unsaved: "Есть несохранённые изменения. Сначала сохраните их.", error: "Действие не выполнено", lost: "Соединение потеряно. Автоматическая повторная проверка состояния…",
@@ -239,7 +239,7 @@ const messages = {
     participantsLabel: "Participants (references)", factsLabel: "Scenario facts", retentionLabel: "Retention (requested settings)", verificationFields: "Values to verify", revisionLabel: "Revision", snapshotLabel: "Permission snapshot", noEntries: "No items selected", invalidJson: "Cannot parse JSON. Fix its syntax or discard changes.",
     callBudget: "Call budget", taskBudget: "Total task budget", commitmentBudget: "Financial commitment limit",
     dialogue_driver_required: "Diagnostics-only mode is selected. Choose a built-in LLM or external agent for a conversational simulation.",
-    int_parsing: "Enter a whole number.", int_type: "Enter a whole number.", greater_than_equal: "Value is below the allowed minimum.", string_too_short: "Complete this field.", invalid_money: "Enter a finite, non-negative amount.",
+    int_parsing: "Enter a whole number.", int_type: "Enter a whole number.", greater_than_equal: "Value is below the allowed minimum.", string_too_short: "Complete this field.", accept_without_limit: "Set the amount up to which the assistant may agree itself.", invalid_money: "Enter a finite, non-negative amount.",
     scenario: "Scenario JSON", save: "Save revision", validate: "Validate", preflight: "Preflight review",
     syntheticOnly: "This review applies only to text simulation. Profile data and facts are replaced with synthetic values.",
     details: "Authority, limits and settings", confirmText: "I reviewed this revision and authorize simulation with the test driver and synthetic values.",
@@ -268,9 +268,9 @@ const messages = {
     end_assistant: "assistant", end_operator: "operator", end_hangup: "other side",
     end_hold_limit: "hold limit", end_time_limit: "length limit", end_service_failure: "service failure",
     result_case_number: "Case number", result_staff_name: "Staff member", result_next_step: "Next step",
-    result_deadline: "Deadline", result_offers: "Offers", result_survey: "Satisfaction survey", result_hours: "Business hours", callAlerts: "Alerts",
+    result_agreed_price: "Agreed price", result_deadline: "Deadline", result_offers: "Offers", result_survey: "Satisfaction survey", result_hours: "Business hours", callAlerts: "Alerts",
     alert_code: "They ask for a code, password or PIN", alert_holder: "They want the account holder",
-    alert_ai_refused: "They refuse to talk to AI", alert_question: "A question only you can answer", alert_service: "Voice service failure", holdAlert: "A long hold — check the call.",
+    alert_ai_refused: "They refuse to talk to AI", alert_question: "A question only you can answer", alert_price: "A price was agreed that the scenario does not allow: check it and cancel if needed", alert_service: "Voice service failure", holdAlert: "A long hold — check the call.",
     deleteTranscript: "Delete transcript", confirmDeleteTranscript: "Delete this call transcript?",
     saved: "Revision saved. Validate it again.", valid: "Scenario validated. Preflight review is available.", invalid: "Fix the listed fields.",
     unsaved: "There are unsaved changes. Save them first.", error: "Action failed", lost: "Connection lost. Retrying state refresh…",
@@ -1187,6 +1187,7 @@ function sectionDigest(id, doc) {
       (ru ? "по подтверждению " : "approval ") + count("authority.requires_approval"),
       (ru ? "запрещено " : "forbidden ") + count("authority.forbidden_actions"),
       money("authority.monetary_limit") && (ru ? "лимит " : "limit ") + money("authority.monetary_limit"),
+      get("authority.accept_within_limit") && (ru ? "в его пределах соглашается сам" : "agrees within it itself"),
     ],
     schedule: () => {
       const days = get("schedule.allowed_window.days") || [];
@@ -1246,7 +1247,7 @@ function drawField(body, doc, field) {
   if (["tel", "time"].includes(field.kind)) control.type = field.kind;
   if (["lines", "text"].includes(field.kind)) { control.rows = field.kind === "text" ? 2 : 1; if (field.kind === "lines") control.placeholder = t("listHelp"); }
   if (minutes && Number.isFinite(value)) control.value = String(Math.round(value / 6) / 10);
-  else control.value = field.kind === "lines" && Array.isArray(value) ? value.join("\n") : String(value ?? "");
+  else control.value = field.kind === "lines" && Array.isArray(value) ? value.join("\n") : String(value ?? (field.path === "authority.accept_within_limit" ? "false" : ""));
   control.oninput = () => {
     let raw = control.value;
     if (minutes && /^\d+([.,]\d+)?$/.test(raw.trim())) raw = String(Math.round(Number(raw.trim().replace(",", ".")) * 60));
@@ -1366,6 +1367,8 @@ function drawPreflight() {
   summaryLine(parent, t("participantsLabel"), snapshot.participants.map(p => `${p.role}: ${p.display_name}`));
   summaryLine(parent, language === "ru" ? "Длительность, с" : "Duration, seconds", snapshot.safety_limits.max_call_duration_seconds);
   for (const [label, money] of [["callBudget", snapshot.safety_limits.max_call_cost], ["taskBudget", snapshot.safety_limits.max_task_total_cost], ["commitmentBudget", snapshot.monetary_limit]]) summaryLine(parent, t(label), `${money.amount} ${money.currency}`);
+  const price = TaskEditor.fields(task.document).find(field => field.path === "authority.accept_within_limit");
+  if (Number(snapshot.monetary_limit.amount) > 0) summaryLine(parent, price[language], fieldOptionLabel(task.document, price.path) || price.options[0][language === "ru" ? 1 : 2]);
   const retentionDoc={retention:snapshot.retention};
   summaryLine(parent,t("retentionLabel"),t(snapshot.retention?.mode==="explicit"?"retentionExplicit":"retentionInherit"));
   for(const field of TaskEditor.fields(retentionDoc).filter(item=>item.path.startsWith("retention.explicit."))) {

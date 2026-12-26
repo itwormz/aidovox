@@ -9,7 +9,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .rules import STORED, Rules, earlier_rules, own_rules, restore_rules, shipped_rules
+from .rules import (
+    PRICE_RULES,
+    STORED,
+    Rules,
+    earlier_rules,
+    own_rules,
+    restore_rules,
+    shipped_rules,
+)
 
 TOKEN = re.compile(r"\{([a-z_]+)\}")
 MAX_TEXT = 12000
@@ -88,6 +96,24 @@ AFTER_PAUSE = {
 }
 
 
+PRICE_PERMISSION = {
+    "en": ". If you are allowed to book or buy, you may agree to any price up to it yourself",
+    "ru": ". Если тебе разрешено записывать или покупать, на любую цену до него включительно "
+    "можешь согласиться сам",
+}
+
+# The app compares this amount with the scenario after the call.
+AGREED_PRICE = {
+    "en": 'As soon as we agree to a price, order or book something at a price, add "agreed_price" '
+    'to "result": the full amount with all extra charges, digits only. Leave it out if we '
+    "agreed to no price.",
+    "ru": "Как только мы согласились на цену, заказали или записались по цене, добавь в "
+    '"result" поле "agreed_price": полную сумму со всеми доплатами, только цифры. Если мы ни на '
+    "какую цену не соглашались, не добавляй его.",
+}
+PriceChoice = Literal["pass_on", "accept"]
+
+
 class Prompts(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, str_min_length=1, str_max_length=MAX_TEXT
@@ -161,12 +187,18 @@ class Prompts(BaseModel):
         values = {"attempts": str(attempts), "departments": "; ".join(departments)}
         return self.render(values, self.ivr)
 
-    def report(self, fields: dict[str, str], survey: str = "decline") -> str:
+    def report(
+        self, fields: dict[str, str], survey: str = "decline", price: PriceChoice | None = None
+    ) -> str:
         """How the model reports the outcome, answers a rating request and handles situations."""
         values = {"fields": ", ".join(f'"{name}" ({kind})' for name, kind in fields.items())}
         rating = self.survey_rate if survey == "rate" else self.survey
-        parts = (self.render(values, self.outcome), rating, self.alert, self.rules.render())
-        return "\n".join(parts)
+        code = self.text_language or "en"
+        parts, texts = [self.render(values, self.outcome)], None
+        if price is not None:
+            parts.append(AGREED_PRICE[code])
+            texts = {"price_limit": PRICE_RULES[price][code]}
+        return "\n".join([*parts, rating, self.alert, self.rules.render(texts)])
 
     def named(self, language: str) -> str:
         """A language name in the language of the instructions."""
@@ -179,6 +211,10 @@ class Prompts(BaseModel):
         if self.text_language == "ru":
             return f"Сегодня {WEEKDAYS_RU[now.weekday()]}, {now:%Y-%m-%d}, у нас {now:%H:%M}."
         return f"Today is {now:%A, %Y-%m-%d}, {now:%H:%M} on our side."
+
+    def price_limit(self, price: str, choice: PriceChoice | None) -> str:
+        """The limit, with the permission to agree to a price only where the scenario gives it."""
+        return price + PRICE_PERMISSION[self.text_language or "en"] if choice == "accept" else price
 
     @property
     def pending_opening(self) -> str:

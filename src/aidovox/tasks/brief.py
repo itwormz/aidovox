@@ -165,6 +165,13 @@ BRIEF: tuple[dict[str, Any], ...] = (
                 "required": True,
                 "default": {"amount": 0, "currency": "XXX"},
             },
+            {
+                "path": "authority.accept_within_limit",
+                "ask": "May the assistant itself agree to a price up to that amount? If not, it "
+                "passes every offer on to the user.",
+                "required": False,
+                "default": False,
+            },
         ),
     },
     {
@@ -396,7 +403,9 @@ def blank_document(
     doc["target"].update(organization="", contact_name=None, phone_number="")
     doc["participants"]["caller"]["person_profile_id"] = owner_id or ""
     doc["objective"] = {"primary": "", "success_criteria": [], "acceptable_outcomes": []}
-    doc["authority"].update(allowed_actions=[], requires_approval=[], forbidden_actions=[])
+    doc["authority"].update(
+        allowed_actions=[], requires_approval=[], forbidden_actions=[], accept_within_limit=False
+    )
     doc["identity"]["ai_disclosure"]["text"] = None
     doc["identity"]["target_relationship"]["value"] = ""
     doc["context"] = {

@@ -12,9 +12,26 @@ and versions follow [Semantic Versioning](https://semver.org/).
   text to copy, download, edit or paste a whole set, or add rules from a file. The screen shows
   what will change before you save and names the line with an error.
 
+- **A price within this amount** in a scenario with an amount: the assistant can agree itself to a
+  price up to it, or pass every offer on to you. Existing scenarios pass offers on.
+- An alert in the call result when a price was agreed above the amount, or at all without that
+  permission. The app compares the price the assistant reports with the scenario. If you did not
+  step in, such a call is not shown as resolved.
+
+### Changed
+
+- With an amount and without that permission the assistant is told to agree to no price, also when
+  the other side makes a last offer or asks for a name. It could say "yes, write it down" above
+  the limit.
+
 ### Removed
 
 - **What the model gets** and **Expand all** in **Rules**: the text shows every rule.
+
+### Fixed
+
+- The report written after a call must name what the assistant agreed to. It could say that nothing
+  was booked.
 
 ## [0.0.8] - 2026-12-25
 
