@@ -13,7 +13,6 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - **Rules as text**: switch **Settings → Assistant → Rules** from the list to one Markdown
   text to copy, download, edit or paste a whole set, or add rules from a file. The screen shows
   what will change before you save and names the line with an error.
-
 - **A price within this amount** in a scenario with an amount: the assistant can agree itself to a
   price up to it, or pass every offer on to you. Existing scenarios pass offers on.
 - An alert in the call result when a price was agreed above the amount, or at all without that

@@ -18,6 +18,7 @@ from aidovox.tasks.schema import TaskDocument, decimal_amount
 from .prompts import DEFAULTS, PriceChoice, Prompts
 
 MIN_REDACTABLE = 4
+HIDDEN = "[скрыто]"  # what a forbidden value is replaced with
 # Digits, also in groups of three, with one or two decimals.
 AMOUNT = re.compile(
     r"([0-9]{1,3}(?:[\s'’.,][0-9]{3})+(?![0-9])|[0-9]+)(?:[.,]([0-9]{1,2})(?![0-9]))?"
@@ -45,7 +46,7 @@ def forbidden_values(vault: IdentityVault, account_id: str, snapshot: PolicySnap
 class DisclosureGuard:
     """Server-side redaction of forbidden values in the agent's spoken reply."""
 
-    def __init__(self, values: list[str], placeholder: str = "[скрыто]") -> None:
+    def __init__(self, values: list[str], placeholder: str = HIDDEN) -> None:
         self.values = sorted(set(values), key=len, reverse=True)
         self.placeholder = placeholder
 
@@ -76,7 +77,11 @@ def price_choice(task: TaskDocument) -> PriceChoice | None:
 def price_not_allowed(task: TaskDocument, agreed: object) -> bool:
     """Whether an agreed price is one the scenario does not let the assistant accept."""
     choice, amounts = price_choice(task), written_amounts(agreed)
-    if choice is None or not any(amounts):
+    if choice is None:
+        return False
+    if HIDDEN in str(agreed):  # it matched a forbidden value: nobody can tell, so better look
+        return True
+    if not any(amounts):
         return False
     # Several numbers ("2 x 300") have no clear total, so the user should look.
     limit = decimal_amount(task.authority.monetary_limit.amount)

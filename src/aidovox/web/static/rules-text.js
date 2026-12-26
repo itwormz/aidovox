@@ -78,6 +78,9 @@ window.RulesText = (() => {
       blank = 0;
     });
     close();
+    // Before the names are matched: that takes too long for a text with thousands of rules.
+    const extra = [[groups.length, MAX.groups, "групп", "groups"], [groups.reduce((sum, g) => sum + g.rules.length, 0), MAX.rules, "правил", "rules"]].find(([count, most]) => count > most);
+    if (extra) return { groups: [], errors: [{ line: 1, text: tr(`${extra[2]} больше ${extra[1]}`, `more than ${extra[1]} ${extra[3]}`) }] };
     return { groups, errors: errors.sort((a, b) => a.line - b.line) };
   }
 

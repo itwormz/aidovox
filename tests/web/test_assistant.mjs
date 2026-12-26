@@ -431,3 +431,11 @@ test("invisible characters and blank lines of one rule survive an edit of anothe
   await ui.press("Save");
   assert.deepEqual(texts.map((_, i) => saved(ui, `own-${i}`).text), texts);
 });
+
+test("a text with thousands of rules is refused before its names are matched", async () => {
+  const ui = await page(), many = "## G\n\n" + "- [x] Unmatched\n  Do: x\n\n".repeat(20000);
+  ui.press("Text");
+  await assert.rejects(ui.file(many), /more than 300 rules/);
+  ui.type("rules-source", many);
+  assert.match(ui.report().join(" "), /more than 300 rules/);
+});

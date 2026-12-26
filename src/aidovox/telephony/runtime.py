@@ -344,6 +344,7 @@ class CallRuntime:
         self.last_request: dict = {}
         self._prompt = prompt
         self.coach_notes: list[str] = []
+        self._guided = False  # the operator has given a hint of their own
         self._outgoing: deque[bytes] = deque()
         self._played = 0  # frames handed off so far
         # What to call once playback gets to a frame, by its number.
@@ -782,11 +783,12 @@ class CallRuntime:
         """Keep the latest model request so the operator can inspect it."""
         self.last_request = {"turn": self.next_turn, "messages": messages}
 
-    def coach(self, text: str) -> None:
-        """Append an operator note the dialogue must take into account."""
+    def coach(self, text: str, *, automatic: bool = False) -> None:
+        """Append a note the dialogue must take into account: the operator's or our own."""
         note = text.strip()
         if note:
             self.coach_notes.append(note)
+            self._guided = self._guided or not automatic
 
     def status(self) -> dict[str, object]:
         return {
@@ -899,7 +901,7 @@ class CallRuntime:
         if self._agreed_against_rules():
             alerts.append("price")
             # With the operator's words or hints it may be their decision: only point it out.
-            guided = self.coach_notes or any(turn["role"] == "operator" for turn in self.turns)
+            guided = self._guided or any(turn["role"] == "operator" for turn in self.turns)
             if outcome == "resolved" and not guided:
                 outcome = "partially_resolved"
         ended = self.clock() if self._ended is None else self._ended
@@ -1457,7 +1459,8 @@ class CallRuntime:
                 if sent != keys:
                     # Never replay the whole sequence: the menu already took the first digits.
                     self.coach(
-                        pressed.describe(keys) + "; do not press the digits already sent again."
+                        pressed.describe(keys) + "; do not press the digits already sent again.",
+                        automatic=True,
                     )
             if overtaken:
                 return  # the operator took over meanwhile: no more speech from this turn

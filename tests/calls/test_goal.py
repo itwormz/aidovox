@@ -164,7 +164,7 @@ def test_a_price_agreed_with_the_operators_help_is_only_pointed_out():
     said = {"role": "operator", "text": "Yes, book it for 450.", "turn": 1}
     taken = priced(Voice(), accept=False, turns=[said], agreed_price="450")
     coached = priced(Voice(), accept=False, agreed_price="450")
-    coached.coach_notes.append("450 is fine, accept it")
+    coached.coach("450 is fine, accept it")
     for runtime in (taken, coached):
         assert runtime.summary()["outcome"] == "resolved"
         assert runtime.summary()["alerts"] == ["price"]

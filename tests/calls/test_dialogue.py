@@ -128,6 +128,9 @@ def test_the_app_decides_whether_an_agreed_price_was_allowed():
     task.authority.accept_within_limit = True
     assert not price_not_allowed(task, "500") and price_not_allowed(task, "500.01")
     assert price_not_allowed(task, "2 x 300")  # no clear total: better look
+    # A price that matched a forbidden value is hidden before the check.
+    assert price_not_allowed(task, DisclosureGuard(["1200"]).apply("1200"))
+    assert price_not_allowed(task, DisclosureGuard(["1500"]).apply("15000"))
     task.authority.monetary_limit.amount = 0
     assert not price_not_allowed(task, "20")
 

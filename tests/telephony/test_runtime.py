@@ -769,6 +769,12 @@ def test_keypad_presses_count_only_the_digits_that_went_through():
     runtime.push(to_bytes(speech(20) + silence(40)))
     assert runtime.turns[-1]["dtmf"] == "1"
     assert "do not press the digits already sent again" in runtime.coach_notes[-1]
+    # Our own note is not the operator's word for a price nobody allowed.
+    runtime._price_not_allowed = lambda _price: True
+    runtime.outcome, runtime.result = "resolved", {"agreed_price": "900"}
+    assert runtime.summary()["outcome"] == "partially_resolved"
+    runtime.coach("900 is fine")
+    assert runtime.summary()["outcome"] == "resolved"
 
     registry = RuntimeRegistry()
     registry.register("call-1", runtime)
