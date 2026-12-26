@@ -239,6 +239,8 @@ OUTCOMES = {
     "wrong_number",
 }
 # Moments when the person behind the call should step in or answer.
+# Nobody there to agree with.
+NO_AGREEMENT = frozenset({"voicemail", "closed", "ivr_failed", "wrong_number"})
 ALERTS = {
     "code",  # a one-time code, password or PIN is requested
     "holder",  # they want the account holder
@@ -314,6 +316,7 @@ class CallRuntime:
         remember: Callable[[str, str], None] | None = None,
         report: Callable[[], Awaitable[tuple[str, dict[str, object]]]] | None = None,
         judge: Callable[[str], Awaitable[tuple[str, list[dict[str, object]]]]] | None = None,
+        price_not_allowed: Callable[[object], bool] | None = None,
         phrases: Callable[[str], str] | None = None,
         early_transcription: bool = False,
     ):
@@ -408,6 +411,8 @@ class CallRuntime:
         self._report = report
         # Checks the success criteria once the call is over and settles the outcome.
         self._judge = judge
+        # Whether an agreed price breaks the scenario; checked when the call is over.
+        self._price_not_allowed = price_not_allowed
         self.criteria: list[dict[str, object]] = []
         self.judge_failed = False
         self._operator_segmenter = SpeechSegmenter(rate=sample_rate)
@@ -835,7 +840,7 @@ class CallRuntime:
         if (
             self._report is None
             or not (talked or self._unanswered)
-            or (self.outcome and self.result)
+            or (self.outcome and self.result and not self._price_unknown())
         ):
             return
         try:
@@ -861,6 +866,19 @@ class CallRuntime:
         said = any(turn["role"] == "user" and turn["text"] for turn in self.turns)
         return self._judge is not None and said
 
+    def _price_unknown(self) -> bool:
+        """A mistaken "yes" is missing from what the model says as it hangs up; ask once more."""
+        return (
+            self._price_not_allowed is not None
+            and "agreed_price" not in self.result
+            and self.outcome not in NO_AGREEMENT
+        )
+
+    def _agreed_against_rules(self) -> bool:
+        """The call agreed to a price that the scenario does not let the assistant accept."""
+        agreed = self.result.get("agreed_price")
+        return bool(self._price_not_allowed and agreed and self._price_not_allowed(agreed))
+
     def give_up_goal_check(self) -> None:
         """The check took too long and was stopped."""
         self.judge_failed = self._has_goal_check()
@@ -877,6 +895,13 @@ class CallRuntime:
             or RUNTIME_OUTCOMES.get(reason)
             or ("hung_up" if self.turns else "silent")
         )
+        alerts = list(self.alerts)
+        if self._agreed_against_rules():
+            alerts.append("price")
+            # With the operator's words or hints it may be their decision: only point it out.
+            guided = self.coach_notes or any(turn["role"] == "operator" for turn in self.turns)
+            if outcome == "resolved" and not guided:
+                outcome = "partially_resolved"
         ended = self.clock() if self._ended is None else self._ended
         checked: dict[str, object] = {"criteria": self.criteria} if self.criteria else {}
         if self.judge_failed:
@@ -886,7 +911,7 @@ class CallRuntime:
             "outcome": outcome,
             "end_reason": reason,
             "result": dict(self.result),
-            "alerts": list(self.alerts),
+            "alerts": alerts,
             "seconds": int(ended - self._started) if self._started is not None else 0,
             "turns": sum(turn.get("role") == "user" for turn in self.turns),
             "language": self.language,
@@ -1893,7 +1918,10 @@ class AudioSocketServer:
             # One limit for both, so that the call is saved before a stopping app is killed.
             deadline = time.monotonic() + REPORT_SECONDS
             with suppress(TimeoutError, asyncio.CancelledError):
-                await asyncio.wait_for(runtime.complete_report(), REPORT_SECONDS)
+                # Only the price is missing: leave time for the goal check.
+                known = runtime.outcome and runtime.result
+                limit = REPORT_SECONDS / 2 if known else REPORT_SECONDS
+                await asyncio.wait_for(runtime.complete_report(), limit)
             try:
                 left = max(0.0, deadline - time.monotonic())
                 await asyncio.wait_for(runtime.check_goal(), left)

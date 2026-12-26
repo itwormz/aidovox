@@ -265,6 +265,11 @@ Text simulation never dials.
   same order. **Text** shows the same rules as Markdown to copy, download, edit or paste, and
   adds rules from a file. Three rules cannot be turned off. A model may still break a rule, so
   data you never want spoken should not be allowed in the scenario at all.
+- 💶 **Prices.** Set the highest amount under **What may be promised** in the scenario and choose
+  what happens with **A price within this amount**: the assistant passes the offer on to you, or
+  agrees itself. It is told to refuse a price above the amount. If it still agrees and reports
+  the price, the call result shows an alert. This is an instruction to the model, not a payment
+  block, so check the call result.
 - 🗂️ **People and data.** Names, contacts and numbers live in sections you name
   yourself. A scenario may share a whole section or single values. Drag values and
   sections by the handle or move them with the arrow keys.

@@ -167,7 +167,7 @@ window.LiveMonitor = (() => {
     );
     left.append(issues ? issueList(issues, (kind, turn) => reveal(chat, kind, turn)) : node("p", tr("Проблемы этого звонка неизвестны: он был раньше, чем появилась проверка.", "The problems of this call are unknown: it was made before the check existed."), "muted"));
     const list = node("dl", null, "last-facts");
-    for (const [name, value] of call.outcome ? resultFacts({ ...call.outcome, alerts: [] }) : []) list.append(node("dt", name), node("dd", value));
+    for (const [name, value] of call.outcome ? resultFacts({ ...call.outcome, alerts: (call.outcome.alerts || []).filter((code) => code === "price") }) : []) list.append(node("dt", name), node("dd", value));
     if (list.children.length) left.append(list);
     body.append(left, chat);
     card.append(head, body);

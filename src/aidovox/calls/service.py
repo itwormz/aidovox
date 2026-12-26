@@ -15,6 +15,7 @@ from aidovox.tasks.policy import PolicySnapshot
 from aidovox.tasks.schema import TaskDocument
 from aidovox.tasks.store import TaskStore
 
+from .dialogue import price_choice
 from .evidence import EvidenceClaim, EvidenceLog
 from .fakes import FakeDialogue, FakeSTT, FakeTelephony, FakeTTS, TestDecision
 
@@ -371,6 +372,7 @@ class SimulationService:
             if decision.action == "accept_fee" and decision.amount is None:
                 reason = "amount_required"
             if decision.amount is not None:
+                amount = Decimal(0)
                 try:
                     amount = Decimal(decision.amount)
                     limit = Decimal(str(policy.monetary_limit["amount"]))
@@ -382,8 +384,11 @@ class SimulationService:
                     )
                 except (ValueError, InvalidOperation):
                     valid = False
+                task = TaskDocument.model_validate_json(row["task_document"])
                 if not valid:
                     reason = "monetary_limit"
+                elif amount and mode == "allowed" and price_choice(task) == "pass_on":
+                    mode = "requires_approval"
         if mode == "forbidden" or reason:
             self._event(
                 call_id,

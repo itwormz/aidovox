@@ -243,3 +243,11 @@ test("the survey choice is editable even in documents saved before it existed", 
   assert.equal(original.conversation.survey, undefined);
   assert.throws(() => editor.patch(original, "conversation.survey.mode", "ignore"));
 });
+
+test("agreeing to a price is a yes or no choice, also in documents saved before it existed", () => {
+  const original = {authority:{monetary_limit:{amount:"100",currency:"EUR"}}, retention:{mode:"inherit"}};
+  const changed = editor.patch(original, "authority.accept_within_limit", "true");
+  assert.equal(changed.authority.accept_within_limit, true);
+  assert.equal(editor.patch(changed, "authority.accept_within_limit", "false").authority.accept_within_limit, false);
+  assert.throws(() => editor.patch(original, "authority.accept_within_limit", "maybe"));
+});
