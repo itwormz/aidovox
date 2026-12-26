@@ -142,6 +142,8 @@ class Authority(StrictModel):
     requires_approval: list[str]
     forbidden_actions: list[str]
     monetary_limit: Money
+    # The assistant may agree to a price up to the limit; otherwise it passes offers on.
+    accept_within_limit: bool = False
 
 
 class Language(StrictModel):
@@ -472,6 +474,15 @@ class TaskDocument(StrictModel):
         ):
             if decimal_amount(money.amount) is None:
                 _issue(issues, "invalid_money", f"{path}.amount", "Use a non-negative amount")
+
+        authority = self.authority
+        if authority.accept_within_limit and decimal_amount(authority.monetary_limit.amount) == 0:
+            _issue(
+                issues,
+                "accept_without_limit",
+                "authority.monetary_limit.amount",
+                "Set the highest price the assistant may agree to",
+            )
 
         call_cost = decimal_amount(self.safety.max_call_cost.amount)
         task_cost = decimal_amount(self.safety.max_task_total_cost.amount)

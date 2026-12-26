@@ -915,6 +915,10 @@ details[open] > summary .section-digest {
   background: var(--warning-soft);
   color: var(--warning);
 }
+.pill.bad {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
 .pill.info {
   background: var(--accent-soft);
   color: var(--accent);
@@ -2850,9 +2854,18 @@ input, textarea, select { padding: 7px 10px; }
 .assistant-body, .rule-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); }
 .rule-list { gap: var(--s-3); }
 .rule-list > .add-line { justify-self: start; }
-#workspace .rule-expand { justify-self: end; }
 .rule-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
 #workspace .rule-tools input { flex: 1 1 220px; width: auto; min-width: 0; margin: 0; }
+.rule-view { margin-left: auto; }
+#workspace .rule-view button { margin: 0; padding: 5px 13px; }
+#workspace .rules-source { width: 100%; height: 42vh; min-height: 220px; margin: 0; resize: vertical; font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.rules-report { border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.rules-report[hidden] { display: none; }
+.rules-report p { display: flex; align-items: baseline; gap: var(--s-2); margin: 0; padding: var(--s-2) var(--s-3); }
+.rules-report p + p { border-top: 1px solid var(--border); }
+.rules-report .pill { flex: none; }
+#workspace .rules-report button.pill { margin: 0; border: 0; cursor: pointer; text-decoration: underline; }
+.rules-report p > :last-child { min-width: 0; overflow-wrap: anywhere; }
 .rule-group { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .rule-head, .rule-line { display: flex; align-items: center; gap: var(--s-1); padding: var(--s-2) var(--s-3) var(--s-2) var(--s-1); }
 .rule-items { margin: 0 var(--s-3) var(--s-3) 32px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); }
@@ -2883,4 +2896,5 @@ input.switch:checked::before { margin-left: 16px; }
   .rule-items { margin: 0 var(--s-2) var(--s-2) var(--s-4); }
   #workspace .rule-line .rule-hint { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
   .rule-editor { padding-left: var(--s-3); }
+  #workspace .rules-source { height: 34vh; }
 }

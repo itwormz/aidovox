@@ -12,6 +12,7 @@ from array import array
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from datetime import datetime
+from functools import partial
 from zoneinfo import ZoneInfo
 
 from langdetect import DetectorFactory, LangDetectException, detect_langs
@@ -39,7 +40,13 @@ from aidovox.telephony.runtime import (
 )
 from aidovox.voice.service import VoiceService
 
-from .dialogue import DisclosureGuard, TaskDialogue, forbidden_values
+from .dialogue import (
+    DisclosureGuard,
+    TaskDialogue,
+    forbidden_values,
+    price_choice,
+    price_not_allowed,
+)
 from .goal import GOAL_OUTCOMES, goal_outcome, goal_questions, goal_state, judged
 from .prompts import Prompts, load_prompts
 
@@ -154,7 +161,8 @@ def _pick(value: object, known: set[str]) -> str:
 FINAL_REPORT = (
     "The call below is over; nothing you write is spoken. Return one JSON object with "
     'an empty "text", "outcome" and the complete "result" with every scenario field the '
-    "other side answered.\n\n"
+    "other side answered. Report what was really said: if we agreed to a price, a booking or "
+    "anything else, name it with the price and never write that nothing was agreed.\n\n"
 )
 
 
@@ -310,6 +318,9 @@ class VoiceCallRuntime:
             report = self.prompts.report({})
             self.system_prompt = "\n".join(p for p in (self.system_prompt, keypad, report) if p)
         self.objective = dialogue.task.objective if dialogue else None
+        self.price_not_allowed = None
+        if dialogue and price_choice(dialogue.task):
+            self.price_not_allowed = partial(price_not_allowed, dialogue.task)
         self.hold = dialogue.task.conversation.hold if dialogue else None
         self.timezone = ZoneInfo(dialogue.task.schedule.timezone) if dialogue else None
         self.max_seconds = max_seconds
@@ -473,7 +484,10 @@ class VoiceCallRuntime:
             prompt = self._instructions(runtime.language)
             messages = [
                 {"role": "system", "content": prompt},
-                {"role": "user", "content": FINAL_REPORT + lines},
+                {
+                    "role": "user",
+                    "content": FINAL_REPORT + lines,
+                },
             ]
             answer = await self.voice.chat(self.account_id, messages)
             decision = parse_decision(answer) or {}
@@ -548,6 +562,7 @@ class VoiceCallRuntime:
             remember=remember,
             report=report,
             judge=judge if hasattr(self.voice, "decide") else None,
+            price_not_allowed=self.price_not_allowed,
             phrases=phrase,
             early_transcription=True,
             max_hold_seconds=self.hold.max_hold_seconds if self.hold else 0,

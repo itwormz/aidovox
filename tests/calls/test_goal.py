@@ -123,3 +123,91 @@ def test_an_outcome_that_arrives_during_the_check_is_kept():
     voice.decide = late
     runtime.check_goal()
     assert runtime.summary()["outcome"] == "callback_promised"
+
+
+def priced(voice, *, accept, turns=(), **result):
+    """A finished call of a scenario with a limit of 500, where the model reports ``result``."""
+    task = TaskDocument.from_yaml(Path("templates/call-task.yaml"))
+    task.schedule.timezone = "UTC"
+    task.authority.monetary_limit.amount = "500"
+    task.authority.accept_within_limit = accept
+    runtime = VoiceCallRuntime(voice, "a", dialogue=TaskDialogue(task)).factory(None)
+    runtime.turns = [
+        {"role": "user", "text": "Shall I book it?", "turn": 1},
+        {"role": "agent", "text": "Yes, please book it.", "turn": 1},
+        *turns,
+    ]
+    runtime.outcome, runtime.result = "resolved", dict(result)
+    return runtime
+
+
+@pytest.mark.parametrize(
+    ("accept", "price", "outcome", "alerts"),
+    [
+        (False, "450", "partially_resolved", ["price"]),
+        (True, "550 EUR", "partially_resolved", ["price"]),
+        (True, "450", "resolved", []),
+        (False, "none", "resolved", []),
+    ],
+)
+def test_a_price_agreed_against_the_scenario_is_never_a_success(accept, price, outcome, alerts):
+    # Both the model's outcome and the met criteria say "resolved".
+    runtime = priced(Voice(answers=[0.99] * 4), accept=accept, agreed_price=price)
+    runtime.complete_report()
+    runtime.check_goal()
+    summary = runtime.summary()
+    assert (summary["outcome"], summary["alerts"]) == (outcome, alerts)
+    assert runtime.summary()["alerts"] == alerts  # asking twice adds nothing
+
+
+def test_a_price_agreed_with_the_operators_help_is_only_pointed_out():
+    said = {"role": "operator", "text": "Yes, book it for 450.", "turn": 1}
+    taken = priced(Voice(), accept=False, turns=[said], agreed_price="450")
+    coached = priced(Voice(), accept=False, agreed_price="450")
+    coached.coach("450 is fine, accept it")
+    for runtime in (taken, coached):
+        assert runtime.summary()["outcome"] == "resolved"
+        assert runtime.summary()["alerts"] == ["price"]
+
+
+def test_the_final_report_must_admit_what_was_agreed():
+    voice = Voice(outcome="")
+    runtime = priced(voice, accept=False)
+    runtime.outcome, sent, chat = "", [], voice.chat
+
+    def asked(account, messages):
+        sent.append(messages[-1]["content"])
+        return chat(account, messages)
+
+    voice.chat = asked
+    runtime.complete_report()
+    assert "never write that nothing was agreed" in sent[0]
+    assert "We: Yes, please book it." in sent[0]
+
+
+@pytest.mark.parametrize("known", [False, True])
+def test_a_price_missing_from_the_goodbye_is_asked_for_after_the_call(known):
+    voice = Voice(active=False)
+    asked = []
+
+    def chat(_account, _messages):
+        asked.append(1)
+        return json.dumps({"text": "", "outcome": "resolved", "result": {"agreed_price": "550"}})
+
+    voice.chat = chat
+    said = {"agreed_price": "550"} if known else {"next_step": "The client decides"}
+    runtime = priced(voice, accept=False, **said)
+    runtime.complete_report()
+    assert len(asked) == (0 if known else 1)
+    assert runtime.summary()["alerts"] == ["price"]
+    assert runtime.summary()["outcome"] == "partially_resolved"
+
+
+def test_a_voicemail_costs_no_extra_request_for_a_price():
+    voice = Voice(active=False)
+    asked, chat = [], voice.chat
+    voice.chat = lambda *args: asked.append(1) or chat(*args)
+    runtime = priced(voice, accept=False, next_step="Call later")
+    runtime.outcome = "voicemail"
+    runtime.complete_report()
+    assert not asked

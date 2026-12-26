@@ -7,15 +7,22 @@ real call aligned with the same document the dry-run uses.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from decimal import Decimal
 
 from aidovox.identity.vault import IdentityVault, VaultError
 from aidovox.tasks.policy import PolicySnapshot
 from aidovox.tasks.schema import TaskDocument, decimal_amount
 
-from .prompts import DEFAULTS, Prompts
+from .prompts import DEFAULTS, PriceChoice, Prompts
 
 MIN_REDACTABLE = 4
+HIDDEN = "[скрыто]"  # what a forbidden value is replaced with
+# Digits, also in groups of three, with one or two decimals.
+AMOUNT = re.compile(
+    r"([0-9]{1,3}(?:[\s'’.,][0-9]{3})+(?![0-9])|[0-9]+)(?:[.,]([0-9]{1,2})(?![0-9]))?"
+)
 
 
 def forbidden_values(vault: IdentityVault, account_id: str, snapshot: PolicySnapshot) -> list[str]:
@@ -39,7 +46,7 @@ def forbidden_values(vault: IdentityVault, account_id: str, snapshot: PolicySnap
 class DisclosureGuard:
     """Server-side redaction of forbidden values in the agent's spoken reply."""
 
-    def __init__(self, values: list[str], placeholder: str = "[скрыто]") -> None:
+    def __init__(self, values: list[str], placeholder: str = HIDDEN) -> None:
         self.values = sorted(set(values), key=len, reverse=True)
         self.placeholder = placeholder
 
@@ -60,9 +67,40 @@ class DisclosureGuard:
         )
 
 
+def price_choice(task: TaskDocument) -> PriceChoice | None:
+    """What the scenario does with a price within its limit; ``None`` when it sets no limit."""
+    if not decimal_amount(task.authority.monetary_limit.amount):
+        return None
+    return "accept" if task.authority.accept_within_limit else "pass_on"
+
+
+def price_not_allowed(task: TaskDocument, agreed: object) -> bool:
+    """Whether an agreed price is one the scenario does not let the assistant accept."""
+    choice, amounts = price_choice(task), written_amounts(agreed)
+    if choice is None:
+        return False
+    if HIDDEN in str(agreed):  # it matched a forbidden value: nobody can tell, so better look
+        return True
+    if not any(amounts):
+        return False
+    # Several numbers ("2 x 300") have no clear total, so the user should look.
+    limit = decimal_amount(task.authority.monetary_limit.amount)
+    return choice == "pass_on" or len(amounts) > 1 or limit is None or amounts[0] > limit
+
+
+def written_amounts(value: object) -> list[Decimal]:
+    """The numbers in what a model wrote: "550 EUR", "1 200,50", "1,200", "450 + 100"."""
+    amounts = []
+    for whole, rest in AMOUNT.findall("" if isinstance(value, bool) else str(value)):
+        amounts.append(Decimal(f"{re.sub(r'[^0-9]', '', whole)}.{rest or 0}"))
+    return amounts
+
+
 def build_system_prompt(task: TaskDocument, prompts: Prompts = DEFAULTS) -> str:
     identity = task.identity
     limit = task.authority.monetary_limit
+    price = f"{limit.amount} {limit.currency}" if decimal_amount(limit.amount) else None
+    choice = price_choice(task)
     entries = [entry for entry in task.disclosure.fields if entry.mode == "allowed"]
     values = {
         "goal": task.objective.primary,
@@ -88,13 +126,13 @@ def build_system_prompt(task: TaskDocument, prompts: Prompts = DEFAULTS) -> str:
         "approval": ", ".join(task.authority.requires_approval),
         "forbidden": ", ".join(task.authority.forbidden_actions),
         # New drafts start at zero: without a limit no price is "above" it.
-        "limit": f"{limit.amount} {limit.currency}" if decimal_amount(limit.amount) else None,
+        "limit": prompts.price_limit(price, choice) if price else None,
         "redirects": str(task.conversation.off_topic.redirect_attempts),
         "hangup": "; ".join(task.safety.hangup_when),
     }
     ivr = task.conversation.ivr
     keypad = prompts.keypad(ivr.max_navigation_attempts, ivr.preferred_departments)
-    report = prompts.report(task.output.fields, task.conversation.survey.mode)
+    report = prompts.report(task.output.fields, task.conversation.survey.mode, choice)
     parts = (prompts.base, prompts.render(values), keypad, report)
     return "\n".join(part for part in parts if part)
 

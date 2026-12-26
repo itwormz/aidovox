@@ -6,6 +6,34 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.9] - 2026-12-26
+
+### Added
+
+- **Rules as text**: switch **Settings → Assistant → Rules** from the list to one Markdown
+  text to copy, download, edit or paste a whole set, or add rules from a file. The screen shows
+  what will change before you save and names the line with an error.
+- **A price within this amount** in a scenario with an amount: the assistant can agree itself to a
+  price up to it, or pass every offer on to you. Existing scenarios pass offers on.
+- An alert in the call result when a price was agreed above the amount, or at all without that
+  permission. The app compares the price the assistant reports with the scenario. If you did not
+  step in, such a call is not shown as resolved.
+
+### Changed
+
+- With an amount and without that permission the assistant is told to agree to no price, also when
+  the other side makes a last offer or asks for a name. It could say "yes, write it down" above
+  the limit.
+
+### Removed
+
+- **What the model gets** and **Expand all** in **Rules**: the text shows every rule.
+
+### Fixed
+
+- The report written after a call must name what the assistant agreed to. It could say that nothing
+  was booked.
+
 ## [0.0.8] - 2026-12-25
 
 ### Added
@@ -311,7 +339,8 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.8...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.9...dev
+[0.0.9]: https://github.com/itwormz/aidovox/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/itwormz/aidovox/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/itwormz/aidovox/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/itwormz/aidovox/compare/v0.0.5...v0.0.6

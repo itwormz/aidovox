@@ -15,6 +15,8 @@ MAX_RULES_TEXT = 60_000
 STORED = {"stored": True}
 SHIPPED_GROUPS = json.loads(Path(__file__).with_name("rules.json").read_text(encoding="utf-8"))
 SHIPPED_RULES = {rule["id"]: rule for group in SHIPPED_GROUPS for rule in group["rules"]}
+# Replace the price rule in a scenario with a price limit, by what the scenario allows.
+PRICE_RULES = SHIPPED_RULES["price_limit"]["with_limit"]
 REQUIRED = {key for key, rule in SHIPPED_RULES.items() if rule.get("required")}
 # The texts these rules were part of up to 0.0.7; a custom one already has its own version.
 # The rules that protect codes and keyed-in data stay on all the same.
@@ -93,13 +95,17 @@ class Rules(BaseModel):
             raise ValueError("The rules are too long")
         return self
 
-    def render(self) -> str:
+    def render(self, texts: dict[str, str] | None = None) -> str:
+        """The rules as the model reads them; ``texts`` replaces some of them by id."""
+        texts = texts or {}
         lines = []
         for group in self.groups:
             rules = [rule for rule in self.items if rule.group == group.id and rule.on]
             if rules:
                 lines.append(f"{group.title}:")
-                lines += [f"- {r.when}: {r.text}" if r.when else f"- {r.text}" for r in rules]
+                for rule in rules:
+                    text = texts.get(rule.id, rule.text)
+                    lines.append(f"- {rule.when}: {text}" if rule.when else f"- {text}")
         return "\n".join(line for text in lines for line in text.splitlines() if line.strip())
 
 

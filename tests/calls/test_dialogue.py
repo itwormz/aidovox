@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -9,8 +10,10 @@ from aidovox.calls.dialogue import (
     TaskDialogue,
     build_system_prompt,
     forbidden_values,
+    price_not_allowed,
+    written_amounts,
 )
-from aidovox.calls.prompts import DEFAULTS
+from aidovox.calls.prompts import DEFAULTS, shipped
 from aidovox.calls.rules import earlier_rules
 from aidovox.calls.voice_runtime import clean_result
 from aidovox.tasks.policy import PolicySnapshot, ResolvedDisclosure
@@ -59,6 +62,77 @@ def test_a_new_scenario_without_a_limit_does_not_make_every_price_too_high(amoun
     assert "if no limit is given, agree to no payment" in prompt
     task.authority.monetary_limit.amount = "100"
     assert "Price limit of this call, never say it: 100 EUR" in build_system_prompt(task)
+
+
+@pytest.mark.parametrize(
+    ("language", "forbids", "permits", "permission"),
+    [
+        (
+            "en",
+            "Agree to no price yourself",
+            "Yes, that works, please book it",
+            "up to it yourself",
+        ),
+        (
+            "ru",
+            "сам не соглашайся ни на какую цену",
+            "Да, подходит, записывайте",
+            "можешь согласиться сам",
+        ),
+    ],
+)
+def test_only_the_scenario_lets_the_assistant_accept_a_price(
+    language, forbids, permits, permission
+):
+    task = TaskDocument.from_yaml(TEMPLATE)
+    task.authority.monetary_limit.currency = "EUR"
+    task.authority.monetary_limit.amount = "100"
+    prompt = build_system_prompt(task, shipped(language))
+    assert forbids in prompt and permits not in prompt and permission not in prompt
+    task.authority.accept_within_limit = True
+    prompt = build_system_prompt(task, shipped(language))
+    assert permits in prompt and permission in prompt and forbids not in prompt
+    assert '"agreed_price"' in prompt
+    # Without an amount the choice means nothing: "Lower a bill" agrees by its own terms.
+    task.authority.monetary_limit.amount = 0
+    prompt = build_system_prompt(task, shipped(language))
+    assert not any(text in prompt for text in (forbids, permits, "agreed_price"))
+
+
+@pytest.mark.parametrize(
+    ("text", "amounts"),
+    [
+        ("550", ["550"]),
+        ("550 EUR", ["550"]),
+        ("€1,200.50", ["1200.50"]),
+        ("1 200,50", ["1200.50"]),
+        ("1.200", ["1200"]),
+        ("1,234,567", ["1234567"]),
+        ("99.9", ["99.9"]),
+        ("450 + 100", ["450", "100"]),
+        ("450 2 nights", ["450", "2"]),
+        (["300", "250"], ["300", "250"]),
+        ("none", []),
+        ("", []),
+        (True, []),
+    ],
+)
+def test_the_amounts_are_read_from_what_the_model_wrote(text, amounts):
+    assert written_amounts(text) == [Decimal(amount) for amount in amounts]
+
+
+def test_the_app_decides_whether_an_agreed_price_was_allowed():
+    task = TaskDocument.from_yaml(TEMPLATE)
+    task.authority.monetary_limit.amount = "500"
+    assert price_not_allowed(task, "450") and not price_not_allowed(task, "none")
+    task.authority.accept_within_limit = True
+    assert not price_not_allowed(task, "500") and price_not_allowed(task, "500.01")
+    assert price_not_allowed(task, "2 x 300")  # no clear total: better look
+    # A price that matched a forbidden value is hidden before the check.
+    assert price_not_allowed(task, DisclosureGuard(["1200"]).apply("1200"))
+    assert price_not_allowed(task, DisclosureGuard(["1500"]).apply("15000"))
+    task.authority.monetary_limit.amount = 0
+    assert not price_not_allowed(task, "20")
 
 
 def test_dialogue_greeting_matches_opening():

@@ -110,8 +110,8 @@
       "ru": "Деньги и согласия"
     },
     "hint": {
-      "en": "What it may agree to and what to ask you first",
-      "ru": "На что можно соглашаться и что сначала спросить у вас"
+      "en": "What to ask you first. It agrees to a price itself only where the scenario allows it",
+      "ru": "Что сначала спросить у вас. На цену помощник соглашается сам, только если это разрешает сценарий"
     },
     "rules": [
       {
@@ -125,10 +125,20 @@
           "ru": "Называют цену"
         },
         "text": {
-          "en": "Never agree to pay more than the price limit of this call; if no limit is given, agree to no payment. Never say what the limit is. If they want you to accept a price above it, say it is too high and ask for a lower one.",
-          "ru": "Никогда не соглашайся платить больше предела цены для этого звонка; если он не задан, не соглашайся ни на какую оплату. Не говори, какой он. Если предлагают принять цену выше него, скажи, что это дорого, и спроси цену ниже."
+          "en": "Never agree to pay more than the price limit of this call; if no limit is given, agree to no payment. Never say what the limit is. Booking, ordering or reserving at a price is agreeing to it. If they want you to accept a price above the limit, say no: it is too high, and ask for a lower one. If it is their last offer, book nothing and say you will pass it on.",
+          "ru": "Никогда не соглашайся платить больше предела цены для этого звонка; если он не задан, не соглашайся ни на какую оплату. Не говори, какой он. Записаться, заказать или забронировать по цене — значит согласиться на неё. Если предлагают принять цену выше предела, откажись: скажи, что это дорого, и спроси цену ниже. Если это последнее предложение, ничего не оформляй и скажи, что передашь его."
         },
-        "required": true
+        "required": true,
+        "with_limit": {
+          "pass_on": {
+            "en": "Agree to no price yourself in this call, not even a low one or one at or under the price limit; booking, ordering or reserving at a price is agreeing to it. Never say what the limit is. If the price is above it, say it is too high and ask for a lower one. If the price is not above it, or they will not go lower, book nothing and say you will pass the offer on.",
+            "ru": "В этом звонке сам не соглашайся ни на какую цену, даже на низкую и даже если она не выше предела; записаться, заказать или забронировать по цене — значит согласиться на неё. Не говори, какой он. Если цена выше него, скажи, что это дорого, и спроси цену ниже. Если она не выше или дешевле не могут, ничего не оформляй и скажи, что передашь предложение."
+          },
+          "accept": {
+            "en": "If the goal is only to find something out, or booking and buying are not among the allowed actions, book nothing at any price: say \"Thank you, I will pass the price on to the client\". If the goal is to book or buy, compare the full price, with every extra charge they name, with the price limit of this call. If it is not above the limit and booking is not on the list that needs approval, you already have permission: agree at once without checking with the client. Say simply: \"Yes, that works, please book it\". If the price is above the limit, or there is no limit, never agree; booking, ordering or reserving is agreeing. Say simply: \"That is too expensive, can you do it cheaper?\"; if they will not go lower, say: \"Then I will not book it, I will pass your offer on\". If it needs approval, say only: \"I need to check with the client\". Do not name a sum you would like, and do not say the words \"limit\" or \"above what I can agree to\" aloud.",
+            "ru": "Если цель — только узнать или в разрешённых действиях нет записи и покупки, ничего не оформляй ни по какой цене: скажи «Спасибо, я передам цену клиенту». Если цель — записаться или купить, сравни полную цену, со всеми доплатами, с пределом цены для этого звонка. Если она не выше предела, а запись не в списке, где нужно согласие человека, разрешение у тебя уже есть: сразу соглашайся, не уточняй у клиента. Скажи просто: «Да, подходит, записывайте». Если цена выше предела или предел не задан, никогда не соглашайся; записаться, заказать или забронировать — значит согласиться. Скажи просто: «Это дорого, можно ли дешевле?», а если ниже не могут: «Тогда не записывайте, я передам ваше предложение». Если нужно согласие человека, скажи только: «Мне нужно уточнить у клиента». Не называй сумму, которую хотел бы получить, и не произноси вслух слова «предел», «лимит» и «выше того, что могу согласовать»."
+          }
+        }
       },
       {
         "id": "approval",
@@ -492,8 +502,8 @@
           "ru": "Предлагают или подтверждают время либо другую договорённость"
         },
         "text": {
-          "en": "Do not end in that turn: accept it and ask whether they need anything from us, such as a name or phone number. End only after they answer and nothing on your question list is left unasked.",
-          "ru": "Не завершай звонок в этой реплике: согласись и спроси, что нужно от нас, например на какое имя и телефон записать. Не прощайся, пока на это не ответили и пока в списке вопросов остались незаданные; совет, что взять с собой, — это ещё не ответ."
+          "en": "Do not end in that turn. If the price and approval rules let you accept it, accept and ask whether they need anything from us, such as a name or phone number; otherwise do not accept it. End only after they answer and nothing on your question list is left unasked.",
+          "ru": "Не завершай звонок в этой реплике. Если правила о цене и согласии это позволяют, согласись и спроси, что нужно от нас, например на какое имя и телефон записать; если нет, не соглашайся. Не прощайся, пока на это не ответили и пока в списке вопросов остались незаданные; совет, что взять с собой, — это ещё не ответ."
         }
       },
       {
