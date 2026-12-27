@@ -124,12 +124,12 @@ test("speech, dialogue and synthesis are set up in the same card", async () => {
   const { card, sent } = page({ ok: true }, ["chat-small"]);
   const cloud = form(card(fresh("tts")));
   const [address, model, voice, token] = all(cloud.card, "input");
-  assert.deepEqual([address.value, model.value, voice.value], ["https://openrouter.ai/api/v1", "elevenlabs/eleven-flash-v2.5", "george"]);
+  assert.deepEqual([address.value, model.value, voice.value], ["https://openrouter.ai/api/v1", "google/gemini-3.8-flash-lite-tts", "Charon"]);
   token.value = "synthetic-key";
   await cloud.buttons[0].onclick();
   assert.equal(sent[0][1], "/api/voice/profiles/tts");
   const { adapter, source_kind, voice: speaker } = sent[0][2];
-  assert.deepEqual([adapter, source_kind, speaker], ["openai_compatible", "external_endpoint", "george"]);
+  assert.deepEqual([adapter, source_kind, speaker], ["openai_compatible", "external_endpoint", "Charon"]);
   assert.equal(cloud.buttons[1].hidden, true);
 
   // A local server names its only model itself.
@@ -310,7 +310,7 @@ test("a model the app once ran itself does not fill the form", () => {
   const { card } = page();
   const box = card({ component: "tts", state: "failed", active: false, model_id: "old/model", voice: "/srv/demo/reference.wav", base_url: null });
   const [address, model, voice] = all(box, "input");
-  assert.deepEqual([address.value, model.value, voice.value], ["https://openrouter.ai/api/v1", "elevenlabs/eleven-flash-v2.5", "george"]);
+  assert.deepEqual([address.value, model.value, voice.value], ["https://openrouter.ai/api/v1", "google/gemini-3.8-flash-lite-tts", "Charon"]);
   assert.ok(all(box).some((item) => item.textContent === "Failed"));
   assert.equal(all(box).some((item) => /old\/model/.test(item.textContent)), false);
 });
@@ -320,4 +320,59 @@ test("an active synthetic model is not shown as on", () => {
   const box = card({ component: "llm", state: "active", active: true, placeholder: true, model_id: "fake", base_url: null });
   assert.equal(all(box).some((item) => item.textContent === "On"), false);
   assert.equal(form(box).buttons[0].textContent, "Check and turn on");
+});
+
+test("the quick setup is offered until a model is connected", () => {
+  const { start } = page();
+  const none = ["stt", "llm", "tts"].map(fresh);
+  assert.ok(start(none, () => {}));
+  assert.ok(start([...none, { ...speech, component: "decision" }], () => {}));
+  assert.ok(start([{ ...speech, placeholder: true }], () => {}));
+  assert.equal(start([...none, speech], () => {}), null);
+});
+
+test("the offer of the quick setup goes away with the first connected model", async () => {
+  const { start, card } = page();
+  const banner = start([fresh("llm")], () => {});
+  let gone = false;
+  banner.remove = () => { gone = true; };
+  await form(card(fresh("llm"))).buttons[0].onclick();
+  assert.equal(gone, true);
+});
+
+test("a missing voice is chosen for the speech model", () => {
+  const { advice, ADVISED, SPEECH } = page();
+  const fields = Object.fromEntries(Object.entries({ stt: ADVISED.stt.model, llm: ADVISED.llm.model, tts: SPEECH[1].model, voice: "" }).map(([key, value]) => [key, { value }]));
+  advice(fields, catalog);
+  assert.equal(fields.voice.value, "george");
+});
+
+test("the recommended set writes to the fields of the quick setup and adds up the price", () => {
+  const { advice, ADVISED, SPEECH } = page();
+  const fields = Object.fromEntries(Object.entries({ stt: ADVISED.stt.model, llm: ADVISED.llm.model, tts: SPEECH[0].model, voice: "Charon" }).map(([key, value]) => [key, { value }]));
+  const box = advice(fields, catalog);
+  const press = (label) => all(box, "button").find((button) => button.textContent === label).onclick();
+  const shows = (text) => all(box).some((item) => item.textContent === text);
+  assert.ok(shows("~$0.06"));
+  press("Female");
+  assert.equal(fields.voice.value, "Kore");
+  press("Faster");
+  assert.deepEqual([fields.tts.value, fields.voice.value], ["elevenlabs/eleven-flash-v2.5", "sarah"]);
+  assert.ok(shows("~$0.10"));
+  fields.tts.value = "google/gemini-9";
+  fields.tts.oninput();
+  assert.equal(fields.voice.value, "Kore");
+  fields.voice.value = "";
+  fields.voice.oninput();
+  assert.equal(fields.voice.value, "");
+  fields.voice.value = "my-clone";
+  fields.voice.oninput();
+  fields.tts.value = "elevenlabs/eleven-v4";
+  fields.tts.oninput();
+  assert.equal(fields.voice.value, "my-clone");
+  // A model of the user's own has no known price, so there is no total.
+  fields.llm.value = "own/model";
+  fields.llm.oninput();
+  assert.ok(shows("own/model"));
+  assert.equal(shows("Total"), false);
 });
