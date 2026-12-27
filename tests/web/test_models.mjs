@@ -257,6 +257,15 @@ test("a typed voice name is kept, and a listed one is recognized", () => {
   voice.value = "my-clone";
   voice.onchange();
   for (const id of ["", "google/gemini-9"]) { model.value = id; model.oninput(); }
+  assert.equal(voice.value, "my-clone");
+  // The same when the name is typed while the model is an unknown one.
+  all(box, "button").find((button) => button.textContent === "Male").onclick();
+  model.value = "own-speech";
+  model.oninput();
+  voice.value = "my-clone";
+  voice.onchange();
+  model.value = "elevenlabs/eleven-v4";
+  model.oninput();
   assert.deepEqual([voice.value, voice.row.hidden], ["my-clone", false]);
 });
 
@@ -299,9 +308,11 @@ test("a sample needs the saved key of the same service", () => {
   const box = card(speech, catalog), [address] = all(box, "input");
   const listen = all(box, "button").find((button) => button.textContent === "Listen");
   assert.equal(listen.disabled, false);
-  address.value = "https://other.example/v1";
-  address.oninput();
-  assert.equal(listen.disabled, true);
+  for (const [url, off] of [["https://openrouter.ai/other/v1", true], ["https://openrouter.ai/api/v1/", false], ["https://other.example/v1", true]]) {
+    address.value = url;
+    address.oninput();
+    assert.equal(listen.disabled, off, url);
+  }
   const missing = all(card(fresh("tts"), catalog), "button").find((button) => button.textContent === "Listen");
   assert.equal(missing.disabled, true);
 });
@@ -368,6 +379,15 @@ test("the recommended set writes to the fields of the quick setup and adds up th
   fields.voice.value = "my-clone";
   fields.voice.oninput();
   fields.tts.value = "elevenlabs/eleven-v4";
+  fields.tts.oninput();
+  assert.equal(fields.voice.value, "my-clone");
+  fields.voice.value = "sarah";
+  fields.voice.oninput();
+  fields.tts.value = "own-speech";
+  fields.tts.oninput();
+  fields.voice.value = "my-clone";
+  fields.voice.oninput();
+  fields.tts.value = "google/gemini-9";
   fields.tts.oninput();
   assert.equal(fields.voice.value, "my-clone");
   // A model of the user's own has no known price, so there is no total.

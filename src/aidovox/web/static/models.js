@@ -78,6 +78,7 @@ window.Models = (() => {
   };
   const loopback = (address) => /^http:\/\/(localhost|127(\.\d+){3}|\[::1\])(:|\/|$)/i.test(address);
   const origin = (address) => { try { return new URL(address).origin; } catch { return null; } };
+  const plain = (address) => (address || "").trim().replace(/\/+$/, "");
   const place = (services, address, tab) => services.findIndex(([, url, , through]) => url === address && Boolean(through) === Boolean(tab));
 
   function badge(profile) {
@@ -219,7 +220,8 @@ window.Models = (() => {
       voice.value = picker.value;
       offerVoices();
     };
-    voice.onchange = offerVoices; // a listed name may be typed too
+    // A listed name may be typed too; any other is the user's own, so another model keeps it.
+    voice.onchange = () => { known = false; offerVoices(); };
     const tab = el("input"), tabLine = el("label", null, "check-line");
     tab.type = "checkbox";
     tab.checked = Boolean(saved.via_browser);
@@ -238,7 +240,7 @@ window.Models = (() => {
       tabLine.hidden = !window.Bridge.own(address.value.trim());
       const kept = saved.credential_configured && origin(address.value) === origin(saved.base_url) && throughTab() === Boolean(saved.via_browser);
       // A sample uses the saved key, so only for the service it belongs to.
-      listen.disabled = !saved.model_id || origin(address.value) !== origin(saved.base_url) || throughTab() !== Boolean(saved.via_browser);
+      listen.disabled = !saved.model_id || plain(address.value) !== plain(saved.base_url) || throughTab() !== Boolean(saved.via_browser);
       listen.title = listen.disabled ? tr("Сначала проверьте и включите модель этого сервиса", "First check and turn on a model of this service") : tr("Короткая фраза; облачный сервис может взять плату", "One short phrase, which a cloud service may bill");
       token.placeholder = kept ? tr("Ключ сохранён", "Key saved") : loopback(address.value.trim()) ? tr("Обычно не нужен", "Usually not needed") : "";
     };
@@ -409,6 +411,7 @@ window.Models = (() => {
     };
     let spoken = "male", known = false;
     function draw(typing = false) {
+      if (typing) known = false; // a name the user typed, whatever the model is
       box.replaceChildren();
       const value = key => fields[key].value.trim();
       const speech = SPEECH.find(item => item.model === value("tts")), voices = voicesOf(catalog, value("tts"));
