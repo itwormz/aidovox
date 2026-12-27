@@ -6,6 +6,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Update bundled libraries, among them FastAPI 0.168, uvicorn 0.58, websockets 17,
+  cryptography 51 and the MCP SDK 2.4. Backups made with earlier versions open as before.
+- Build the image with uv 0.14.
+
 ## [0.0.9] - 2026-12-26
 
 ### Added
