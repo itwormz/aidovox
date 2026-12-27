@@ -9,6 +9,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Cancelling an unknown call attempt through the API answers 404 `attempt_not_found`, not 500.
+- Cancelling an attempt that has started or ended through the API keeps its call and outcome.
+  The outcome was erased, and a repeat was no longer offered.
+- An attempt that failed before any call no longer uses up the repeat limit.
+- After a crash during a call its attempt is marked failed. An agent asking for the result got
+  `result_not_ready` forever.
 
 ## [0.0.10] - 2026-12-27
 

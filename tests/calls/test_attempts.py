@@ -44,6 +44,47 @@ def test_due_tasks_and_attempt_lifecycle(attempts):
     assert cancelled["state"] == "cancelled"
 
 
+@pytest.mark.parametrize("state", ["dialing", "dispatching", "finished", "failed"])
+def test_cancelling_keeps_an_attempt_that_no_longer_waits(attempts, state):
+    app, client, account = attempts
+    task = client.post("/api/simulation-demo").json()
+    attempt = client.post("/api/attempts", json={"task_id": task["id"]}).json()
+    before = app.state.scheduler.finish_attempt(
+        account, attempt["id"], state=state, call_id="synthetic-call", reason="closed"
+    )
+    response = client.post(f"/api/attempts/{attempt['id']}/cancel")
+    assert response.status_code == 409
+    assert response.json() == {"detail": {"code": "attempt_not_waiting"}}
+    assert app.state.scheduler.get_attempt(account, attempt["id"]) == before
+
+
+@pytest.mark.parametrize("state", ["blocked_busy", "awaiting_external_agent"])
+def test_a_waiting_attempt_is_cancelled_and_a_repeat_changes_nothing(attempts, state):
+    app, client, account = attempts
+    task = client.post("/api/simulation-demo").json()
+    attempt = client.post("/api/attempts", json={"task_id": task["id"]}).json()
+    app.state.scheduler.finish_attempt(account, attempt["id"], state=state)
+    path = f"/api/attempts/{attempt['id']}/cancel"
+    first = client.post(path).json()
+    assert first["state"] == "cancelled"
+    app.state.scheduler.clock = lambda: datetime(2026, 1, 5, 11, 0, tzinfo=UTC)
+    assert client.post(path).json() == first
+
+
+def test_a_cancelled_call_keeps_its_id(attempts):
+    app, client, account = attempts
+    task = client.post("/api/simulation-demo").json()
+    attempt = client.post("/api/attempts", json={"task_id": task["id"]}).json()
+    before = app.state.scheduler.finish_attempt(
+        account,
+        attempt["id"],
+        state="cancelled",
+        call_id="synthetic-call",
+        reason="outbound_cancelled",
+    )
+    assert client.post(f"/api/attempts/{attempt['id']}/cancel").json() == before.model_dump()
+
+
 def test_cancelling_an_unknown_attempt_is_not_found(attempts):
     _, client, _ = attempts
     response = client.post("/api/attempts/synthetic-unknown/cancel")
@@ -104,6 +145,34 @@ def test_dispatch_due_blocked_while_call_active(attempts):
     )
     dispatched = client.post("/api/attempts/dispatch").json()
     assert len(dispatched) == 1 and dispatched[0]["state"] == "blocked_busy"
+
+
+def test_an_attempt_that_never_called_leaves_the_repeat_limit_alone(attempts):
+    app, client, account = attempts
+    task = client.post("/api/simulation-demo").json()
+    attempt = client.post("/api/attempts", json={"task_id": task["id"]}).json()
+    app.state.scheduler.finish_attempt(account, attempt["id"], state="failed", reason="placeholder")
+    preflight = client.post(f"/api/tasks/{task['id']}/preflight").json()
+    assert client.post(f"/api/preflights/{preflight['snapshot']['id']}/confirm").status_code == 200
+    assert client.post("/api/attempts/dispatch").json()[0]["state"] == "dispatching"
+
+
+def test_a_crash_while_dialing_does_not_leave_the_attempt_dialing(attempts):
+    app, client, account = attempts
+    task = client.post("/api/simulation-demo").json()
+    attempt = client.post("/api/attempts", json={"task_id": task["id"]}).json()
+    app.state.scheduler.finish_attempt(
+        account, attempt["id"], state="dialing", call_id="synthetic-call"
+    )
+    with TestClient(create_app(app.state.settings)) as _restarted:
+        pass
+    after = app.state.scheduler.get_attempt(account, attempt["id"])
+    assert (after.state, after.call_id, after.reason) == (
+        "failed",
+        "synthetic-call",
+        "server_restart",
+    )
+    assert app.state.scheduler.retry_advice(account, task["id"]) is None
 
 
 def test_retry_advice_follows_the_outcome_and_the_attempt_budget(attempts):
