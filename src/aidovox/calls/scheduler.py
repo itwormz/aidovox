@@ -285,7 +285,7 @@ class SchedulerService:
             (account_id, attempt_id),
         ).fetchone()
         if row is None:
-            raise ValueError("attempt_not_found")
+            raise CallError("attempt_not_found", 404)
         return self._view(row)
 
     def _insert(

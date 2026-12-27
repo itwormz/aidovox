@@ -44,6 +44,13 @@ def test_due_tasks_and_attempt_lifecycle(attempts):
     assert cancelled["state"] == "cancelled"
 
 
+def test_cancelling_an_unknown_attempt_is_not_found(attempts):
+    _, client, _ = attempts
+    response = client.post("/api/attempts/synthetic-unknown/cancel")
+    assert response.status_code == 404
+    assert response.json() == {"detail": {"code": "attempt_not_found"}}
+
+
 def test_dispatch_due_starts_builtin_llm(attempts):
     _, client, _ = attempts
     task = client.post("/api/simulation-demo").json()

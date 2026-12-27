@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Cancelling an unknown call attempt through the API answers 404 `attempt_not_found`, not 500.
+
 ## [0.0.10] - 2026-12-27
 
 ### Changed
