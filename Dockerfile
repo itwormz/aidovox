@@ -1,4 +1,4 @@
-FROM ghcr.io/astral-sh/uv:0.12.8 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
 # uv and its cache stay in this stage; the image gets only the finished environment.
 FROM python:3.13-slim AS build
