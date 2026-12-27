@@ -83,6 +83,7 @@ window.Models = (() => {
 
   // The voices of a known model by gender; the names of other models are typed.
   const voicesOf = (catalog, model) => Object.entries(catalog).find(([start]) => model.startsWith(start))?.[1];
+  const genderOf = (voices, name) => ["female", "male"].find(gender => voices?.[gender].includes(name));
 
   let playing = null; // the sample that sounds now, of any card
   const silence = () => { playing?.close(); playing = null; };
@@ -109,10 +110,14 @@ window.Models = (() => {
     };
     const nameOf = ([name]) => typeof name === "function" ? name() : name;
     const line = el("span", null, "muted"), open = el("span", null, "model-open");
+    const spokenBy = () => {
+      const gender = saved.voice && genderOf(voicesOf(catalog, saved.model_id), saved.voice);
+      return gender ? `${saved.voice}, ${gender === "female" ? tr("женский", "female") : tr("мужской", "male")}` : saved.voice;
+    };
     const describe = () => {
       const chosen = current();
       line.hidden = !saved.model_id;
-      line.textContent = saved.model_id ? [saved.model_id, saved.voice, chosen[1] ? nameOf(chosen) : saved.base_url].filter(Boolean).join(" · ") : "";
+      line.textContent = saved.model_id ? [saved.model_id, spokenBy(), chosen[1] ? nameOf(chosen) : saved.base_url].filter(Boolean).join(" · ") : "";
       open.textContent = saved.model_id ? t("modelEdit") : tr("Подключить", "Connect");
     };
     describe();
@@ -144,47 +149,67 @@ window.Models = (() => {
     const picker = el("select"), listen = el("button", tr("Прослушать", "Listen"), "btn-compact");
     const speaks = profile.component === "tts";
     listen.type = "button";
+    const genders = el("div", null, "segmented"), self = el("p", null, "muted");
+    const choices = [["female", tr("Женский", "Female")], ["male", tr("Мужской", "Male")]].map(([value, label]) => {
+      const button = el("button", label);
+      button.type = "button";
+      button.onclick = () => {
+        if (genderOf(listed, voice.value) === value) return; // keep the name chosen in it
+        gender = value;
+        voice.value = listed[value][0];
+        offerVoices();
+      };
+      genders.append(button);
+      return [value, button];
+    });
     if (speaks) {
+      genders.setAttribute("role", "group");
+      genders.setAttribute("aria-label", tr("Голос помощника", "Voice of the assistant"));
+      body.append(genders);
       field(tr("Голос", "Voice"), picker);
       field(tr("Имя голоса", "Voice name"), voice);
-      body.append(listen);
+      body.append(listen, self);
     }
-    let listed, gender; // the voices the list shows now and the gender chosen last
-    // The typed name stays the only value: the list writes to it.
+    // The voices of the model, the gender chosen last, and whether the voice is one of a list.
+    let listed, gender, known = false;
+    // The typed name stays the only value: the list and the switch write to it.
     const offerVoices = () => {
       if (!speaks) return;
       const voices = voicesOf(catalog, model.value.trim());
-      if (voices !== listed) {
-        // Another model has other names: keep at least the gender of the voice.
-        // An ID typed by hand passes through unknown ones, so the gender outlives them.
-        gender = Object.entries(listed || {}).find(([, names]) => names.includes(voice.value))?.[0] || gender;
-        if (gender && voices && !Object.values(voices).flat().includes(voice.value)) voice.value = (voices[gender] || voices.female)[0];
-        listed = voices;
-        picker.replaceChildren();
-        const titles = { female: tr("Женские", "Female"), male: tr("Мужские", "Male"), neutral: tr("Нейтральные", "Neutral") };
-        for (const [group, names] of Object.entries(voices || {})) {
-          const part = el("optgroup");
-          part.label = titles[group];
-          for (const name of names) {
-            const option = el("option", name[0].toUpperCase() + name.slice(1));
-            option.value = name;
-            part.append(option);
-          }
-          picker.append(part);
-        }
-        const other = el("option", tr("Другой голос…", "Another voice…"));
-        other.value = "";
-        picker.append(other);
+      const has = () => Object.values(voices || {}).flat().includes(voice.value);
+      // Another model has other names: keep at least the gender of the voice.
+      // An ID typed by hand passes through unknown ones, so the gender outlives them.
+      if (voices && voices !== listed && known && !has()) voice.value = voices[gender || "female"][0];
+      listed = voices;
+      const spoken = genderOf(voices, voice.value);
+      if (spoken) gender = spoken;
+      if (voices) known = has();
+      picker.replaceChildren();
+      for (const name of [...voices?.[gender] || [], ...voices?.neutral || []]) {
+        const neutral = voices.neutral?.includes(name) ? tr(" (нейтральный)", " (neutral)") : "";
+        const option = el("option", name[0].toUpperCase() + name.slice(1) + neutral);
+        option.value = name;
+        picker.append(option);
       }
-      const known = Object.values(voices || {}).flat().includes(voice.value);
-      picker.row.hidden = !voices;
-      picker.value = known ? voice.value : "";
-      voice.row.hidden = known;
+      const other = el("option", tr("Другой голос…", "Another voice…"));
+      other.value = "";
+      picker.append(other);
+      genders.hidden = picker.row.hidden = !voices;
+      picker.value = has() ? voice.value : "";
+      voice.row.hidden = has();
+      for (const [value, button] of choices) {
+        button.className = value === spoken ? "active" : "";
+        button.setAttribute("aria-pressed", String(value === spoken));
+      }
+      self.textContent = spoken === "female" ? tr("О себе помощник скажет «я поняла».", "Speaks of itself as a woman in languages that show it.")
+        : spoken === "male" ? tr("О себе помощник скажет «я понял».", "Speaks of itself as a man in languages that show it.")
+        : tr("Пол голоса не указан: род для себя модель выберет сама.", "The voice has no known gender: the model chooses how to speak of itself.");
     };
     picker.onchange = () => {
       voice.value = picker.value;
-      voice.row.hidden = Boolean(picker.value);
+      offerVoices();
     };
+    voice.onchange = offerVoices; // a listed name may be typed too
     const tab = el("input"), tabLine = el("label", null, "check-line");
     tab.type = "checkbox";
     tab.checked = Boolean(saved.via_browser);

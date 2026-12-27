@@ -38,7 +38,7 @@ const empty = { component: "decision", state: "draft", active: false, model_id: 
 
 function form(card) {
   const [service] = all(card, "select"), [address, model, token] = all(card, "input");
-  return { card, service, address, model, token, buttons: all(card, "button").filter((button) => button.textContent !== "Listen") };
+  return { card, service, address, model, token, buttons: all(card, "button").filter((button) => !["Listen", "Female", "Male"].includes(button.textContent)) };
 }
 
 test("a local model is saved, checked and turned on without a key", async () => {
@@ -202,15 +202,33 @@ const speech = { component: "tts", state: "active", active: true, model_id: "goo
 test("known voices are chosen from a list by gender, others are typed", async () => {
   const { card, sent } = page();
   const box = card(speech, catalog), [, picker] = all(box, "select"), [, , voice] = all(box, "input");
-  assert.deepEqual(all(picker, "optgroup").map((group) => [group.label, group.children[0].value]), [["Female", "Kore"], ["Male", "Charon"]]);
-  assert.deepEqual([picker.value, voice.row.hidden], ["Charon", true]);
-  picker.value = "Kore";
-  picker.onchange();
+  const [female, male] = ["Female", "Male"].map((label) => all(box, "button").find((button) => button.textContent === label));
+  const offered = () => all(picker, "option").map((option) => option.value);
+  assert.deepEqual([picker.value, voice.row.hidden, offered(), male.attributes["aria-pressed"]], ["Charon", true, ["Charon", ""], "true"]);
+  assert.ok(all(box).some((item) => /Charon, male/.test(item.textContent)));
+  female.onclick();
+  assert.deepEqual([picker.value, offered(), female.attributes["aria-pressed"], male.attributes["aria-pressed"]], ["Kore", ["Kore", ""], "true", "false"]);
+  assert.ok(all(box).some((item) => /as a woman/.test(item.textContent)));
   await form(box).buttons.find((button) => button.textContent === "Save").onclick();
   assert.equal(sent[0][2].voice, "Kore");
   picker.value = "";
   picker.onchange();
-  assert.deepEqual([voice.value, voice.row.hidden], ["", false]);
+  assert.deepEqual([voice.value, voice.row.hidden, female.attributes["aria-pressed"]], ["", false, "false"]);
+});
+
+test("a neutral voice has no gender and stays in the list of either", () => {
+  const { card } = page();
+  const box = card({ ...speech, model_id: "elevenlabs/eleven-v4", voice: "river" }, catalog), [, picker] = all(box, "select"), [, model, voice] = all(box, "input");
+  const pressed = () => all(box, "button").filter((button) => button.attributes["aria-pressed"] === "true").length;
+  assert.deepEqual([picker.value, pressed()], ["river", 0]);
+  all(box, "button").find((button) => button.textContent === "Male").onclick();
+  assert.deepEqual(all(picker, "option").map((option) => option.value), ["george", "will", "river", ""]);
+  picker.value = "river";
+  picker.onchange();
+  assert.deepEqual([picker.value, pressed()], ["river", 0]);
+  model.value = "google/gemini-9";
+  model.oninput();
+  assert.equal(voice.value, "Charon");
 });
 
 test("another model keeps the gender of the voice, an unknown one its name", () => {
@@ -222,6 +240,24 @@ test("another model keeps the gender of the voice, an unknown one its name", () 
   model.value = "own-speech";
   model.oninput();
   assert.deepEqual([voice.value, voice.row.hidden, picker.row.hidden], ["george", false, true]);
+});
+
+test("a typed voice name is kept, and a listed one is recognized", () => {
+  const { card } = page();
+  const box = card({ ...speech, model_id: "elevenlabs/eleven-v4", voice: "will" }, catalog), [, picker] = all(box, "select"), [, model, voice] = all(box, "input");
+  all(box, "button").find((button) => button.textContent === "Male").onclick();
+  assert.equal(voice.value, "will");
+  picker.value = "";
+  picker.onchange();
+  voice.value = "sarah";
+  voice.onchange();
+  assert.deepEqual([picker.value, voice.row.hidden], ["sarah", true]);
+  picker.value = "";
+  picker.onchange();
+  voice.value = "my-clone";
+  voice.onchange();
+  for (const id of ["", "google/gemini-9"]) { model.value = id; model.oninput(); }
+  assert.deepEqual([voice.value, voice.row.hidden], ["my-clone", false]);
 });
 
 test("a model ID typed by hand keeps the gender too", () => {
