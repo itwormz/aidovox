@@ -156,6 +156,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         await start_runtime()
         simulations.abort_active("server_restart")
+        app.state.scheduler.close_interrupted()
 
         async def watchdog() -> None:
             ticks = 0
