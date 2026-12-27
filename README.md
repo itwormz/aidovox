@@ -170,8 +170,8 @@ The backup is applied at startup; the data from before the restore stays in
 After you create the administrator, **Settings → Quick setup** opens.
 You can skip any step and come back later.
 
-1. 🧠 Enter one OpenRouter key for model requests. Check the three IDs and the
-   voice, then confirm three potentially billable tests. After successful
+1. 🧠 Enter one OpenRouter key for model requests. Choose cheaper or faster speech
+   and a female or male voice, then confirm three potentially billable tests. After successful
    replies, the app replaces and activates all three profiles. The built-in
    voice needs no speech sample.
 2. ☎️ Enter a Telnyx key and choose an active Telnyx number or a verified
@@ -195,10 +195,14 @@ You can configure each profile separately in **Settings → Models**.
 | --- | --- | --- |
 | STT · Inworld STT 1.5 | `inworld/inworld-stt-1.5` | Leave empty |
 | LLM · Claude Haiku 5.5 | `anthropic/claude-haiku-5.5` | Leave empty |
-| TTS · Eleven Flash v2.5 | `elevenlabs/eleven-flash-v2.5` | `george` |
+| TTS · Gemini 3.8 Flash-Lite, cheaper | `google/gemini-3.8-flash-lite-tts` | `Charon` or `Kore` |
+| TTS · Eleven Flash v2.5, faster | `elevenlabs/eleven-flash-v2.5` | `george` or `sarah` |
 
 To configure a model by hand, open its card, choose the service **OpenRouter**, enter the
 model ID and the key and press **Check and turn on**. OpenRouter may bill the check.
+
+For Gemini and ElevenLabs choose a female or male voice; **Listen** plays a short phrase. The
+assistant speaks of itself in the same gender.
 
 **Settings → Balances** shows what is left on Telnyx, ElevenLabs and
 OpenRouter. An ordinary OpenRouter key reports only its spending, so either enter your

@@ -165,7 +165,7 @@ class SchedulerService:
         retry = task.revision.document.conversation.retry
         prior = self.db.connection.execute(
             "SELECT COUNT(*) FROM call_attempts WHERE account_id = ? AND task_id = ? "
-            "AND state IN ('finished', 'failed')",
+            "AND state IN ('finished', 'failed') AND call_id IS NOT NULL",
             (account_id, attempt.task_id),
         ).fetchone()[0]
         if prior > 0 and (
@@ -269,8 +269,30 @@ class SchedulerService:
             )
         return self.get_attempt(account_id, attempt_id)
 
+    def close_interrupted(self) -> None:
+        """At startup no phone call is running: fail attempts a crash left dialing."""
+        now = self.clock().astimezone(UTC).isoformat(timespec="seconds")
+        with self.db.transaction() as connection:
+            connection.execute(
+                "UPDATE call_attempts SET state = 'failed', reason = 'server_restart', "
+                "updated_at = ? WHERE state = 'dialing'",
+                (now,),
+            )
+
     def cancel_attempt(self, account_id: str, attempt_id: str) -> AttemptView:
-        return self.finish_attempt(account_id, attempt_id, state="cancelled", reason="cancelled")
+        """Cancel an attempt that still waits; one with a call or an outcome keeps its record."""
+        now = self.clock().astimezone(UTC).isoformat(timespec="seconds")
+        with self.db.transaction() as connection:
+            connection.execute(
+                "UPDATE call_attempts SET state = 'cancelled', reason = 'cancelled', "
+                "updated_at = ? WHERE account_id = ? AND id = ? "
+                "AND state IN ('due', 'blocked_busy', 'awaiting_external_agent')",
+                (now, account_id, attempt_id),
+            )
+        attempt = self.get_attempt(account_id, attempt_id)
+        if attempt.state != "cancelled":
+            raise CallError("attempt_not_waiting")
+        return attempt
 
     def list_attempts(self, account_id: str) -> list[AttemptView]:
         rows = self.db.connection.execute(
@@ -285,7 +307,7 @@ class SchedulerService:
             (account_id, attempt_id),
         ).fetchone()
         if row is None:
-            raise ValueError("attempt_not_found")
+            raise CallError("attempt_not_found", 404)
         return self._view(row)
 
     def _insert(

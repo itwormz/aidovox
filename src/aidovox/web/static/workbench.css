@@ -333,6 +333,12 @@ nav [data-route][aria-current="page"] { border-color: var(--accent); background:
 .model-summary .kv > span:last-child { display: block; overflow-wrap: anywhere; }
 .model-open { display: inline-block; margin-top: var(--space-2); color: var(--accent); font-size: .85rem; }
 .model-body { cursor: auto; }
+.model-body > .segmented { margin-block: var(--space-3) var(--space-1); }
+.quick-start { grid-column: 1 / -1; }
+.model-advice-row { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); align-items: center; padding: .55rem 0; border-top: 1px solid var(--border); }
+.model-advice-row > .segmented { justify-self: start; }
+.model-advice-row small { display: block; }
+@media (max-width: 560px) { .model-advice-row { grid-template-columns: minmax(0, 1fr) auto; } .model-advice-row > :first-child { grid-column: 1 / -1; } }
 .btn-compact { padding: .28rem .6rem; font-size: .8rem; }
 button.recording { background: var(--danger); border-color: var(--danger); color: #fff; }
 .voice-meter { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-2); color: var(--danger); font-size: .82rem; }

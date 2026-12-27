@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ..voice.voices import Gender
 from .rules import (
     PRICE_RULES,
     STORED,
@@ -112,6 +113,19 @@ AGREED_PRICE = {
     "какую цену не соглашались, не добавляй его.",
 }
 PriceChoice = Literal["pass_on", "accept"]
+
+
+# In Russian, Ukrainian and Spanish the speaker's gender shows in the words.
+OWN_GENDER = {
+    "en": {
+        "female": "Your voice is female: use feminine forms when you speak about yourself.",
+        "male": "Your voice is male: use masculine forms when you speak about yourself.",
+    },
+    "ru": {
+        "female": "У тебя женский голос: говори о себе в женском роде («я поняла», «я записала»).",
+        "male": "У тебя мужской голос: говори о себе в мужском роде («я понял», «я записал»).",
+    },
+}
 
 
 class Prompts(BaseModel):
@@ -224,9 +238,12 @@ class Prompts(BaseModel):
     def after_pause(self) -> str:
         return AFTER_PAUSE[self.text_language or "en"]
 
-    def compose(self, system: str, language: str) -> str:
-        language_rule = self.language.replace("{language}", self.named(language))
-        return "\n".join([system, self.turn, self.hold, language_rule])
+    def compose(self, system: str, language: str, gender: Gender | None = None) -> str:
+        parts = [system, self.turn, self.hold]
+        if gender is not None and language != "English":
+            parts.append(OWN_GENDER[self.text_language or "en"][gender])
+        parts.append(self.language.replace("{language}", self.named(language)))
+        return "\n".join(parts)
 
 
 def shipped(language: str | None = None) -> Prompts:

@@ -6,6 +6,33 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.11] - 2026-12-27
+
+### Added
+
+- **Settings → Models → Speech synthesis** has a **Female / Male** switch for the Gemini and
+  ElevenLabs voices and a **Listen** button that plays a short phrase. A cloud service may bill
+  it. Other names can still be typed.
+- With a listed male or female voice the assistant speaks of itself in the matching gender in
+  languages that have one, such as Russian and Spanish.
+- **Quick setup** recommends the models with a rough price of a five-minute call, and lets you
+  choose cheaper or faster speech and a female or male voice. **Settings → Models** leads there
+  while no model is connected.
+
+### Changed
+
+- New installations get `google/gemini-3.8-flash-lite-tts` for speech: about half the price of
+  Eleven Flash, and the first word comes about 0.2 s later. Connected models stay as they are.
+
+### Fixed
+
+- Cancelling an unknown call attempt through the API answers 404 `attempt_not_found`, not 500.
+- Cancelling an attempt that has started or ended through the API keeps its call and outcome.
+  The outcome was erased, and a repeat was no longer offered.
+- An attempt that failed before any call no longer uses up the repeat limit.
+- After a crash during a call its attempt is marked failed. An agent asking for the result got
+  `result_not_ready` forever.
+
 ## [0.0.10] - 2026-12-27
 
 ### Changed
@@ -347,7 +374,8 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.10...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.11...dev
+[0.0.11]: https://github.com/itwormz/aidovox/compare/v0.0.10...v0.0.11
 [0.0.10]: https://github.com/itwormz/aidovox/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/itwormz/aidovox/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/itwormz/aidovox/compare/v0.0.7...v0.0.8

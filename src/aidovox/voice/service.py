@@ -36,6 +36,7 @@ from .contracts import (
     VoiceError,
     describe_failure,
 )
+from .voices import Gender, voice_gender
 
 logger = logging.getLogger(__name__)
 
@@ -432,6 +433,21 @@ class VoiceService:
             async for piece in pieces:
                 yield piece
 
+    def gender(self, account_id: str) -> Gender | None:
+        """The gender of the voice that speaks in calls, if it is a listed one."""
+        row = self._row(account_id, "tts")
+        return voice_gender(row["model_id"], row["voice"]) if row else None
+
+    async def sample(self, account_id: str, model_id: str, voice: str, text: str) -> bytes:
+        """``text`` in another voice of the saved speech service, as 24 kHz PCM."""
+        row = self._row(account_id, "tts")
+        if row is None:
+            raise VoiceError("tts_not_active")
+        adapter = self._adapter(account_id, "tts", row, model_id=model_id, voice=voice)
+        if not hasattr(adapter, "synthesize"):
+            raise VoiceError("tts_not_active")
+        return await self._ask("tts_failed", lambda: adapter.synthesize(text, "pcm"))
+
     def cloud_accounts(self, account_id: str) -> list[tuple[str, str, str]]:
         """Component, host and key of every saved profile that uses a cloud provider."""
         accounts = []
@@ -443,8 +459,8 @@ class VoiceService:
                 accounts.append((component, host, token))
         return accounts
 
-    def _adapter(self, account_id: str, component: Component, row) -> Any:
-        view = self._view(account_id, component, row)
+    def _adapter(self, account_id: str, component: Component, row, **other: str) -> Any:
+        view = self._view(account_id, component, row).model_copy(update=other)
         transport = self.bridge.transport(account_id) if view.via_browser else None
         return build_adapter(component, view, self._read_token(row["credential_ref"]), transport)
 

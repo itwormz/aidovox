@@ -994,7 +994,7 @@ test("models screen keeps the API token write-only and never prefills it", async
     {component:'tts',source_kind:null,adapter:null,model_id:null,base_url:null,timeout_seconds:null,headers:{},credential_configured:false,credential_hint:null,state:'missing',active:false,tested_at:null}
   ]`);
   await ui.execute("loadModels()");
-  const card = ui.element("models-components").children[1];
+  const card = ui.element("models-components").children.find(node => node.className?.includes("model-card"));
   const nodes = card.querySelectorAll("*");
   const token = nodes.find(node => node.type === "password");
   assert.ok(token);
@@ -1008,7 +1008,7 @@ test("saving a model profile submits a typed token and clears it locally", async
   const ui = workbench();
   ui.execute(`let bodies=[]; api=async(path,body)=>{ if(body) bodies.push({path,body}); if(path.endsWith('/test')) return {health:{ok:true}}; return [{component:'stt',source_kind:'local_worker',adapter:'fake_stt',model_id:'synthetic',base_url:null,timeout_seconds:30,headers:{},credential_configured:false,credential_hint:null,state:'saved_untested',active:false,tested_at:null}]; };`);
   await ui.execute("loadModels()");
-  const card = ui.element("models-components").children[1];
+  const card = ui.element("models-components").children.find(node => node.className?.includes("model-card"));
   const nodes = card.querySelectorAll("*");
   const token = nodes.find(node => node.type === "password");
   token.value = "synthetic-voice-secret-token";
