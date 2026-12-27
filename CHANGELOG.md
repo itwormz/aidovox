@@ -6,6 +6,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Settings → Models → Speech synthesis** has a **Female / Male** switch for the Gemini and
+  ElevenLabs voices and a **Listen** button that plays a short phrase. A cloud service may bill
+  it. Other names can still be typed.
+- With a listed male or female voice the assistant speaks of itself in the matching gender in
+  languages that have one, such as Russian and Spanish.
+
 ### Fixed
 
 - Cancelling an unknown call attempt through the API answers 404 `attempt_not_found`, not 500.

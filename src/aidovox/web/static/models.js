@@ -81,7 +81,14 @@ window.Models = (() => {
   // Synthetic models and those the app once ran itself have nothing to fill the form with.
   const usable = profile => profile.placeholder || !profile.base_url ? {} : profile;
 
-  function card(profile) {
+  // The voices of a known model by gender; the names of other models are typed.
+  const voicesOf = (catalog, model) => Object.entries(catalog).find(([start]) => model.startsWith(start))?.[1];
+  const genderOf = (voices, name) => ["female", "male"].find(gender => voices?.[gender].includes(name));
+
+  let playing = null; // the sample that sounds now, of any card
+  const silence = () => { playing?.close(); playing = null; };
+
+  function card(profile, catalog = {}) {
     const kind = KINDS[profile.component], optional = profile.component === "decision";
     const [first] = kind.services;
     let saved = usable(profile);
@@ -103,10 +110,14 @@ window.Models = (() => {
     };
     const nameOf = ([name]) => typeof name === "function" ? name() : name;
     const line = el("span", null, "muted"), open = el("span", null, "model-open");
+    const spokenBy = () => {
+      const gender = saved.voice && genderOf(voicesOf(catalog, saved.model_id), saved.voice);
+      return gender ? `${saved.voice}, ${gender === "female" ? tr("женский", "female") : tr("мужской", "male")}` : saved.voice;
+    };
     const describe = () => {
       const chosen = current();
       line.hidden = !saved.model_id;
-      line.textContent = saved.model_id ? [saved.model_id, saved.voice, chosen[1] ? nameOf(chosen) : saved.base_url].filter(Boolean).join(" · ") : "";
+      line.textContent = saved.model_id ? [saved.model_id, spokenBy(), chosen[1] ? nameOf(chosen) : saved.base_url].filter(Boolean).join(" · ") : "";
       open.textContent = saved.model_id ? t("modelEdit") : tr("Подключить", "Connect");
     };
     describe();
@@ -117,6 +128,7 @@ window.Models = (() => {
       const row = el("label");
       row.append(el("span", label), control);
       body.append(row);
+      control.row = row;
       return control;
     };
     const service = el("select");
@@ -134,7 +146,70 @@ window.Models = (() => {
     model.setAttribute("list", offered.id);
     body.append(offered);
     const voice = el("input");
-    if (profile.component === "tts") field(tr("Голос", "Voice"), voice);
+    const picker = el("select"), listen = el("button", tr("Прослушать", "Listen"), "btn-compact");
+    const speaks = profile.component === "tts";
+    listen.type = "button";
+    const genders = el("div", null, "segmented"), self = el("p", null, "muted");
+    const choices = [["female", tr("Женский", "Female")], ["male", tr("Мужской", "Male")]].map(([value, label]) => {
+      const button = el("button", label);
+      button.type = "button";
+      button.onclick = () => {
+        if (genderOf(listed, voice.value) === value) return; // keep the name chosen in it
+        gender = value;
+        voice.value = listed[value][0];
+        offerVoices();
+      };
+      genders.append(button);
+      return [value, button];
+    });
+    if (speaks) {
+      genders.setAttribute("role", "group");
+      genders.setAttribute("aria-label", tr("Голос помощника", "Voice of the assistant"));
+      body.append(genders);
+      field(tr("Голос", "Voice"), picker);
+      field(tr("Имя голоса", "Voice name"), voice);
+      body.append(listen, self);
+    }
+    // The voices of the model, the gender chosen last, and whether the voice is one of a list.
+    let listed, gender, known = false;
+    // The typed name stays the only value: the list and the switch write to it.
+    const offerVoices = () => {
+      if (!speaks) return;
+      const voices = voicesOf(catalog, model.value.trim());
+      const has = () => Object.values(voices || {}).flat().includes(voice.value);
+      // Another model has other names: keep at least the gender of the voice.
+      // An ID typed by hand passes through unknown ones, so the gender outlives them.
+      if (voices && voices !== listed && known && !has()) voice.value = voices[gender || "female"][0];
+      listed = voices;
+      const spoken = genderOf(voices, voice.value);
+      if (spoken) gender = spoken;
+      if (voices) known = has();
+      picker.replaceChildren();
+      for (const name of [...voices?.[gender] || [], ...voices?.neutral || []]) {
+        const neutral = voices.neutral?.includes(name) ? tr(" (нейтральный)", " (neutral)") : "";
+        const option = el("option", name[0].toUpperCase() + name.slice(1) + neutral);
+        option.value = name;
+        picker.append(option);
+      }
+      const other = el("option", tr("Другой голос…", "Another voice…"));
+      other.value = "";
+      picker.append(other);
+      genders.hidden = picker.row.hidden = !voices;
+      picker.value = has() ? voice.value : "";
+      voice.row.hidden = has();
+      for (const [value, button] of choices) {
+        button.className = value === spoken ? "active" : "";
+        button.setAttribute("aria-pressed", String(value === spoken));
+      }
+      self.textContent = spoken === "female" ? tr("О себе помощник скажет «я поняла».", "Speaks of itself as a woman in languages that show it.")
+        : spoken === "male" ? tr("О себе помощник скажет «я понял».", "Speaks of itself as a man in languages that show it.")
+        : tr("Пол голоса не указан: род для себя модель выберет сама.", "The voice has no known gender: the model chooses how to speak of itself.");
+    };
+    picker.onchange = () => {
+      voice.value = picker.value;
+      offerVoices();
+    };
+    voice.onchange = offerVoices; // a listed name may be typed too
     const tab = el("input"), tabLine = el("label", null, "check-line");
     tab.type = "checkbox";
     tab.checked = Boolean(saved.via_browser);
@@ -152,6 +227,9 @@ window.Models = (() => {
     const adapt = () => {
       tabLine.hidden = !window.Bridge.own(address.value.trim());
       const kept = saved.credential_configured && origin(address.value) === origin(saved.base_url) && throughTab() === Boolean(saved.via_browser);
+      // A sample uses the saved key, so only for the service it belongs to.
+      listen.disabled = !saved.model_id || origin(address.value) !== origin(saved.base_url) || throughTab() !== Boolean(saved.via_browser);
+      listen.title = listen.disabled ? tr("Сначала проверьте и включите модель этого сервиса", "First check and turn on a model of this service") : tr("Короткая фраза; облачный сервис может взять плату", "One short phrase, which a cloud service may bill");
       token.placeholder = kept ? tr("Ключ сохранён", "Key saved") : loopback(address.value.trim()) ? tr("Обычно не нужен", "Usually not needed") : "";
     };
     // Asks a server on this computer what it has, so nobody types model names by hand.
@@ -178,12 +256,15 @@ window.Models = (() => {
       const [, url, name, through, speaker] = kind.services[Number(service.value)];
       address.value = url; model.value = name; tab.checked = Boolean(through); voice.value = speaker || "";
       adapt();
+      offerVoices();
       suggest();
     };
+    model.oninput = offerVoices;
     address.oninput = adapt;
     address.onchange = suggest;
     tab.onchange = () => { adapt(); suggest(); };
     adapt();
+    offerVoices();
     body.append(el("p", optional
       ? tr(
           "Подойдёт любая decision-модель с API /v1/systemone, в том числе локальная. Внешний сервис получает цель и текст разговора.",
@@ -195,9 +276,28 @@ window.Models = (() => {
         ), "muted"));
 
     // Only this card is redrawn: the others may hold a key that is being typed.
-    const redraw = next => box.replaceWith(card(next));
+    const redraw = next => box.replaceWith(card(next, catalog));
     const result = el("p");
     result.setAttribute("role", "status");
+    listen.onclick = () => run(async () => {
+      if (!voice.value.trim()) { voice.focus(); return; }
+      silence();
+      const context = playing = new AudioContext(); // allowed only right after the click
+      try {
+        const { audio_base64 } = await api("/api/voice/voices/sample", { model_id: model.value.trim(), voice: voice.value.trim(), language });
+        const sound = await context.decodeAudioData(Uint8Array.from(atob(audio_base64), char => char.charCodeAt(0)).buffer);
+        if (playing !== context) return;
+        if (!box.clientWidth) { silence(); return; } // the user left the screen meanwhile
+        const player = context.createBufferSource();
+        player.buffer = sound;
+        player.connect(context.destination);
+        player.onended = () => { if (playing === context) silence(); };
+        player.start();
+      } catch (error) {
+        if (playing === context) silence();
+        throw error;
+      }
+    }, listen).then(adapt); // the address may have changed while the button was busy
     // Saving and turning off never overlap, or a late save would turn the model on again.
     const alone = (button, other, action) => run(async () => {
       other.disabled = true;

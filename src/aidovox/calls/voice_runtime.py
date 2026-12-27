@@ -39,6 +39,7 @@ from aidovox.telephony.runtime import (
     pcm16_to_wav,
 )
 from aidovox.voice.service import VoiceService
+from aidovox.voice.voices import Gender
 
 from .dialogue import (
     DisclosureGuard,
@@ -304,6 +305,7 @@ class VoiceCallRuntime:
         self._runtime: CallRuntime | None = None
         self.voice = voice.for_calls(self._note_repeat) if hasattr(voice, "for_calls") else voice
         self.account_id = account_id
+        self.gender: Gender | None = voice.gender(account_id) if hasattr(voice, "gender") else None
         if dialogue is not None:
             greeting = dialogue.greeting
             system_prompt = dialogue.system_prompt
@@ -333,7 +335,7 @@ class VoiceCallRuntime:
             self._runtime.note_issue("retry")
 
     def _instructions(self, language: str) -> str:
-        prompt = self.prompts.compose(self.system_prompt, language)
+        prompt = self.prompts.compose(self.system_prompt, language, self.gender)
         return f"{prompt}\n{self.prompts.today(datetime.now(self.timezone))}"
 
     def factory(self, _session: MediaSession, **call) -> CallRuntime:

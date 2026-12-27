@@ -1922,11 +1922,11 @@ $("telephony-add").onclick = () => { integrationAdd = "choose"; openIntegration 
 
 
 async function loadModels() {
-  const profiles = await api("/api/voice/profiles");
+  const [profiles, voices] = await Promise.all([api("/api/voice/profiles"), api("/api/voice/voices")]);
   const parent = $("models-components"); parent.replaceChildren();
   if (window.Bridge) parent.append(window.Bridge.card());
   for (const profile of profiles)
-    parent.append(window.Models.card(profile));
+    parent.append(window.Models.card(profile, voices));
   show("models-panel");
 }
 
