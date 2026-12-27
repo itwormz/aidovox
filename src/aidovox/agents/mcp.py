@@ -13,7 +13,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from mcp import types
+from mcp import MCPError, types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
@@ -191,11 +191,11 @@ def build_server(request):
 
     async def read_resource(context, params):
         if str(params.uri) != "aidovox://call-task":
-            raise ValueError("unknown_resource")
+            raise MCPError(types.INVALID_PARAMS, "unknown_resource")
         try:
             result = await request("get_call_task_schema", {})
         except Exception:
-            raise ValueError("core_request_failed") from None
+            raise MCPError(types.INTERNAL_ERROR, "core_request_failed") from None
         return types.ReadResourceResult(
             contents=[
                 types.TextResourceContents(
