@@ -2577,8 +2577,9 @@ body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }
   display: grid;
   grid-template-columns: 32px minmax(0, 1.2fr) minmax(0, 1fr) 170px 64px;
   gap: 0 var(--s-3);
+  /* The first row keeps its height when the form opens under it. */
+  grid-template-rows: minmax(52px, auto);
   align-items: center;
-  min-height: 68px;
   margin: 0;
   padding: var(--s-2) 0;
 }
@@ -2592,13 +2593,12 @@ body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }
 .balance-actions { display: flex; justify-content: flex-end; }
 #workspace .balance :is(.balance-note, .balance-settings) { grid-column: 2 / -1; }
 .balance-note { color: var(--warning); }
-.balance-settings { display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-5); padding: var(--s-3) 0; }
-.balance-settings > section { flex: 1 1 220px; display: flex; flex-wrap: wrap; justify-content: flex-end; align-content: flex-start; gap: 0 var(--s-2); margin: 0; }
-.balance-settings > section > :is(label, p) { flex: 1 0 100%; }
-.balance-settings > p:empty { display: none; }
-#workspace .balance-settings label { margin: 0 0 var(--s-2); }
+.balance-settings { padding: var(--s-3) 0; }
+#workspace .balance-settings > .section-fields { margin: 0; padding: 0; }
+.balance-settings .field-error:empty { display: none; }
+#workspace .balance-settings .actions > span { flex: 1; min-width: 0; }
 @media (max-width: 720px) {
-  #workspace .balance-list > .balance { grid-template-columns: 32px minmax(0, 1fr) minmax(0, 118px) auto; row-gap: 2px; min-height: 96px; }
+  #workspace .balance-list > .balance { grid-template-columns: 32px minmax(0, 1fr) minmax(0, 118px) auto; grid-template-rows: auto minmax(40px, auto); row-gap: 2px; }
   .save-bar > span, #workspace #editor > .actions > #draft-status { display: none; }
   .save-bar { justify-content: flex-end; }
   #workspace .data-picker > label { grid-template-columns: minmax(0, 1fr) minmax(0, 150px); }
@@ -2608,6 +2608,8 @@ body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }
   .balance-sum { grid-column: 3; grid-row: 1 / 3; text-align: right; }
   .balance-actions { grid-column: 4; grid-row: 1 / 3; flex-direction: column; }
   #workspace .balance :is(.balance-note, .balance-settings) { grid-column: 1 / -1; }
+  /* The status has its own line, kept when empty, so the buttons do not move. */
+  #workspace .balance-settings .actions > span { flex: 1 0 100%; min-height: 1.5em; }
 }
 
 /* AI agents (MCP). */

@@ -6,6 +6,18 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Settings → Balances** has one **Save** and one **Discard** button for each account. Changes
+  are saved together or not at all.
+
+### Fixed
+
+- Saving a balance setting keeps the form open and what is typed for other accounts, and the
+  buttons stay in place when the form opens.
+- A refresh of the balances that ends after a save no longer brings the old settings back.
+- A management key is called wrong only when OpenRouter refuses it, not when it limits requests.
+
 ## [0.0.11] - 2026-12-27
 
 ### Added
