@@ -204,7 +204,11 @@ def build_calls_router() -> APIRouter:
         lang = LANGUAGE_NAMES.get(code) or transcript_language(dialogue.greeting) or "English"
         return {
             "opening": dialogue.greeting,
-            "prompt": dialogue.prompts.compose(dialogue.system_prompt, lang),
+            "prompt": dialogue.prompts.compose(
+                dialogue.system_prompt,
+                lang,
+                request.app.state.voice.gender(principal.account_id),
+            ),
         }
 
     @router.get("/history")

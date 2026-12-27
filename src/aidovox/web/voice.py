@@ -7,6 +7,9 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth import AuthService, Principal, get_auth_service, get_web_administrator
+from ..calls.prompts import DEFAULTS
+from ..calls.voice_runtime import samples_from_pcm
+from ..telephony.runtime import DEFAULT_TTS_RATE, pcm16_to_wav
 from ..voice.adapters import OpenAICompatibleAdapter
 from ..voice.contracts import (
     Component,
@@ -15,6 +18,14 @@ from ..voice.contracts import (
     LoopbackRequest,
     StatusContext,
 )
+from ..voice.voices import CATALOG
+
+
+class VoiceSample(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, str_min_length=1)
+    model_id: str = Field(max_length=128)
+    voice: str = Field(max_length=64)
+    language: Literal["ru", "en", "es", "uk"] = "en"
 
 
 class OpenRouterSetup(BaseModel):
@@ -91,6 +102,29 @@ def build_voice_router() -> APIRouter:
         context: StatusContext = "synthetic_test",
     ) -> dict:
         return request.app.state.voice.status(principal.account_id, context).model_dump()
+
+    @router.get("/voices")
+    async def voices(
+        _: Annotated[Principal, Depends(get_web_administrator)],
+    ) -> dict[str, dict[str, list[str]]]:
+        return CATALOG
+
+    @router.post("/voices/sample")
+    async def sample(
+        body: VoiceSample,
+        request: Request,
+        principal: Annotated[Principal, Depends(get_web_administrator)],
+        auth: Annotated[AuthService, Depends(get_auth_service)],
+        csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> dict[str, str]:
+        """A short greeting in the chosen voice; a cloud service may bill it."""
+        auth.require_csrf(principal, csrf_token)
+        ensure_idle(request.app.state)
+        pcm = await request.app.state.voice.sample(
+            principal.account_id, body.model_id, body.voice, DEFAULTS.greeting(body.language)
+        )
+        wav = pcm16_to_wav(samples_from_pcm(pcm), DEFAULT_TTS_RATE)
+        return {"audio_base64": base64.b64encode(wav).decode()}
 
     @router.get("/profiles")
     async def profiles(

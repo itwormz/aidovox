@@ -200,6 +200,10 @@ You can configure each profile separately in **Settings → Models**.
 To configure a model by hand, open its card, choose the service **OpenRouter**, enter the
 model ID and the key and press **Check and turn on**. OpenRouter may bill the check.
 
+Gemini and ElevenLabs voices are listed by gender, and **Listen** plays a short phrase. The
+assistant speaks of itself in the same gender. `google/gemini-3.8-flash-lite-tts` with the voice
+`Charon` or `Kore` costs less than Eleven Flash and starts to speak a little later.
+
 **Settings → Balances** shows what is left on Telnyx, ElevenLabs and
 OpenRouter. An ordinary OpenRouter key reports only its spending, so either enter your
 balance to count down from or add an optional management key.

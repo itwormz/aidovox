@@ -7,7 +7,7 @@ const source = readFileSync(new URL("../../src/aidovox/web/static/models.js", im
 
 function element(tag) {
   return {
-    tag, isConnected: true, hidden: false, children: [], attributes: {}, textContent: "", className: "", value: "",
+    tag, isConnected: true, clientWidth: 1, hidden: false, children: [], attributes: {}, textContent: "", className: "", value: "",
     append(...items) { this.children.push(...items); },
     replaceChildren(...items) { this.children = items; },
     prepend(...items) { this.children.unshift(...items); },
@@ -17,7 +17,7 @@ function element(tag) {
 }
 const all = (root, tag) => [root, ...root.children.flatMap((item) => all(item, null))].filter((item) => !tag || item.tag === tag);
 
-function page(health = { ok: true }, names = []) {
+function page(health = { ok: true }, names = [], extra = {}) {
   const sent = [];
   const context = vm.createContext({
     document: { createElement: element }, language: "en", URL, window: { Bridge: { own: (address) => address.startsWith("http://127.0.0.1"), models: async () => names, help: () => "", offline: () => "" } }, t: (key) => key,
@@ -29,6 +29,7 @@ function page(health = { ok: true }, names = []) {
       const last = sent.findLast(([verb]) => verb === "PUT")?.[2] || {};
       return { ...last, component, active, state: active ? "active" : "saved_untested", credential_configured: Boolean(last.token) };
     },
+    ...extra,
   });
   vm.runInContext(source, context);
   return { ...context.window.Models, sent };
@@ -37,7 +38,7 @@ const empty = { component: "decision", state: "draft", active: false, model_id: 
 
 function form(card) {
   const [service] = all(card, "select"), [address, model, token] = all(card, "input");
-  return { card, service, address, model, token, buttons: all(card, "button") };
+  return { card, service, address, model, token, buttons: all(card, "button").filter((button) => button.textContent !== "Listen") };
 }
 
 test("a local model is saved, checked and turned on without a key", async () => {
@@ -190,6 +191,83 @@ test("another server gets the default time to answer", async () => {
   service.onchange();
   await buttons[0].onclick();
   assert.equal(sent[0][2].timeout_seconds, 60);
+});
+
+const catalog = {
+  "elevenlabs/": { female: ["sarah"], male: ["george", "will"], neutral: ["river"] },
+  "google/gemini-": { female: ["Kore"], male: ["Charon"] },
+};
+const speech = { component: "tts", state: "active", active: true, model_id: "google/gemini-3.8-flash-lite-tts", voice: "Charon", base_url: "https://openrouter.ai/api/v1", credential_configured: true };
+
+test("known voices are chosen from a list by gender, others are typed", async () => {
+  const { card, sent } = page();
+  const box = card(speech, catalog), [, picker] = all(box, "select"), [, , voice] = all(box, "input");
+  assert.deepEqual(all(picker, "optgroup").map((group) => [group.label, group.children[0].value]), [["Female", "Kore"], ["Male", "Charon"]]);
+  assert.deepEqual([picker.value, voice.row.hidden], ["Charon", true]);
+  picker.value = "Kore";
+  picker.onchange();
+  await form(box).buttons.find((button) => button.textContent === "Save").onclick();
+  assert.equal(sent[0][2].voice, "Kore");
+  picker.value = "";
+  picker.onchange();
+  assert.deepEqual([voice.value, voice.row.hidden], ["", false]);
+});
+
+test("another model keeps the gender of the voice, an unknown one its name", () => {
+  const { card } = page();
+  const box = card(speech, catalog), [, picker] = all(box, "select"), [, model, voice] = all(box, "input");
+  model.value = "elevenlabs/eleven-v4";
+  model.oninput();
+  assert.deepEqual([voice.value, picker.value], ["george", "george"]);
+  model.value = "own-speech";
+  model.oninput();
+  assert.deepEqual([voice.value, voice.row.hidden, picker.row.hidden], ["george", false, true]);
+});
+
+test("a model ID typed by hand keeps the gender too", () => {
+  const { card } = page();
+  const box = card(speech, catalog), [, , voice] = all(box, "input"), [, model] = all(box, "input");
+  model.value = "elevenlabs/eleven-v4";
+  model.oninput();
+  const id = "google/gemini-3.8-flash-lite-tts";
+  for (let end = 0; end <= id.length; end++) { model.value = id.slice(0, end); model.oninput(); }
+  assert.equal(voice.value, "Charon");
+});
+
+test("samples never overlap, and one that comes late stays silent", async () => {
+  const sounds = [], replies = [];
+  class AudioContext {
+    constructor() { this.log = []; sounds.push(this.log); }
+    close() { this.log.push("close"); }
+    async decodeAudioData() { return {}; }
+    createBufferSource() { return { connect() {}, start: () => this.log.push("start") }; }
+  }
+  const { card } = page(undefined, undefined, { AudioContext, atob, Uint8Array, api: () => new Promise((done) => { replies.push(() => done({ audio_base64: "" })); }) });
+  const box = card(speech, catalog), [address] = all(box, "input");
+  const listen = all(box, "button").find((button) => button.textContent === "Listen");
+  const first = listen.onclick();
+  replies[0]();
+  await first;
+  const second = listen.onclick();
+  assert.deepEqual(sounds, [["start", "close"], []]);
+  box.clientWidth = 0;
+  address.value = "https://other.example/v1";
+  replies[1]();
+  await second;
+  assert.deepEqual(sounds[1], ["close"]);
+  assert.equal(listen.disabled, true);
+});
+
+test("a sample needs the saved key of the same service", () => {
+  const { card } = page();
+  const box = card(speech, catalog), [address] = all(box, "input");
+  const listen = all(box, "button").find((button) => button.textContent === "Listen");
+  assert.equal(listen.disabled, false);
+  address.value = "https://other.example/v1";
+  address.oninput();
+  assert.equal(listen.disabled, true);
+  const missing = all(card(fresh("tts"), catalog), "button").find((button) => button.textContent === "Listen");
+  assert.equal(missing.disabled, true);
 });
 
 test("a model the app once ran itself does not fill the form", () => {

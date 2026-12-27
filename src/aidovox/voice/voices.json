@@ -1,0 +1,11 @@
+{
+  "elevenlabs/": {
+    "female": ["alice", "bella", "jessica", "laura", "lily", "matilda", "sarah"],
+    "male": ["adam", "bill", "brian", "callum", "charlie", "chris", "daniel", "eric", "george", "harry", "liam", "roger", "will"],
+    "neutral": ["river"]
+  },
+  "google/gemini-": {
+    "female": ["Achernar", "Aoede", "Autonoe", "Callirrhoe", "Despina", "Erinome", "Gacrux", "Kore", "Laomedeia", "Leda", "Pulcherrima", "Sulafat", "Vindemiatrix", "Zephyr"],
+    "male": ["Achird", "Algenib", "Algieba", "Alnilam", "Charon", "Enceladus", "Fenrir", "Iapetus", "Orus", "Puck", "Rasalgethi", "Sadachbia", "Sadaltager", "Schedar", "Umbriel", "Zubenelgenubi"]
+  }
+}
