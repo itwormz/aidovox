@@ -4,7 +4,7 @@ import asyncio
 import json
 
 import pytest
-from mcp import Client, MCPError
+from mcp import Client, MCPError, types
 
 
 def agent_key(client, scopes):
@@ -168,13 +168,13 @@ def test_resource_errors_name_their_code_and_nothing_private():
 
     async def run():
         async with Client(build_server(request)) as client:
-            for uri, message in (
-                ("aidovox://call-task", "core_request_failed"),
-                ("aidovox://synthetic-unknown", "unknown_resource"),
+            for uri, code, message in (
+                ("aidovox://call-task", types.INTERNAL_ERROR, "core_request_failed"),
+                ("aidovox://synthetic-unknown", types.INVALID_PARAMS, "unknown_resource"),
             ):
                 with pytest.raises(MCPError) as raised:
                     await client.read_resource(uri)
-                assert raised.value.message == message
+                assert (raised.value.code, raised.value.message) == (code, message)
                 assert "canary" not in str(raised.value)
 
     asyncio.run(run())
