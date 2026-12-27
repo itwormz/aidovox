@@ -6,6 +6,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.10] - 2026-12-27
+
+### Changed
+
+- Update bundled libraries, among them FastAPI 0.168, uvicorn 0.58, websockets 17,
+  cryptography 51 and the MCP SDK 2.4. Backups made with earlier versions open as before.
+- Build the image with uv 0.14.
+
 ## [0.0.9] - 2026-12-26
 
 ### Added
@@ -339,7 +347,8 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.9...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.10...dev
+[0.0.10]: https://github.com/itwormz/aidovox/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/itwormz/aidovox/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/itwormz/aidovox/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/itwormz/aidovox/compare/v0.0.6...v0.0.7
