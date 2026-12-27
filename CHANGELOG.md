@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.11] - 2026-12-27
+
 ### Added
 
 - **Settings → Models → Speech synthesis** has a **Female / Male** switch for the Gemini and
@@ -372,7 +374,8 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.10...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.11...dev
+[0.0.11]: https://github.com/itwormz/aidovox/compare/v0.0.10...v0.0.11
 [0.0.10]: https://github.com/itwormz/aidovox/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/itwormz/aidovox/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/itwormz/aidovox/compare/v0.0.7...v0.0.8
