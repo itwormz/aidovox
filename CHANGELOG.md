@@ -13,6 +13,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
   it. Other names can still be typed.
 - With a listed male or female voice the assistant speaks of itself in the matching gender in
   languages that have one, such as Russian and Spanish.
+- **Quick setup** recommends the models with a rough price of a five-minute call, and lets you
+  choose cheaper or faster speech and a female or male voice. **Settings → Models** leads there
+  while no model is connected.
+
+### Changed
+
+- New installations get `google/gemini-3.8-flash-lite-tts` for speech: about half the price of
+  Eleven Flash, and the first word comes about 0.2 s later. Connected models stay as they are.
 
 ### Fixed
 

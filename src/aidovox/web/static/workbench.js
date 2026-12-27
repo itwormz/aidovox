@@ -1924,6 +1924,8 @@ $("telephony-add").onclick = () => { integrationAdd = "choose"; openIntegration 
 async function loadModels() {
   const [profiles, voices] = await Promise.all([api("/api/voice/profiles"), api("/api/voice/voices")]);
   const parent = $("models-components"); parent.replaceChildren();
+  const start = window.Models.start(profiles, () => window.Workspace.wizard());
+  if (start) parent.append(start);
   if (window.Bridge) parent.append(window.Bridge.card());
   for (const profile of profiles)
     parent.append(window.Models.card(profile, voices));

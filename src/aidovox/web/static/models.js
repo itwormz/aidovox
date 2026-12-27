@@ -11,20 +11,30 @@ window.Models = (() => {
   const router = (model, voice) => ["OpenRouter", "https://openrouter.ai/api/v1", model, false, voice];
   const other = [() => tr("Другой сервер", "Another server"), "", ""];
   const speech = [() => tr("Сервер на этом компьютере, через вкладку", "A server on this computer, through the tab"), "http://127.0.0.1:8000/v1", "", true];
+  // What we recommend, with the rough price in dollars of a five-minute call, measured in
+  // December 2026; Flash-Lite at its price from January 2027.
+  const ADVISED = {
+    stt: { model: "inworld/inworld-stt-1.5", name: "Inworld STT 1.5", price: 0.01 },
+    llm: { model: "anthropic/claude-haiku-5.5", name: "Claude Haiku 5.5", price: 0.01 },
+  };
+  const SPEECH = [
+    { model: "google/gemini-3.8-flash-lite-tts", name: "Gemini 3.8 Flash-Lite", price: 0.04, wait: 0.5, voices: { female: "Kore", male: "Charon" }, label: () => tr("Дешевле", "Cheaper") },
+    { model: "elevenlabs/eleven-flash-v2.5", name: "Eleven Flash v2.5", price: 0.08, wait: 0.3, voices: { female: "sarah", male: "george" }, label: () => tr("Быстрее", "Faster") },
+  ];
   // Name, address, model, through the tab, voice. Any other server with the same API works too.
   const KINDS = {
     stt: {
       icon: ["mic", "accent"],
       title: () => tr("Распознавание речи", "Speech recognition"),
       about: () => tr("Превращает слова собеседника в текст.", "Turns what the other side says into text."),
-      services: [router("inworld/inworld-stt-1.5"), speech, other],
+      services: [router(ADVISED.stt.model), speech, other],
     },
     llm: {
       icon: ["cpu", "violet"],
       title: () => tr("Диалог", "Dialogue"),
       about: () => tr("Решает, что ответить.", "Decides what to answer."),
       services: [
-        router("anthropic/claude-haiku-5.5"),
+        router(ADVISED.llm.model),
         [() => tr("Ollama на этом компьютере, через вкладку", "Ollama on this computer, through the tab"), "http://127.0.0.1:11434/v1", "", true],
         [() => tr("LM Studio на этом компьютере, через вкладку", "LM Studio on this computer, through the tab"), "http://127.0.0.1:1234/v1", "", true],
         other,
@@ -34,7 +44,7 @@ window.Models = (() => {
       icon: ["message", "teal"],
       title: () => tr("Синтез речи", "Speech synthesis"),
       about: () => tr("Озвучивает ответы.", "Speaks the answers."),
-      services: [router("elevenlabs/eleven-flash-v2.5", "george"), speech, other],
+      services: [router(SPEECH[0].model, SPEECH[0].voices.male), speech, other],
     },
     decision: {
       icon: ["list-checks", "warn"],
@@ -276,7 +286,10 @@ window.Models = (() => {
         ), "muted"));
 
     // Only this card is redrawn: the others may hold a key that is being typed.
-    const redraw = next => box.replaceWith(card(next, catalog));
+    const redraw = next => {
+      box.replaceWith(card(next, catalog));
+      if (!optional && connected(next)) banner?.remove();
+    };
     const result = el("p");
     result.setAttribute("role", "status");
     listen.onclick = () => run(async () => {
@@ -354,6 +367,84 @@ window.Models = (() => {
     return box;
   }
 
+  const connected = profile => Boolean(profile.active && usable(profile).model_id);
+
+  let banner = null;
+  // Shown while no model is connected: leads to the setup with one key.
+  function start(profiles, open) {
+    if (profiles.some(profile => profile.component !== "decision" && connected(profile))) return null;
+    const box = banner = el("div", null, "card quick-start");
+    const go = el("button", tr("Быстрая настройка", "Quick setup"), "primary");
+    go.type = "button";
+    go.onclick = () => run(open, go);
+    box.append(
+      el("h3", tr("Модели ещё не подключены", "No models are connected yet")),
+      el("p", tr("Один ключ OpenRouter включит рекомендуемые модели. Свои и локальные подключаются в карточках ниже.", "One OpenRouter key turns on the recommended models. Connect your own and local ones in the cards below."), "muted"),
+      go,
+    );
+    return box;
+  }
+
+  // The recommended set over the inputs of the quick setup, which stay the only values.
+  function advice(fields, catalog = {}) {
+    const box = el("div", null, "model-advice");
+    const line = (title, ...cells) => {
+      const item = el("div", null, "model-advice-row");
+      item.append(el("strong", title), ...cells);
+      box.append(item);
+    };
+    const money = price => "~$" + price.toFixed(2).replace(".", tr(",", "."));
+    const choice = (label, items) => {
+      const group = el("div", null, "segmented");
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", label);
+      for (const [text, active, choose] of items) {
+        const button = el("button", text, active ? "active" : "");
+        button.type = "button";
+        button.setAttribute("aria-pressed", String(active));
+        button.onclick = () => { if (!active) { choose(); draw(); } };
+        group.append(button);
+      }
+      return group;
+    };
+    let spoken = "male", known = false;
+    function draw(typing = false) {
+      box.replaceChildren();
+      const value = key => fields[key].value.trim();
+      const speech = SPEECH.find(item => item.model === value("tts")), voices = voicesOf(catalog, value("tts"));
+      const listed = name => Object.values(voices).flat().includes(name);
+      // The voice of another model does not fit this one; a name the user typed is kept.
+      if (voices && !typing && !listed(value("voice")) && (known || !value("voice"))) fields.voice.value = speech?.voices[spoken] || voices[spoken][0];
+      const found = { stt: ADVISED.stt.model === value("stt") && ADVISED.stt, llm: ADVISED.llm.model === value("llm") && ADVISED.llm, tts: speech };
+      const price = key => el("span", found[key] ? money(found[key].price) : "", "muted");
+      const gender = genderOf(voices, value("voice"));
+      spoken = gender || spoken;
+      if (voices) known = listed(value("voice"));
+      line(KINDS.stt.title(), el("span", found.stt?.name || value("stt")), price("stt"));
+      line(KINDS.llm.title(), el("span", found.llm?.name || value("llm")), price("llm"));
+      const engine = el("div");
+      engine.append(
+        choice(KINDS.tts.title(), SPEECH.map(item => [item.label(), item === speech, () => {
+          fields.tts.value = item.model;
+          fields.voice.value = item.voices[spoken];
+        }])),
+        el("small", speech ? speech.name + tr(", первое слово через ~", ", first word in ~") + String(speech.wait).replace(".", tr(",", ".")) + tr(" с", " s") : value("tts"), "muted"),
+      );
+      line(KINDS.tts.title(), engine, price("tts"));
+      const speaker = el("span", value("voice"), "muted");
+      line(tr("Голос", "Voice"), voices
+        ? choice(tr("Голос помощника", "Voice of the assistant"), [["female", tr("Женский", "Female")], ["male", tr("Мужской", "Male")]].map(([key, text]) => [text, key === gender, () => {
+            fields.voice.value = speech?.voices[key] || voices[key][0];
+          }]))
+        : el("span"), speaker);
+      if (Object.values(found).every(Boolean))
+        line(tr("Итого", "Total"), el("span", tr("за разговор на 5 минут, без телефонной связи; цены OpenRouter могут измениться", "for a five-minute call without telephony; OpenRouter prices may change"), "muted"), el("strong", money(found.stt.price + found.llm.price + found.tts.price)));
+    }
+    for (const field of Object.values(fields)) field.oninput = () => draw(field === fields.voice);
+    draw();
+    return box;
+  }
+
   // The success criteria of a call with what the model found, or nothing to show.
   function checks(summary) {
     if (summary?.goal_check === "failed")
@@ -372,5 +463,5 @@ window.Models = (() => {
     return [el("h3", tr("Признаки успеха", "Success criteria")), list];
   }
 
-  return { card, checks };
+  return { ADVISED, SPEECH, advice, card, checks, start };
 })();

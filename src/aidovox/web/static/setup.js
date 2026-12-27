@@ -44,7 +44,8 @@ function createSetup({ tr, node, button, row, info, panel, options, langs, home,
       }
     };
     if (step === 0) {
-      const profiles = await api("/api/voice/profiles");
+      const [profiles, voices] = await Promise.all([api("/api/voice/profiles"), api("/api/voice/voices")]);
+      const { ADVISED, SPEECH, advice } = window.Models;
       const current = Object.fromEntries(profiles.map((p) => [p.component, p]));
       const exists = profiles.some((p) => p.component !== "decision" && p.state !== "missing");
       card.append(
@@ -66,15 +67,14 @@ function createSetup({ tr, node, button, row, info, panel, options, langs, home,
             "notice",
           ),
         );
-      const token = input(card, "router", "OpenRouter API key", "", "password");
-      const grid = node("div", null, "setup-grid");
-      card.append(grid);
+      const grid = node("div", null, "setup-grid"), more = node("details");
+      more.append(node("summary", tr("Другие модели OpenRouter", "Other OpenRouter models")), grid);
       const fields = {};
       for (const [key, title, model] of [
-        ["stt", tr("Распознавание · STT", "Transcription · STT"), "inworld/inworld-stt-1.5"],
-        ["llm", tr("Ответы · LLM", "Responses · LLM"), "anthropic/claude-haiku-5.5"],
-        ["tts", tr("Синтез · TTS", "Speech · TTS"), "elevenlabs/eleven-flash-v2.5"],
-        ["voice", tr("Голос", "Voice"), "george"],
+        ["stt", tr("Распознавание · STT", "Transcription · STT"), ADVISED.stt.model],
+        ["llm", tr("Ответы · LLM", "Responses · LLM"), ADVISED.llm.model],
+        ["tts", tr("Синтез · TTS", "Speech · TTS"), SPEECH[0].model],
+        ["voice", tr("Голос", "Voice"), ""],
       ]) {
         const source = current[key === "voice" ? "tts" : key];
         const value =
@@ -83,12 +83,14 @@ function createSetup({ tr, node, button, row, info, panel, options, langs, home,
         fields[key] = input(grid, key, title, value || model);
         fields[key].maxLength = key === "voice" ? 64 : 128;
       }
-      card.append(info("https://openrouter.ai/api/v1 · openai_compatible · 60 " + tr("с", "s")));
+      card.append(advice(fields, voices), more);
+      const token = input(card, "router", tr("Ключ OpenRouter", "OpenRouter API key"), "", "password");
       const check = button(
         tr("Проверить и активировать", "Check and activate"),
         async () => {
           for (const f of [token, ...Object.values(fields)])
             if (!f.value.trim()) {
+              if (f !== token) more.open = true;
               f.focus();
               return;
             }
