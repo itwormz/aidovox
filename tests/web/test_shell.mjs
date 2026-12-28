@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const read = (name) => readFileSync(new URL("../../src/aidovox/web/static/" + name, import.meta.url), "utf8");
@@ -37,4 +37,42 @@ test("the main button is the last one of its row, also for the keyboard", () => 
   const rows = [...page.matchAll(/<div class="actions">([\s\S]*?)<\/div>/g)].map((m) => [...m[1].matchAll(/<button[^>]*>/g)].map(([tag]) => tag.includes('class="primary"')));
   assert.ok(rows.length > 4);
   for (const row of rows) assert.ok(!row.join().includes("true,false"), row.join());
+});
+
+const styles = [...page.matchAll(/href="\/assets\/([\w-]+\.css)"/g)].map((m) => m[1]);
+const bare = (name) => read(name).replace(/\/\*[\s\S]*?\*\//g, "");
+
+test("tokens get their values in one file, once, and every used one exists", () => {
+  assert.equal(styles[0], "tokens.css");
+  const names = [...bare("tokens.css").matchAll(/^\s*(--[\w-]+):/gm)].map((m) => m[1]);
+  assert.deepEqual(names.filter((name, index) => names.indexOf(name) !== index), []);
+  for (const file of styles.slice(1)) {
+    const css = bare(file);
+    const local = [...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]);
+    assert.deepEqual(local.filter((name) => names.includes(name)), [], file);
+    assert.deepEqual(css.match(/#[\da-f]{3,8}\b(?=[^{}]*[;}])|\b(?:rgb|hsl)a?\(/gi) ?? [], [], file);
+    assert.deepEqual(css.match(/(?:color|background|border|fill|stroke)[\w-]*\s*:[^;{}]*\b(?:white|black|red|green|blue|gr[ae]y)\b/gi) ?? [], [], file);
+    for (const [, name] of css.matchAll(/var\((--[\w-]+)\)/g))
+      assert.ok(names.includes(name) || local.includes(name) || scripts.includes(name), `${file} ${name}`);
+  }
+});
+
+test("the font files are part of the app", () => {
+  const files = [...read("tokens.css").matchAll(/url\("([^"]+)"\)/g)].map((m) => m[1]);
+  assert.equal(files.length, 4);
+  for (const file of files) assert.equal(readFileSync(new URL("../../src/aidovox/web/static/" + file, import.meta.url)).toString("latin1", 0, 4), "wOF2");
+});
+
+const rules = () => styles.flatMap((file) => [...bare(file).matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => [selector.trim(), body]));
+
+test("the logo and the focus ring are light on the dark menu", () => {
+  const logo = rules().filter(([selector, body]) => /#rail[^,]*\.wordmark/.test(selector) && /(^|[\s;])color:/.test(body));
+  assert.ok(logo.length);
+  for (const [selector, body] of logo) assert.match(body, /color: var\(--side-strong\)/, selector);
+  assert.ok(rules().some(([selector, body]) => selector === "#rail :focus-visible" && body.includes("outline-color: var(--side-strong)")));
+});
+
+test("scripts do not read a token as text: a canvas cannot draw a light-dark() pair", () => {
+  for (const file of readdirSync(new URL("../../src/aidovox/web/static/", import.meta.url)).filter((name) => name.endsWith(".js")))
+    assert.doesNotMatch(read(file), /getPropertyValue\(/, file);
 });

@@ -937,7 +937,12 @@ def test_workbench_assets_and_validation_errors_do_not_echo_secrets(instance):
     app, client, account, task, snapshot = instance
     assert client.get("/").status_code == 200
     assert client.get("/assets/workbench.js").status_code == 200
-    assert client.get("/assets/task-editor.js").status_code == 200
+    assert client.get("/assets/task-editor.js").headers["cache-control"] == "no-store"
+    font = client.get("/assets/fonts/golos-text-latin.woff2")
+    assert font.status_code == 200
+    assert font.headers["cache-control"].startswith("public")
+    missing = client.get("/assets/fonts/missing.woff2")
+    assert missing.headers["cache-control"] == "no-store"
     response = client.post("/auth/login", json={"username": "synthetic", "password": "SECRET"})
     assert response.status_code == 422
     assert "SECRET" not in response.text

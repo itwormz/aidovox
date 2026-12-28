@@ -6,13 +6,22 @@
 
 ## Токены
 
+Все значения заданы один раз в `src/aidovox/web/static/tokens.css`; в других файлах стилей токены не
+переопределяем и цвета числом не пишем. Цвет — пара `light-dark(светлая, тёмная)`, тему выбирает
+`color-scheme`. Шрифт Golos Text лежит в `static/fonts` вместе с лицензией OFL, из сети ничего не
+загружается. На canvas цвет токена берём через `canvas.style.color`: `light-dark()` он не понимает.
+
 | Группа | Значения |
 | --- | --- |
 | Отступы | `--s-1` 4 · `--s-2` 6 · `--s-3` 10 · `--s-4` 14 · `--s-5` 16 · `--s-6` 24 px |
 | Текст | `--text-xs` 12 · `--text-sm` 13 · body 14 · `--text-lg` 16 · `--text-xl` 22 px |
 | Радиусы | `--radius` 12 (карточки) · `--radius-sm` 8 (поля, кнопки) · 999 (pill, chip) |
 | Ширина | `--content` 1040 px — одна колонка для всех экранов |
-| Цвета | `--bg`, `--side` (боковое меню), `--surface`, `--surface-2`, `--text`, `--muted`, `--border`, `--border-strong`, `--accent`, `--success`, `--warning`, `--danger`, `--violet`, `--teal` и их `*-soft` |
+| Шрифт | `--font-body` Golos Text · `--font-mono` системный |
+| Меню | `--side`, `--side-text`, `--side-strong` (открытый пункт), `--side-active` (его фон) |
+| Разговор | `--brand` (реплики помощника, шапка идущего звонка), `--brand-text`, `--brand-muted`, `--brand-warning` |
+| Графики | `--chart-stt`, `--chart-llm`, `--chart-tts` |
+| Цвета | `--bg`, `--surface`, `--surface-2`, `--text`, `--muted`, `--border`, `--border-strong`, `--accent`, `--success`, `--warning`, `--danger`, `--violet`, `--teal` и их `*-soft` |
 
 Других значений отступов и размеров шрифта в новом коде не используем. Экраны компактные: свободное
 место отделяет одну группу от другой, а не заполняет страницу. На сенсорных экранах кнопки и поля
