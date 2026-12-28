@@ -38,3 +38,31 @@ test("the main button is the last one of its row, also for the keyboard", () => 
   assert.ok(rows.length > 4);
   for (const row of rows) assert.ok(!row.join().includes("true,false"), row.join());
 });
+
+const styles = [...page.matchAll(/href="\/assets\/([\w-]+\.css)"/g)].map((m) => m[1]);
+const bare = (name) => read(name).replace(/\/\*[\s\S]*?\*\//g, "");
+
+test("tokens get their values in one file, once, and every used one exists", () => {
+  assert.equal(styles[0], "tokens.css");
+  const names = [...bare("tokens.css").matchAll(/^\s*(--[\w-]+):/gm)].map((m) => m[1]);
+  assert.deepEqual(names.filter((name, index) => names.indexOf(name) !== index), []);
+  for (const file of styles.slice(1)) {
+    const css = bare(file);
+    const local = [...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]);
+    assert.deepEqual(local.filter((name) => names.includes(name)), [], file);
+    assert.deepEqual(css.match(/#[\da-f]{3,8}\b(?=[^{}]*[;}])|\b(?:rgb|hsl)a?\(/gi) ?? [], [], file);
+    for (const [, name] of css.matchAll(/var\((--[\w-]+)\)/g))
+      assert.ok(names.includes(name) || local.includes(name) || scripts.includes(name), `${file} ${name}`);
+  }
+});
+
+test("the font files are part of the app", () => {
+  const files = [...read("tokens.css").matchAll(/url\("([^"]+)"\)/g)].map((m) => m[1]);
+  assert.equal(files.length, 4);
+  for (const file of files) assert.equal(readFileSync(new URL("../../src/aidovox/web/static/" + file, import.meta.url)).toString("latin1", 0, 4), "wOF2");
+});
+
+test("the logo is readable on the dark menu", () => {
+  const rule = read("workspace.css").match(/#rail button\.wordmark \{[^}]*\}/)[0];
+  assert.match(rule, /color: var\(--side-strong\)/);
+});

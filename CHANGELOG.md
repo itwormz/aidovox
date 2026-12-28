@@ -10,6 +10,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - **Settings → Balances** has one **Save** and one **Discard** button for each account. Changes
   are saved together or not at all.
+- New colors and the Golos Text font on every screen, light and dark: a dark blue menu, and the
+  assistant's words in a conversation stand out. The font is part of the app, nothing is loaded
+  from outside.
 
 ### Fixed
 
@@ -19,6 +22,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - A management key is called wrong only when OpenRouter refuses it, not when it limits requests.
 - Buttons and lists in one row have the same height, and the main button is the last one for the
   keyboard too. During a takeover the call buttons keep their places.
+- The icons of the call buttons line up with their labels, and an alert no longer touches the
+  buttons below it.
 - The menus of the header and the messages end where the page column ends.
 
 ## [0.0.11] - 2026-12-27

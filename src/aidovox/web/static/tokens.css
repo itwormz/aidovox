@@ -1,0 +1,113 @@
+/* Design tokens: the only place where a colour, a size or a font gets its value.
+   Colours are pairs: light first, dark second. Rules: docs/architecture/ui-guidelines.md. */
+@font-face {
+  font-family: "Golos Text";
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("fonts/golos-text-cyrillic-ext.woff2") format("woff2");
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+@font-face {
+  font-family: "Golos Text";
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("fonts/golos-text-cyrillic.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: "Golos Text";
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("fonts/golos-text-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Golos Text";
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("fonts/golos-text-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  color-scheme: light dark;
+
+  /* Page and surfaces */
+  --bg: light-dark(#fff, #0f1a2d);
+  --surface: light-dark(#fff, #16243c);
+  --surface-2: light-dark(#eef2f9, #20304e);
+  --text: light-dark(#15233c, #e9eefa);
+  --muted: light-dark(#5a6780, #9badc9);
+  --border: light-dark(#dfe5ef, #263958);
+  --border-strong: light-dark(#c3cddd, #3b517a);
+
+  /* The menu */
+  --side: light-dark(#15284a, #0a1322);
+  --side-text: light-dark(#b9c6de, #9badc9);
+  --side-strong: #fff;
+  --side-active: light-dark(#27406f, #1c3157);
+
+  /* The main action and what is chosen */
+  --accent: light-dark(#1f56e0, #7ea4ff);
+  --accent-soft: light-dark(#dfe8fb, #1c3157);
+  --accent-ink: light-dark(#fff, #0a1730);
+
+  /* Our side of a conversation and the call in progress */
+  --brand: light-dark(#15284a, #2f55a8);
+  --brand-text: #fff;
+  --brand-muted: light-dark(#b9c6de, #d3def5);
+  --brand-warning: #ffd58a;
+
+  /* States */
+  --success: light-dark(#0f7040, #66d39a);
+  --success-soft: light-dark(#def3e7, #12372d);
+  --warning: light-dark(#8f5600, #eabb63);
+  --warning-soft: light-dark(#fcf0da, #3a2f1c);
+  --danger: light-dark(#bb2a2a, #ff918b);
+  --danger-soft: light-dark(#fce7e7, #44232f);
+
+  /* Kinds, not states */
+  --violet: light-dark(#6d3fc4, #b79bff);
+  --violet-soft: light-dark(#efe8fc, #2c2852);
+  --teal: light-dark(#0b7285, #5fd0e0);
+  --teal-soft: light-dark(#dcf2f5, #123747);
+
+  /* Charts: told apart by people with any colour vision, unlike the accent and violet */
+  --chart-stt: light-dark(#257de0, #338ced);
+  --chart-llm: light-dark(#f47230, #e76624);
+  --chart-tts: light-dark(#00b894, #00a888);
+
+  /* What opens over the page */
+  --overlay: rgb(8 15 30 / 0.55);
+  --shadow: none;
+  --shadow-pop: 0 10px 30px light-dark(rgb(21 40 74 / 0.18), rgb(0 0 0 / 0.45));
+
+  /* Text */
+  --font-body: "Golos Text", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 22px;
+
+  /* Spacing */
+  --s-1: 4px;
+  --s-2: 6px;
+  --s-3: 10px;
+  --s-4: 14px;
+  --s-5: 16px;
+  --s-6: 24px;
+
+  /* Shape and layout */
+  --radius: 12px;
+  --radius-sm: 8px;
+  --rail: 236px;
+  --content: 1040px;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}

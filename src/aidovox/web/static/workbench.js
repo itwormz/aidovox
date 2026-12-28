@@ -2079,21 +2079,6 @@ document.querySelectorAll("[data-theme-value]").forEach(button => button.addEven
   theme = button.dataset.themeValue; localStorage.setItem(THEME_KEY, theme); $("appearance-menu").open = false; applyTheme();
 }));
 applyTheme();
-const PALETTE_KEY = "aidovox_ui_palette";
-let palette = localStorage.getItem(PALETTE_KEY) || "warm";
-function applyPalette() {
-  const root = document.documentElement;
-  if (root && root.dataset) {
-    if (palette === "warm") delete root.dataset.palette; else root.dataset.palette = palette;
-  }
-  document.querySelectorAll("[data-palette-value]").forEach(button => {
-    button.setAttribute("aria-pressed", String(button.dataset.paletteValue === palette));
-  });
-}
-document.querySelectorAll("[data-palette-value]").forEach(button => button.addEventListener("click", () => {
-  palette = button.dataset.paletteValue; localStorage.setItem(PALETTE_KEY, palette); $("appearance-menu").open = false; applyPalette();
-}));
-applyPalette();
 if (typeof document.addEventListener === "function") {
   document.addEventListener("click", event => {
     document.querySelectorAll("details.menu[open]").forEach(menu => {

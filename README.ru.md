@@ -546,5 +546,7 @@ AidoVox распространяется под лицензией [Apache Licen
 - Asterisk распространяется по GPLv2 или коммерческой лицензии поставщика.
   При распространении образа Asterisk соблюдайте условия применимой лицензии.
   [Лицензирование Asterisk](https://docs.asterisk.org/About-the-Project/License-Information/)
+- Шрифт интерфейса Golos Text — под лицензией
+  [SIL Open Font License](src/aidovox/web/static/fonts/OFL.txt).
 - У моделей свои лицензии. Для коммерческого использования выбирайте те, условия
   которых это разрешают.
