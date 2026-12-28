@@ -27,6 +27,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   keyboard too. During a takeover the call buttons keep their places.
 - The icons of the call buttons line up with their labels, and an alert no longer touches the
   buttons below it.
+- Hints inside empty fields are readable in the dark theme, and a field that cannot be changed
+  looks so.
 - The menus of the header end where the page column ends.
 - Menus and calendars close with Escape, and a menu near the edge of the screen is not cut off.
 

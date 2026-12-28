@@ -96,3 +96,20 @@ test("a message that leaves by itself has a text", () => {
   const list = read("workbench.js").match(/const DONE = new Set\(\[([^\]]+)\]\)/)[1];
   for (const [, key] of list.matchAll(/"(\w+)"/g)) assert.match(scripts, new RegExp(`\\b${key}(:| =) ["\\[]`), key);
 });
+
+test("buttons, fields and marks get their looks in the kit only", () => {
+  const mark = "\\.(?:primary|danger|recording|chip|badge|pill|icon-button|text-action|segmented|switch|ui-[\\w-]+)";
+  const element = new RegExp(`^(?:#workspace )?(?:(?:button|input|select|textarea)(?:\\[type="[\\w-]+"\\])?|(?:button|input)?${mark}(?:\\.\\w+)?)(?::[\\w-]+)?$`);
+  assert.ok(["button", "#workspace .chip", "input.switch", ".badge.ok", "button:hover"].every((selector) => element.test(selector)));
+  for (const file of styles.filter((name) => name !== "kit.css"))
+    for (const [, selectors] of bare(file).matchAll(/([^{}]+)\{/g))
+      for (const selector of selectors.split(",").map((part) => part.trim()))
+        assert.ok(!element.test(selector), `${file}: ${selector}`);
+});
+
+test("what stands outside the page keeps its looks, and a recording button stays red under the pointer", () => {
+  const kit = Object.fromEntries(rules());
+  assert.match(kit[".toast .text-action"], /background: none; color: var\(--accent\)/);
+  assert.match(kit[".badge"], /border: 0/);
+  assert.match(kit["button:is(.recording, .recording:hover)"], /background: var\(--danger\)/);
+});
