@@ -689,7 +689,7 @@ audio {
   min-width: 0;
   margin: 10px 0;
 }
-.setup-frame input,
+.setup-frame input:not([type="checkbox"]),
 .setup-frame textarea {
   width: 100%;
   min-width: 0;

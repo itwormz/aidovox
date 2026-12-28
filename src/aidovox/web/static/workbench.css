@@ -95,7 +95,6 @@ nav [data-route][aria-current="page"] { border-color: var(--accent); background:
 .model-advice-row small { display: block; }
 @media (max-width: 560px) { .model-advice-row { grid-template-columns: minmax(0, 1fr) auto; } .model-advice-row > :first-child { grid-column: 1 / -1; } }
 .btn-compact { padding: .28rem .6rem; font-size: .8rem; }
-button.recording { background: var(--danger); border-color: var(--danger); color: var(--accent-ink); }
 .voice-meter { display: flex; align-items: center; gap: .75rem; margin-top: .5rem; color: var(--danger); font-size: .82rem; }
 .voice-meter-caption::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: .4rem; border-radius: 50%; background: currentColor; animation: voice-pulse 1.1s ease-in-out infinite; vertical-align: middle; }
 .voice-meter-timer { font-variant-numeric: tabular-nums; }
