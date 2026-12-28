@@ -43,6 +43,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Hints inside empty fields are readable in the dark theme, and a field that cannot be changed
   looks so.
 - A call that ends while an alert is shown no longer looks as if it goes on.
+- A blank management key sent through the API no longer deletes the saved one, and a failed save
+  leaves the saved key in place.
 - Menus and calendars close with Escape, and a menu near the edge of the screen is not cut off.
 
 ## [0.0.11] - 2026-12-27

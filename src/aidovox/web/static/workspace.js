@@ -421,7 +421,7 @@ window.Workspace = (() => {
         if (item.dataset.route) {
           copy.disabled = false; // the page it leads to may still be loading
           copy.append(icon("chevron-right"));
-          copy.onclick = () => item.click();
+          copy.onclick = () => run(() => openRoute(item.dataset.route), copy);
         }
         return copy;
       }),
@@ -1398,7 +1398,8 @@ window.Workspace = (() => {
       drawDial(data.dial);
       drawLive();
     } catch (error) {
-      if (error.message !== "stale_session" && active.length) connected("calls", false);
+      // An ended session is not a lost connection: the other poll tells about it.
+      if (error.message !== "stale_session" && error.status !== 401 && active.length) connected("calls", false);
     } finally {
       loading = false;
     }

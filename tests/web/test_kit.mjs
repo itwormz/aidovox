@@ -7,13 +7,15 @@ const source = readFileSync(new URL("../../src/aidovox/web/static/controls.js", 
 
 // Just enough of a page for windows, menus and messages.
 function page() {
-  const listeners = {}, timers = new Map(), observers = [];
+  const listeners = {}, timers = new Map(), observers = [], told = new Set();
+  // As in a browser, observers hear about several changes at once, after the code that made them.
+  const settle = () => { const list = [...told]; told.clear(); for (const tell of list) tell(); };
   let active = null, timer = 0;
   class Node {
     constructor(tag) { Object.assign(this, { tag, children: [], parentElement: null, dataset: {}, style: {}, attributes: {}, handlers: {}, text: "", className: "", open: false, shown: false, returnValue: "" }); }
     get classList() { return { add: (name) => { this.className += ` ${name}`; } }; }
     get textContent() { return this.text + this.children.map((child) => child.textContent).join(""); }
-    set textContent(value) { this.children = []; this.text = value; for (const [target, tell] of observers) if (target === this) tell(); }
+    set textContent(value) { this.children = []; this.text = value; for (const [target, tell] of observers) if (target === this) told.add(tell); }
     get isConnected() { return this === body || Boolean(this.parentElement?.isConnected); }
     get offsetHeight() { return 100; }
     getBoundingClientRect() { return { left: 10, right: 60, top: 10, bottom: 40, width: 50 }; }
@@ -65,9 +67,9 @@ function page() {
     pop.append(...items); details.append(summary, pop); body.append(details);
     return { details, summary, pop, items, toggle: () => { details.open = true; send("toggle", { target: details }); } };
   };
-  return { body, message, window, press, menu, Node, send, get active() { return active; }, toast: () => body.querySelector(".toast"),
-    say: (text, done) => { if (done) message.dataset.done = "1"; message.textContent = text; },
-    wait: () => { for (const run of timers.values()) run(); timers.clear(); } };
+  return { body, message, window, press, menu, Node, send, get active() { return active; }, toast: () => { settle(); return body.querySelector(".toast"); },
+    say: (text, done) => { if (done) message.dataset.done = text; message.textContent = text; },
+    wait: () => { settle(); for (const run of timers.values()) run(); timers.clear(); } };
 }
 
 test("a question starts on Cancel, and only its own button agrees", async () => {
@@ -142,5 +144,6 @@ test("a message about a call leads to it, the next one does not", () => {
   open.onclick();
   assert.deepEqual([opened, ui.toast().shown], [1, false]);
   ui.say("Error");
+  ui.toast();
   assert.equal(open.hidden, true);
 });

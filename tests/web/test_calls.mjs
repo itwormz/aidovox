@@ -211,3 +211,43 @@ test("a language switch redraws the list and keeps the call on its way; typing i
   assert.equal(list.scrollTop, 0);
   assert.equal($("record-panel").querySelectorAll(".side-call").length, 1);
 });
+
+test("a language switch keeps a simulation or the history that is on its way", async () => {
+  const asked = [];
+  const { context, shown, rowOf, openNow, settle } = desk({ openCall: (id, wanted) => new Promise((resolve) => asked.push(() => resolve(wanted()))) });
+  await openNow("a");
+  const first = rowOf("Trial").onclick();
+  const second = context.Calls.redraw();
+  asked.forEach((answer) => answer());
+  assert.deepEqual([await first, await second], [false, true]);
+  const history = context.Calls.history();
+  const again = context.Calls.redraw();
+  await Promise.all([history, again]); await settle();
+  assert.equal(shown.at(-1), "history-panel");
+});
+
+test("a deletion that ends late updates the same call and the history", async () => {
+  const { context, $, answers, openNow, answer, settle } = desk();
+  await openNow("a");
+  let deleted;
+  const usual = context.api;
+  context.api = (path, body, method) => (method === "DELETE" ? new Promise((resolve) => { deleted = resolve; }) : usual(path, body, method));
+  const calls = answers["/history"]();
+  const removing = $("record-panel").querySelector(".danger-link").onclick();
+  await settle();
+  const again = context.Calls.redraw();
+  await answer("t-a"); await again;
+  answers["/history"] = () => calls.map((x) => (x.key === "a" ? { ...x, transcript_id: null } : x));
+  deleted();
+  await removing;
+  assert.equal($("record-panel").querySelector(".danger-link"), undefined);
+
+  await openNow("b");
+  const other = $("record-panel").querySelector(".danger-link").onclick();
+  await settle();
+  await context.Calls.history();
+  answers["/history"] = () => calls.filter((x) => x.key !== "b");
+  deleted();
+  await other;
+  assert.ok($("history").querySelectorAll(".call-open").length === 3 && !$("history").textContent.includes("Call b"));
+});

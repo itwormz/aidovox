@@ -167,7 +167,8 @@
         toastText.textContent = "";
         return;
       }
-      toast.dataset.done = source.dataset.done || "";
+      // Two texts may come before this runs, so the mark names the text that may leave.
+      toast.dataset.done = source.dataset.done === source.textContent ? "1" : "";
       const { open } = source; // where the message leads, if anywhere
       delete source.dataset.done; // the next text says for itself whether it may leave
       delete source.open;
@@ -410,8 +411,8 @@
         next.append(icon("right"));
         prev.setAttribute("aria-label", say("Предыдущий месяц", "Previous month"));
         next.setAttribute("aria-label", say("Следующий месяц", "Next month"));
-        prev.onclick = () => { view = new Date(view.getFullYear(), view.getMonth() - 1, 1); draw(); };
-        next.onclick = () => { view = new Date(view.getFullYear(), view.getMonth() + 1, 1); draw(); };
+        prev.onclick = () => { view = new Date(view.getFullYear(), view.getMonth() - 1, 1); draw(); box.querySelectorAll("button")[0].focus(); };
+        next.onclick = () => { view = new Date(view.getFullYear(), view.getMonth() + 1, 1); draw(); box.querySelectorAll("button")[1].focus(); };
         const title = document.createElement("strong");
         title.textContent = view.toLocaleDateString(locale, { month: "long", year: "numeric" });
         head.append(prev, title, next);
@@ -443,6 +444,8 @@
       }
       draw();
       openPopover(trigger, box);
+      // The calendar is the last thing on the page: Tab from its button would leave it.
+      (box.querySelector('[aria-pressed="true"]') || box.querySelector(".ui-today:not(:disabled)") || box.querySelector("button")).focus({ preventScroll: true });
     });
   }
 

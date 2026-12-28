@@ -19,7 +19,7 @@ window.Calls = (() => {
   const NAMES = { ru: "Russian", en: "English", es: "Spanish", uk: "Ukrainian" };
   let items = [],
     current = null,
-    chosen = null, // the call asked for last; it becomes the current one when it has loaded
+    onWay = null, // what is loading for this screen: { key, again }; a language switch asks for it again
     filter = "all",
     wanted = "", // what is searched for, in the history and in the list next to a call
     ticket = 0;
@@ -70,12 +70,21 @@ window.Calls = (() => {
     ].sort((a, b) => b.at - a.at);
     return items;
   }
+  // The last choice wins: the given check tells whether nothing else was chosen while this one loads.
+  async function choose(key, again, work) {
+    const mine = ++ticket,
+      from = screens,
+      account = currentAccount;
+    onWay = { key, again };
+    try {
+      return await work(() => mine === ticket && from === screens && account === currentAccount);
+    } finally {
+      if (mine === ticket) onWay = null;
+    }
+  }
   function openItem(item, beside = false) {
     if (!item.simulation) return open(item.key, beside);
-    const mine = ++ticket,
-      from = screens;
-    chosen = null;
-    return openCall(item.id, () => mine === ticket && from === screens);
+    return choose(item.key, () => openItem(item, beside), (wanted) => openCall(item.id, wanted));
   }
 
   // History ------------------------------------------------------------------
@@ -172,7 +181,7 @@ window.Calls = (() => {
   // Next to an open call: two lines a call, the open one marked.
   function sideRow(item) {
     const line = button("", () => {
-      if (item.key !== current || chosen !== current) return openItem(item, true);
+      if (item.key !== current || onWay) return openItem(item, true);
     }, "side-call");
     const code = item.outcome?.outcome;
     const result = item.simulation ? tr("Симуляция", "Simulation") : code ? outcomeText(code) : "";
@@ -218,18 +227,15 @@ window.Calls = (() => {
     side.append(find, node("div", null, "side-list"));
     return side;
   }
-  async function history() {
-    const mine = ++ticket,
-      from = screens,
-      version = editVersion,
-      account = currentAccount;
+  const history = () => choose(null, history, async (still) => {
+    const version = editVersion;
     await load();
-    if (mine !== ticket || from !== screens || version !== editVersion || account !== currentAccount) return;
+    if (!still() || version !== editVersion) return;
     const words = $("record-panel").hidden ? "" : wanted; // back from a call: the same list
     show("history-panel");
     $("find-call").value = words;
     drawHistory();
-  }
+  });
 
   // One call -----------------------------------------------------------------
   function facts(pairs) {
@@ -264,16 +270,19 @@ window.Calls = (() => {
       text,
       async () => {
         const mine = ++ticket, // a call that is still loading does not take the place of the one in question
-          from = screens;
-        chosen = current;
+          from = screens,
+          key = current;
+        onWay = null;
         if (!(await askConfirm(question, { ok: tr("Удалить", "Delete"), danger: true }))) return;
         before?.();
         await api("/api/artifacts/" + encodeURIComponent(id), undefined, "DELETE");
         await load();
         if (mine !== ticket || from !== screens) {
-          // Another call or screen was chosen meanwhile: only the list next to it changes.
+          // Something was chosen meanwhile. It stays, but does not show what is gone.
           const split = $("record-panel").querySelector(".call-split");
-          if (split) drawSide(split.firstChild);
+          if (!$("history-panel").hidden) drawHistory();
+          else if (split && current === key && (!onWay || onWay.key === key)) await (items.some((item) => item.key === key) ? open(key, true) : history());
+          else if (split) drawSide(split.firstChild);
           return;
         }
         if (items.some((item) => item.key === current)) await open(current);
@@ -317,27 +326,17 @@ window.Calls = (() => {
   function leave() {
     screens += 1;
   }
-  async function open(key, beside = false) {
-    const mine = ++ticket,
-      from = screens,
-      account = currentAccount;
-    chosen = key;
-    try {
-      return await draw(key, beside, () => mine === ticket && from === screens && account === currentAccount);
-    } finally {
-      if (mine === ticket) chosen = current;
-    }
-  }
-  // After a language switch: the call that is open, or the one on its way.
-  const redraw = () => open(chosen ?? current, true);
-  async function draw(key, beside, wantedStill) {
+  const open = (key, beside = false) => choose(key, () => open(key, beside), (still) => draw(key, beside, still));
+  // After a language switch: the call that is open, or what is on its way.
+  const redraw = () => (onWay ? onWay.again() : open(current, true));
+  async function draw(key, beside, still) {
     await load();
     const item = items.find((x) => x.key === key && !x.simulation);
     if (!item) return false;
     const turns = item.transcript_id
       ? await api(`${root}/history/${encodeURIComponent(item.transcript_id)}?language=${language}`)
       : null;
-    if (!wantedStill()) return true;
+    if (!still()) return true;
     current = key;
     // Opened from the history or from the list next to a call, the list stays as it is.
     const kept = $("record-panel").querySelector(".call-split");
@@ -513,12 +512,15 @@ window.Calls = (() => {
   async function home() {
     const mine = ++ticket,
       account = currentAccount;
+    onWay = { key: null, again: home };
     const [tasks, calls, report] = await Promise.all([
       api("/api/tasks"),
       load(),
       api("/api/readiness").catch(() => null),
       window.Workspace.lines(),
-    ]);
+    ]).finally(() => {
+      if (mine === ticket) onWay = null;
+    });
     if (mine !== ticket || account !== currentAccount) return;
     const box = $("home");
     const wanted = attention(calls, report);
@@ -601,7 +603,7 @@ window.Calls = (() => {
   function reset() {
     ticket += 1;
     items = [];
-    current = chosen = null;
+    current = onWay = null;
     filter = "all";
     wanted = "";
     for (const id of ["home", "history", "record-panel"]) $(id).replaceChildren();

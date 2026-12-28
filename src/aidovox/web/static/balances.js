@@ -104,6 +104,9 @@ window.Balances = (() => {
       const typed = item.changed;
       item.changed = () => Boolean(check.checked) || typed();
       item.removal = check;
+      const { refresh, value } = item;
+      item.refresh = (fresh) => { if (!check.checked) refresh(fresh); };
+      item.value = () => (check.checked ? null : value());
       check.onchange = () => {
         item.input.disabled = check.checked;
         if (check.checked) item.input.value = "";

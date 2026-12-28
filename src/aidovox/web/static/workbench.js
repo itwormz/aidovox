@@ -367,7 +367,7 @@ const busyButtons = new Set();
 const terminal = c => c && ["completed", "failed", "cancelled"].includes(c.state);
 // What went well leaves by itself, the rest stays until it is closed or the next action.
 const DONE = new Set(["applied", "copied", "draftSaved", "externalConfirmed", "prefsSaved", "saved", "valid", "voiceProfileSaved"]);
-const note = key => { if (DONE.has(key)) $("message").dataset.done = "1"; $("message").dataset.i18n = key; $("message").textContent = t(key); };
+const note = key => { const text = t(key); if (DONE.has(key)) $("message").dataset.done = text; $("message").dataset.i18n = key; $("message").textContent = text; };
 // Polls run every second: a lost connection is told once, also after the message was closed, and
 // the message leaves when the connection is back.
 const offline = new Set();
@@ -499,6 +499,7 @@ function show(view) {
 async function showLogin() {
   administrator=false;
   sessionEpoch += 1;
+  offline.clear(); // the next account is told about its own connection
   window.Bridge?.leave();
   window.Workspace?.reset();
   Library.reset();
@@ -2062,20 +2063,21 @@ async function loadHistory() { await window.Calls.history(); }
 document.querySelectorAll("[data-home]").forEach(logo => logo.addEventListener("click", () => {
   if (currentAccount) document.querySelector('#rail [data-route="home"]')?.click();
 }));
-document.querySelectorAll("[data-route]").forEach(button => button.addEventListener("click", () => run(async () => {
+async function openRoute(name) {
   if (Library.hasChanges()) {note("unsaved");return}
   if (dirty) {
     if (!(await askConfirm(language==="ru"?"Несохранённые изменения сценария будут потеряны.":"Unsaved scenario changes will be lost.", { title: language==="ru"?"Выйти без сохранения?":"Discard changes?", ok: language==="ru"?"Выйти":"Discard", danger: true }))) return;
     dirty=false;editVersion++;
   }
-  if (await window.Workspace?.route(button.dataset.route)) return;
-  if (button.dataset.route === "tasks") await loadTasks();
-  else if (button.dataset.route === "library") await Library.open("people");
-  else if (button.dataset.route === "models") await loadModels();
-  else if (button.dataset.route === "status") await loadStatus();
-  else if (button.dataset.route === "telephony") await loadTelephony();
+  if (await window.Workspace?.route(name)) return;
+  if (name === "tasks") await loadTasks();
+  else if (name === "library") await Library.open("people");
+  else if (name === "models") await loadModels();
+  else if (name === "status") await loadStatus();
+  else if (name === "telephony") await loadTelephony();
   else await loadHistory();
-}, button)));
+}
+document.querySelectorAll("[data-route]").forEach(button => button.addEventListener("click", () => run(() => openRoute(button.dataset.route), button)));
 $("auth-form").addEventListener("submit", event => { event.preventDefault(); run(async () => {
   const form = event.target, username = form.elements.username.value, password = form.elements.password.value;
   if (setup) {
@@ -2228,12 +2230,15 @@ async function pollState() {
   if (!csrf || polling) return;
   polling = true;
   try {
-    if (activeId) refreshActive(await api(`/api/simulations/${activeId}`));
+    // Only an answer tells that the connection is back.
+    const answered = () => { expiredDraft = false; connected("run", true); };
+    if (activeId) { refreshActive(await api(`/api/simulations/${activeId}`)); answered(); }
     else if (discoverySnapshotId && Date.now() >= nextDiscoveryAt && Date.now() < discoveryUntil) {
       nextDiscoveryAt = Date.now() + DISCOVERY_INTERVAL_MS;
       await discoverActiveRun();
+      answered();
     }
-    expiredDraft = false; connected("run", true);
+    else if (!discoverySnapshotId || Date.now() >= discoveryUntil) offline.delete("run"); // nothing to ask about any more
   }
   catch (error) {
     if (error.status === 401) {

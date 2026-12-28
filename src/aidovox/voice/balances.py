@@ -171,6 +171,8 @@ class BalanceService:
                 changes["virtual_usage"] = usage
                 changes["virtual_at"] = datetime.now(UTC).isoformat()
         key = (settings.management_key or "").strip()
+        if settings.management_key is not None and not key:  # only null deletes the saved one
+            raise BalanceError("management_key_rejected")
         if key:
             try:
                 await self._openrouter("/credits", key)  # refuse a key that cannot read it
@@ -178,19 +180,28 @@ class BalanceService:
                 if error.response.status_code not in (401, 403):
                     raise
                 raise BalanceError("management_key_rejected") from error
-        with self.db.transaction() as connection:
-            connection.execute(
-                "INSERT OR IGNORE INTO balance_settings(account_id, source) VALUES (?, ?)",
-                (account_id, source_id),
-            )
-            for column, value in changes.items():
+        previous = self._management_key(account_id) if replace_key else None
+        stored = False
+        try:
+            with self.db.transaction() as connection:
                 connection.execute(
-                    f"UPDATE balance_settings SET {column} = ? WHERE account_id = ? AND source = ?",  # noqa: S608
-                    (value, account_id, source_id),
+                    "INSERT OR IGNORE INTO balance_settings(account_id, source) VALUES (?, ?)",
+                    (account_id, source_id),
                 )
-            # Last, so that a failed write to the database leaves the key as it was.
-            if replace_key:
-                self._store_management_key(account_id, key)
+                for column, value in changes.items():
+                    connection.execute(
+                        f"UPDATE balance_settings SET {column} = ?"  # noqa: S608
+                        " WHERE account_id = ? AND source = ?",
+                        (value, account_id, source_id),
+                    )
+                # Last, so that a failed write to the database leaves the key as it was.
+                if replace_key:
+                    stored = True
+                    self._store_management_key(account_id, key)
+        except Exception:
+            if stored:  # the commit failed, or the file did after it was replaced
+                self._store_management_key(account_id, previous or "")
+            raise
         self._changed(account_id)
 
     def _store_management_key(self, account_id: str, token: str) -> None:

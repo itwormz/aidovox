@@ -179,6 +179,18 @@ test("a saved key and the balance of a replaced key are removed only by their ti
   assert.equal(JSON.stringify(sent[1][2]), '{"virtual_amount":null,"management_key":null}');
 });
 
+test("a chosen removal is not undone by new figures", async () => {
+  let reply = [{ ...account, amounts: [], virtual_outdated: true }];
+  const { Balances, card, sent, row } = screen(reply, () => reply);
+  const check = row().inputs.find((item) => item.type === "checkbox");
+  check.checked = true;
+  check.onchange();
+  reply = [account];
+  await Balances.render(card);
+  await row().save.onclick();
+  assert.equal(JSON.stringify(sent.at(-1)[2]), '{"virtual_amount":null}');
+});
+
 test("what is typed outlives a provider failure and a failed load", async () => {
   const telnyx = { ...account, id: "telnyx", can_set_virtual: false, can_add_management_key: false };
   let answer = [{ ...telnyx, amounts: [] }];

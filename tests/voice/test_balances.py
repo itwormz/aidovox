@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from contextlib import contextmanager
 
 import httpx
 import pytest
@@ -203,6 +204,35 @@ def test_a_failed_database_write_leaves_the_key_as_it_was(make):
     with pytest.raises(sqlite3.Error):
         save(service, threshold=2, management_key=MANAGER)
     assert not service._management_path("account").exists()
+
+
+def test_a_failed_commit_brings_the_key_back(make):
+    build, _ = make
+    service = build(openrouter("llm"))
+    save(service, management_key=MANAGER)
+    whole = service.db.transaction
+
+    @contextmanager
+    def broken():
+        with whole() as connection:
+            yield connection
+            raise sqlite3.OperationalError("disk full")
+
+    service.db.transaction = broken
+    with pytest.raises(sqlite3.Error):
+        save(service, threshold=2, management_key=None)
+    service.db.transaction = whole
+    (view,) = report(service)
+    assert (view.threshold, view.management_key) == (1, True)
+
+
+def test_a_blank_key_is_refused_and_deletes_nothing(make):
+    build, _ = make
+    service = build(openrouter("llm"))
+    save(service, management_key=MANAGER)
+    with pytest.raises(BalanceError, match="management_key_rejected"):
+        save(service, management_key=" " * 8)
+    assert report(service)[0].management_key
 
 
 def test_a_busy_provider_does_not_make_the_key_wrong(make):

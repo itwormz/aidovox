@@ -65,7 +65,7 @@
   </div>
   <script>
     const at = (id) => document.getElementById(id);
-    const say = (text, done) => { if (done) at("message").dataset.done = "1"; at("message").textContent = text; };
+    const say = (text, done) => { if (done) at("message").dataset.done = text; at("message").textContent = text; };
     const ask = async (...args) => { at("answer").textContent = `Answer: ${await askConfirm(...args)}`; };
     at("ask").onclick = () => ask("The current changes will be replaced.");
     at("ask-danger").onclick = () => ask("The draft cannot be restored.", { title: "Delete the scenario?", ok: "Delete", danger: true });
