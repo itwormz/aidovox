@@ -32,3 +32,9 @@ test("every settings page has its section and menu entry", () => {
   for (const route of routes)
     assert.ok(page.includes(`<section id="${route === "wizard" ? "setup" : route}-panel"`), route);
 });
+
+test("the main button is the last one of its row, also for the keyboard", () => {
+  const rows = [...page.matchAll(/<div class="actions">([\s\S]*?)<\/div>/g)].map((m) => [...m[1].matchAll(/<button[^>]*>/g)].map(([tag]) => tag.includes('class="primary"')));
+  assert.ok(rows.length > 4);
+  for (const row of rows) assert.ok(!row.join().includes("true,false"), row.join());
+});

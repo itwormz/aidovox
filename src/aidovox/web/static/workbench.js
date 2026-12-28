@@ -1608,7 +1608,7 @@ function renderIntegrationChooser(parent) {
   const sip = document.createElement("button"); sip.textContent = t("integrationSip");
   const telnyx = document.createElement("button"); telnyx.textContent = t("integrationTelnyx");
   const cancel = document.createElement("button"); cancel.textContent = t("integrationCancel");
-  actions.append(sip, telnyx, cancel); card.append(actions);
+  actions.append(cancel, sip, telnyx); card.append(actions);
   sip.onclick = () => { integrationAdd = "sip"; loadTelephony(); };
   telnyx.onclick = () => { integrationAdd = "telnyx"; loadTelephony(); };
   cancel.onclick = () => { integrationAdd = null; loadTelephony(); };
@@ -1647,7 +1647,7 @@ function renderTelnyxPlan(box, plan, onApplied) {
   const cancel = document.createElement("button"); cancel.textContent = t("integrationCancel");
   const preview = document.createElement("button");
   preview.textContent = t("telnyxRefreshPlan");
-  actions.append(preview, apply, cancel); box.append(actions);
+  actions.append(cancel, preview, apply); box.append(actions);
   const markChanged = () => {
     apply.disabled = number.value !== plan.caller_id || profile.value !== plan.outbound_profile_id;
   };
@@ -1682,7 +1682,7 @@ function telnyxCard(report, open) {
   token.placeholder = t(report.configured ? "telnyxTokenStored" : "telnyxToken");
   const save = document.createElement("button"); save.className = "primary"; save.textContent = t("telnyxSave");
   const check = document.createElement("button"); check.textContent = t("telnyxCheck");
-  const actions = document.createElement("div"); actions.className = "actions"; actions.append(save, check);
+  const actions = document.createElement("div"); actions.className = "actions"; actions.append(check, save);
   body.append(voiceField("telnyxToken", token), actions);
 
   const list = document.createElement("div"); list.className = "telnyx-checks";
@@ -1760,8 +1760,8 @@ function sipCard(profile, registration, open) {
   const actions = document.createElement("div"); actions.className = "actions";
   const save = document.createElement("button"); save.className = "primary"; save.textContent = t("saveProfile");
   const check = document.createElement("button"); check.textContent = t("telephonyCheck");
-  actions.append(save, check);
-  if (configured) { const remove = document.createElement("button"); remove.className = "btn-compact danger"; remove.textContent = t("integrationRemove"); actions.append(remove);
+  actions.append(check, save);
+  if (configured) { const remove = document.createElement("button"); remove.className = "danger"; remove.textContent = t("integrationRemove"); actions.prepend(remove);
     remove.onclick = event => { event.preventDefault(); run(async () => {
       await api("/api/telephony/profile", null, "DELETE");
       integrationAdd = null; openIntegration = null; await loadTelephony();
@@ -1846,8 +1846,8 @@ async function renderSupervision() {
   const scenario = document.createElement("div"); scenario.className = "status-lines"; card.append(scenario);
   const scenarioLabel = document.createElement("p"); scenarioLabel.className = "muted"; scenarioLabel.textContent = t("supervisionScenario");
   const select = document.createElement("select"); select.className = "supervision-select";
-  const apply = document.createElement("button"); apply.className = "btn-compact"; apply.textContent = t("supervisionApply");
-  const latest = document.createElement("button"); latest.className = "btn-compact"; latest.textContent = t("supervisionLatest");
+  const apply = document.createElement("button"); apply.textContent = t("supervisionApply");
+  const latest = document.createElement("button"); latest.textContent = t("supervisionLatest");
   const current = document.createElement("p"); current.className = "muted";
   const actions = document.createElement("div"); actions.className = "actions"; actions.append(select, apply, latest);
   scenario.append(scenarioLabel, actions, current);

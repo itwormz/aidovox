@@ -109,7 +109,7 @@ window.Calls = (() => {
     input.maxLength = 200;
     input.setAttribute("aria-label", tr("Название звонка", "Call name"));
     const save = node("button", tr("Сохранить", "Save"), "primary");
-    form.append(input, save, button(tr("Отмена", "Cancel"), done));
+    form.append(input, button(tr("Отмена", "Cancel"), done), save);
     form.onsubmit = (event) => {
       event.preventDefault();
       run(async () => {

@@ -357,13 +357,12 @@ window.Models = (() => {
       }
     });
     const actions = el("div", null, "actions");
-    actions.append(on);
     const off = el("button", tr("Выключить", "Turn off"));
     off.hidden = !profile.active || !optional; // the others are replaced, not turned off
     off.onclick = () => alone(off, on, async () => {
       redraw(await api("/api/voice/profiles/decision/deactivate", {}));
     });
-    actions.append(off);
+    actions.append(off, on);
     body.append(actions, result);
     box.append(head, body);
     return box;
