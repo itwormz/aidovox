@@ -257,7 +257,7 @@ window.Workspace = (() => {
     if (!csrf) return;
     if (viewId === "home-panel") run(home);
     else if (viewId === "history-panel") window.Calls.drawHistory();
-    else if (viewId === "record-panel") run(() => window.Calls.open(window.Calls.current));
+    else if (viewId === "record-panel") run(window.Calls.redraw);
     else if (viewId === "assistant-panel" && !window.Assistant.hasChanges()) run(prompts);
   }
   // The assistant's instructions are written in the interface language.
@@ -1072,8 +1072,8 @@ window.Workspace = (() => {
     show("live-panel");
     drawLive();
   }
-  function stateText(c) {
-    const alert = openAlert(c);
+  // The call's own screen shows the alert below the state, so there it is not repeated.
+  function stateText(c, alert = openAlert(c)) {
     return (
       (alert ? "⚠ " + alertText(alert.code) + " · " : "") +
       (c.paused
@@ -1151,7 +1151,7 @@ window.Workspace = (() => {
       return;
     }
     const alert = openAlert(c);
-    const state = stateText(c);
+    const state = live ? stateText(c, null) : stateText(c);
     const heading = c.title || tr("Телефонный звонок", "Phone call");
     if (!live) {
       $("live-strip").hidden = false;

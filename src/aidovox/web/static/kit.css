@@ -104,6 +104,7 @@ button.ui-select[aria-expanded="true"] .ui-icon {
   color: var(--muted);
   transition: transform 0.15s;
 }
+#workspace :is(.ui-select-label, .ui-file-name) { margin: 0; font-weight: 400; }
 .ui-select-label {
   min-width: 0;
   overflow: hidden;

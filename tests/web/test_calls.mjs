@@ -91,3 +91,123 @@ test("a call that loads after the operator went elsewhere does not take the scre
   assert.equal(await opening, true);
   assert.deepEqual(shown, []);
 });
+
+// A page made of plain objects: enough for the list and the call next to it.
+function desk(more = {}) {
+  const every = (root) => [root, ...root.children.flatMap(every)];
+  const fits = (item, selector) => selector === "[aria-current]" ? "aria-current" in item.attributes : item.className.split(" ").includes(selector.slice(1));
+  const element = (tag, text = null, className = "") => {
+    const item = {
+      tag, className, children: [], attributes: {}, dataset: {}, style: {}, hidden: false, value: "", scrollTop: 0, offsetTop: 0, clientHeight: 0, own: text,
+      get textContent() { return (this.own ?? "") + this.children.map((x) => x.textContent).join(""); },
+      set textContent(value) { this.own = value; this.children = []; },
+      get firstChild() { return this.children[0]; },
+      get lastChild() { return this.children.at(-1); },
+      get lastElementChild() { return this.children.at(-1); },
+      append(...items) { for (const x of items) { const child = typeof x === "string" ? element("text", x) : x; child.parent = this; this.children.push(child); } },
+      prepend(...items) { this.children.unshift(...items); },
+      replaceChildren(...items) { this.children = []; this.append(...items); },
+      replaceWith(other) { other.parent = this.parent; this.parent.children = this.parent.children.map((x) => (x === this ? other : x)); },
+      querySelector(selector) { return every(this).slice(1).find((x) => fits(x, selector)); },
+      querySelectorAll(selector) { return every(this).slice(1).filter((x) => fits(x, selector)); },
+      contains(other) { return every(this).includes(other); },
+      setAttribute(name, value) { this.attributes[name] = value; },
+      focus() { context.document.activeElement = this; },
+    };
+    item.classList = { add: (name) => { item.className += " " + name; }, contains: (name) => item.className.split(" ").includes(name) };
+    return item;
+  };
+  const panels = {}, shown = [], waiting = [];
+  const $ = (id) => (panels[id] ??= element("section"));
+  const context = {
+    language: "en", administrator: true, currentAccount: "a", editVersion: 0, $, shown,
+    t: (key) => key, outcomeText: (code) => code, retryText: () => "", OUTCOME_TONES: { resolved: "ok", refused: "bad" },
+    resultFacts: () => [], chatView: () => element("div"), askConfirm: async () => true, setTimeout: () => 0,
+    document: { body: element("body") },
+    show: (id) => { context.Calls.leave(); shown.push(id); for (const name of ["history-panel", "record-panel"]) $(name).hidden = name !== id; },
+    ...more,
+  };
+  context.document.activeElement = context.document.body;
+  const button = (text, action, className = "") => Object.assign(element("button", text, className), { onclick: action });
+  const group = (...items) => { const box = element("div"); box.append(...items); return box; };
+  context.window = context;
+  context.Models = { checks: () => [] };
+  context.Workspace = { ui: {
+    tr: (ru, en) => (context.language === "ru" ? ru : en), node: element, button, icon: () => element("svg"),
+    panel: (title, ...items) => group(element("h2", title), ...items), info: (text) => element("p", text), row: group, fmt: String, langs: {},
+  } };
+  $("history-panel"); $("record-panel").hidden = true;
+  const answers = {
+    "/api/simulations": () => [{ id: "sim", title: "Trial", state: "completed", started_at: 1 }],
+    "/history": () => ["a", "b", "c"].map((key, i) => ({ key, title: "Call " + key, created_at: 100 - i, transcript_id: "t-" + key, outcome: { outcome: key === "c" ? "refused" : "resolved" } })),
+  };
+  context.api = (path, body, method) => {
+    if (method) return Promise.resolve({ title: body?.title });
+    const at = Object.keys(answers).find((end) => path.endsWith(end));
+    if (at) return Promise.resolve(answers[at]());
+    return new Promise((resolve) => waiting.push({ path, answer: () => resolve([]) }));
+  };
+  vm.runInNewContext(read("calls.js"), context);
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); };
+  const answer = async (part) => { await settle(); for (const x of waiting.filter((x) => x.path.includes(part))) x.answer(); await settle(); };
+  const rows = () => $("record-panel").querySelectorAll(".side-call");
+  const rowOf = (key) => rows().find((x) => x.title === "Call " + key || x.title === key);
+  const openNow = async (key) => { const done = context.Calls.open(key); await answer("t-" + key); await done; };
+  return { context, $, shown, answer, settle, rows, rowOf, openNow, answers };
+}
+
+test("choosing another call keeps the list next to it, and the last choice wins", async () => {
+  const { context, $, rows, rowOf, openNow, answer } = desk();
+  await openNow("a");
+  const side = $("record-panel").querySelector(".calls-side");
+  assert.equal(rows().length, 4);
+  assert.equal(rowOf("a").attributes["aria-current"], "true");
+  side.children[1].scrollTop = 50;
+  rowOf("b").onclick(); rowOf("c").onclick();
+  await answer("t-c"); await answer("t-b");
+  assert.equal(context.Calls.current, "c");
+  assert.equal($("record-panel").querySelector(".calls-side"), side);
+  assert.equal(side.children[1].scrollTop, 50);
+  assert.equal(context.document.activeElement, rowOf("c"));
+  assert.equal(rowOf("c").onclick(), undefined, "the open call is not loaded again");
+});
+
+test("a deletion or a slow simulation does not take the place of a call chosen after it", async () => {
+  let late;
+  const { context, $, rowOf, openNow, answer, settle } = desk({ openCall: (id, wanted) => new Promise((resolve) => { late = () => resolve(wanted()); }) });
+  await openNow("a");
+  const simulation = rowOf("Trial").onclick();
+  rowOf("b").onclick();
+  await answer("t-b");
+  late();
+  assert.equal(await simulation, false);
+  assert.equal(context.Calls.current, "b");
+  const remove = $("record-panel").querySelectorAll(".danger-link")[0];
+  let confirm;
+  context.askConfirm = () => new Promise((resolve) => { confirm = resolve; });
+  const removing = remove.onclick();
+  confirm(true);
+  rowOf("c").onclick();
+  await answer("t-c");
+  await removing; await settle();
+  assert.equal(context.Calls.current, "c");
+});
+
+test("a language switch redraws the list and keeps the call on its way; typing in the search keeps the keyboard", async () => {
+  const { context, $, rowOf, openNow, answer } = desk();
+  await openNow("a");
+  const [find, list] = $("record-panel").querySelector(".calls-side").children;
+  assert.equal(find.placeholder, "Search calls");
+  rowOf("b").onclick();
+  context.language = "ru";
+  context.Calls.redraw();
+  find.focus();
+  await answer("t-b");
+  assert.equal(context.Calls.current, "b");
+  assert.equal(find.placeholder, "Поиск звонков");
+  assert.equal(context.document.activeElement, find);
+  list.scrollTop = 90;
+  find.value = "call c"; find.oninput();
+  assert.equal(list.scrollTop, 0);
+  assert.equal($("record-panel").querySelectorAll(".side-call").length, 1);
+});
