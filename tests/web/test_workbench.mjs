@@ -1119,3 +1119,42 @@ test("a call that may be repeated offers a new review with the suggested time", 
   assert.equal(view.className, "retry-offer");
   assert.equal(view.children.at(-1).textContent, "↻ Call again");
 });
+
+test("a lost connection is told once and the message leaves when it is back", () => {
+  const ui = workbench(), text = () => ui.element("message").textContent;
+  ui.execute("connected('calls', false)");
+  const lost = text();
+  assert.ok(lost);
+  ui.execute("clearMessage(); connected('calls', false); connected('run', false)");
+  assert.equal(text(), "");
+  ui.execute("note('lost'); connected('calls', true)");
+  assert.equal(text(), lost);
+  ui.execute("connected('run', true)");
+  assert.equal(text(), "");
+  ui.execute("connected('run', false); note('unsaved'); connected('run', true)");
+  assert.notEqual(text(), "");
+});
+
+test("a lost connection is over only after an answer, and the next account starts anew", async () => {
+  const ui = workbench(), text = () => ui.element("message").textContent;
+  ui.execute("csrf='token'; discoverySnapshotId='s'; nextDiscoveryAt=0; discoveryUntil=Date.now()+60000; api=async()=>{throw Error('down')}");
+  await ui.execute("pollState()");
+  const lost = text();
+  assert.equal(lost, ui.execute("t('lost')"));
+  await ui.execute("pollState()"); // not yet time to ask again
+  assert.equal(text(), lost);
+  ui.execute("nextDiscoveryAt=0; api=async()=>[]");
+  await ui.execute("pollState()");
+  assert.equal(text(), "");
+  ui.execute("connected('calls', false); api=async()=>({required:false})");
+  await ui.execute("showLogin()");
+  assert.equal(ui.execute("offline.size"), 0);
+});
+
+test("a warning right after a success is not marked as one", () => {
+  const ui = workbench(), message = ui.element("message");
+  ui.execute("note('saved')");
+  assert.equal(message.dataset.done, message.textContent);
+  ui.execute("note('unsaved')");
+  assert.notEqual(message.dataset.done, message.textContent);
+});

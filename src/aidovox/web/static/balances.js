@@ -61,105 +61,179 @@ window.Balances = (() => {
     input.value = value ?? "";
     box.append(el("span", label), input);
     if (hint) box.append(el("small", hint, "muted"));
+    const error = el("small", null, "field-error");
+    error.setAttribute("role", "alert");
+    box.append(error);
     form.append(box);
-    return input;
+    let initial = input.value;
+    const changed = () => Boolean(input.validity?.badInput) || input.value.trim() !== initial;
+    // New figures replace the old ones only where nothing is typed.
+    const refresh = (fresh) => {
+      if (changed()) return;
+      input.value = fresh ?? "";
+      initial = input.value;
+    };
+    return { box, input, error, changed, refresh };
   }
 
   const GLYPHS = { telephony: "phone", stt: "mic", llm: "cpu", tts: "message" };
   const TONES = { telephony: "teal", stt: "accent", llm: "violet", tts: "teal" };
   const icon = (name) => window.Workspace?.ui?.icon(name) || "";
 
-  function settings(source, redraw) {
+  // One form for the account: every change in it is saved by one button and one request.
+  function settings(source, redraw, saved) {
     const box = el("div", null, "balance-settings");
-    const state = el("p", null, "field-error");
+    const fields = el("div", null, "section-fields");
+    const state = el("span", saved ? tr("Сохранено", "Saved") : "", "muted");
     state.setAttribute("role", "status");
-    const save = (label, action, cls = "btn-compact") => {
+    const button = (label, action, cls) => {
       const item = el("button", label, cls);
       item.type = "button";
-      item.onclick = async () => {
-        item.disabled = true;
-        try {
-          redraw(await action());
-        } catch (error) {
-          state.textContent = failure(error);
-        } finally {
-          item.disabled = false;
-        }
-      };
+      item.onclick = action;
       return item;
     };
-    const part = () => {
-      const section = el("section");
-      box.append(section);
-      return section;
+    const list = []; // { name, input, error, changed(), refresh(), value(), removal? }
+    const add = (name, item, value) => list.push(Object.assign(item, { name, value }));
+    const number = (input) => () => (input.value.trim() === "" ? null : Number(input.value));
+
+    // A tick that removes what is saved; until then an empty field changes nothing.
+    const removal = (item, label) => {
+      const line = el("label", null, "check wide");
+      const check = el("input");
+      check.type = "checkbox";
+      const typed = item.changed;
+      item.changed = () => Boolean(check.checked) || typed();
+      item.removal = check;
+      const { refresh, value } = item;
+      item.refresh = (fresh) => { if (!check.checked) refresh(fresh); };
+      item.value = () => (check.checked ? null : value());
+      check.onchange = () => {
+        item.input.disabled = check.checked;
+        if (check.checked) item.input.value = "";
+        item.error.textContent = "";
+        touch();
+      };
+      line.append(check, el("span", label));
+      fields.append(line);
     };
-    const path = "/api/balances/" + encodeURIComponent(source.id);
-    const number = (input) => (input.value.trim() === "" ? null : Number(input.value));
+    const counted = ({ amounts }) => {
+      const current = amounts.find((a) => a.kind === "virtual");
+      return current && Math.max(0, Math.round(current.remaining * 100) / 100);
+    };
 
     if (source.can_set_virtual) {
-      const section = part();
-      const current = source.amounts.find((a) => a.kind === "virtual");
-      const virtual = field(
-        section,
+      const item = field(
+        fields,
         tr("Мой баланс, $", "My balance, $"),
         "number",
-        current?.total,
+        counted(source),
         tr(
-          "Впишите сумму, которая есть сейчас. Дальше вычитаем всё, что потратит этот ключ.",
-          "Enter what you have now. Everything this key spends is counted down from it.",
+          "Сколько на счёте сейчас. Дальше вычитаем расходы этого ключа. Пусто — не считать.",
+          "What you have now. What this key spends is counted down from it. Empty: do not count.",
         ),
       );
-      section.append(
-        save(tr("Начать отсчёт", "Start counting"), () => {
-          const value = number(virtual);
-          if (!(value > 0)) throw new Error("invalid");
-          return api(path, { virtual_amount: value }, "PUT");
-        }),
-      );
-      if (current || source.virtual_outdated)
-        section.append(" ", save(tr("Убрать", "Remove"), () => api(path, { virtual_amount: null }, "PUT")));
+      add("virtual_amount", item, number(item.input));
+      if (source.virtual_outdated) removal(item, tr("Удалить прежний «Мой баланс»", "Delete the previous “My balance”"));
     }
     if (source.amounts.length || source.can_set_virtual) {
-      const section = part();
-      const threshold = field(
-        section,
+      const item = field(
+        fields,
         tr("Порог предупреждения", "Low-balance warning"),
         "number",
         source.threshold,
+        tr("Предупредим, когда останется столько или меньше.", "Warns when this much or less is left."),
       );
-      section.append(
-        save(tr("Сохранить порог", "Save threshold"), () => api(path, { threshold: number(threshold) }, "PUT")),
-      );
+      add("threshold", item, number(item.input));
     }
     if (source.can_add_management_key) {
-      const section = part();
-      const keyPath = "/api/balances/openrouter.ai/management-key";
-      if (source.management_key)
-        section.append(
-          el("p", tr("Ключ управления сохранён.", "The management key is saved."), "muted"),
-          save(tr("Удалить ключ управления", "Delete management key"), () => api(keyPath, {}, "DELETE")),
-        );
-      else {
-        const token = field(
-          section,
-          tr("Ключ управления (необязательно)", "Management key (optional)"),
-          "password",
-          "",
-          tr(
-            "Показывает остаток всего счёта. У такого ключа больше прав, чем у обычного: он управляет другими ключами. Хранится только на вашем сервере.",
-            "Shows what is left on the whole account. It has more rights than an ordinary key: it manages other keys. It is kept only on your server.",
-          ),
-        );
-        section.append(
-          save(tr("Сохранить ключ", "Save key"), () => api(keyPath, { token: token.value.trim() }, "PUT")),
-        );
+      const item = field(
+        fields,
+        tr("Ключ управления (необязательно)", "Management key (optional)"),
+        "password",
+        "",
+        tr(
+          "Показывает остаток всего счёта. У такого ключа больше прав, чем у обычного: он управляет другими ключами. Хранится только на вашем сервере.",
+          "Shows what is left on the whole account. It has more rights than an ordinary key: it manages other keys. It is kept only on your server.",
+        ),
+      );
+      item.box.className = "wide";
+      add("management_key", item, () => item.input.value.trim() || null);
+      if (source.management_key) {
+        item.input.placeholder = tr("Сохранён. Новый ключ заменит его", "Saved. A new key replaces it");
+        removal(item, tr("Удалить сохранённый ключ управления", "Delete the saved management key"));
       }
     }
-    box.append(state);
-    return box;
+
+    let busy = false;
+    const dirty = () => list.some((item) => item.changed());
+    const save = button(tr("Сохранить", "Save"), submit, "primary");
+    const discard = button(tr("Отменить", "Discard"), () => redraw(null, source));
+    function touch() {
+      const changed = dirty();
+      save.disabled = discard.disabled = !changed;
+      state.textContent = changed ? tr("Есть несохранённые изменения", "Unsaved changes") : "";
+    }
+    function lock(on) {
+      busy = on;
+      for (const { input, removal: check } of list) {
+        input.disabled = on || Boolean(check?.checked);
+        if (check) check.disabled = on;
+      }
+      save.disabled = discard.disabled = on || !dirty();
+    }
+    async function submit() {
+      const changes = {};
+      let wrong = null;
+      for (const item of list) {
+        item.error.textContent = "";
+        if (!item.changed()) continue;
+        const value = (changes[item.name] = item.value());
+        const least = item.name === "virtual_amount" ? 0.000001 : 0;
+        // A half-typed number reads as an empty field, so ask the browser too.
+        const bad =
+          item.input.validity?.badInput ||
+          (typeof value === "number" && !(value >= least && value <= 1_000_000)) ||
+          (typeof value === "string" && value.length < 8);
+        if (!bad) continue;
+        item.error.textContent = typeof value === "string"
+          ? tr("Ключ слишком короткий.", "The key is too short.")
+          : least
+          ? tr("Введите сумму больше 0, до 1 000 000.", "Enter an amount above 0, up to 1,000,000.")
+          : tr("Введите число от 0 до 1 000 000.", "Enter a number from 0 to 1,000,000.");
+        wrong ||= item;
+      }
+      if (wrong) return wrong.input.focus();
+      lock(true);
+      try {
+        const reply = await inTurn(() => api("/api/balances/" + encodeURIComponent(source.id), changes, "PUT"));
+        if (reply) redraw(reply.balances, source);
+      } catch (error) {
+        lock(false);
+        const about = list.find((item) => item.name === "management_key" && error.message === "management_key_rejected");
+        if (about) about.error.textContent = failure(error);
+        state.textContent = about ? tr("Не сохранено", "Not saved") : failure(error);
+      }
+    }
+    for (const item of list) {
+      item.input.oninput = () => {
+        item.error.textContent = "";
+        touch();
+      };
+    }
+    const actions = el("div", null, "actions");
+    actions.append(state, discard, save);
+    box.append(fields, actions);
+    save.disabled = discard.disabled = true;
+    const refresh = (fresh) => {
+      for (const item of list) {
+        if (item.name === "threshold") item.refresh(fresh.threshold);
+        if (item.name === "virtual_amount" && counted(fresh) != null) item.refresh(counted(fresh));
+      }
+    };
+    return { box, dirty, kept: () => busy || dirty(), refresh };
   }
 
-  function line(source, redraw) {
+  function line(source, form) {
     const box = el("div", null, "balance" + (source.low ? " low" : ""));
     const main = source.components[0];
     const tile = el("span", null, "tile tone-" + (source.low ? "warn" : TONES[main] || "accent"));
@@ -210,47 +284,88 @@ window.Balances = (() => {
       ? problem(source.problem)
       : source.virtual_outdated && tr("Ключ заменён: задайте «Мой баланс» заново.", "The key was replaced: set “My balance” again.");
     if (note) box.append(el("small", note, "balance-note"));
-    if (source.amounts.length || source.can_set_virtual || source.can_add_management_key) {
-      const form = settings(source, redraw);
-      form.hidden = true;
+    if (form) {
       const toggle = el("button", null, "icon-button");
       toggle.type = "button";
       toggle.title = tr("Настроить", "Set up");
       toggle.setAttribute("aria-label", toggle.title + ": " + source.title);
-      toggle.setAttribute("aria-expanded", "false");
-      toggle.append(icon("settings"));
-      toggle.onclick = () => {
-        form.hidden = !form.hidden;
-        toggle.setAttribute("aria-expanded", String(!form.hidden));
+      const show = (open) => {
+        form.open = open;
+        form.box.hidden = !open;
+        toggle.setAttribute("aria-expanded", String(open));
       };
+      toggle.append(icon("settings"));
+      toggle.onclick = () => show(!form.open);
+      show(form.open);
+      form.toggle = toggle;
       actions.append(toggle);
-      box.append(form);
+      box.append(form.box);
     }
     return box;
   }
 
   let session = 0; // a reply that arrives after signing out is not shown
+  let forms = new Map(); // by account: what is open and typed outlives a redraw
+  let shown = [];
+  let saves = 0; // figures asked for before a save are older than its answer
+  // Saves go one after another: each answer lists every account, so a late one would show old figures.
+  let queue = Promise.resolve();
+  function inTurn(send) {
+    const asked = session;
+    const turn = queue.then(() => (asked === session ? send() : null));
+    queue = turn.catch(() => null);
+    return turn;
+  }
+  const hasChanges = () => [...forms.values()].some((form) => form.dirty());
 
   // Signing out: removes the figures and a key that was typed but not saved.
   function clear(target) {
     session += 1;
+    forms = new Map();
+    shown = [];
     target.hidden = true;
     target.replaceChildren();
   }
 
-  function draw(target, balances) {
+  function draw(target, balances, done = null) {
     target.hidden = false;
+    shown = balances;
+    const before = forms;
+    const active = document.activeElement; // before the forms move to their new rows
+    forms = new Map();
     if (!balances.length)
       return target.replaceChildren(
         el("p", tr("Платных подключений пока нет.", "There are no paid connections yet."), "muted"),
       );
     const drawn = session;
-    const redraw = (reply) => {
-      if (drawn === session) draw(target, reply.balances);
+    // After saving (new figures) or discarding (none) only this account's form starts afresh.
+    const redraw = (reply, { id }) => {
+      if (drawn !== session) return;
+      if (reply) saves += 1;
+      const active = document.activeElement;
+      const own = !active || active === document.body || Boolean(forms.get(id)?.box.contains?.(active));
+      forms.delete(id);
+      draw(target, reply || shown, { id, saved: Boolean(reply) });
+      if (own) forms.get(id)?.toggle.focus({ preventScroll: true });
+    };
+    const formOf = (source) => {
+      const old = before.get(source.id);
+      if (old?.kept()) {
+        old.refresh(source);
+        forms.set(source.id, old);
+        return old;
+      }
+      if (!source.amounts.length && !source.can_set_virtual && !source.can_add_management_key) return null;
+      const current = done?.id === source.id;
+      const form = { ...settings(source, redraw, current && done.saved), open: current || Boolean(old?.open) };
+      forms.set(source.id, form);
+      return form;
     };
     const list = el("div", null, "card balance-list");
-    list.append(...balances.map((source) => line(source, redraw)));
+    list.append(...balances.map((source) => line(source, formOf(source))));
     target.replaceChildren(list);
+    // Moving a form in the page drops the focus: give it back to the field being typed in.
+    if ([...forms.values()].some((form) => form.box.contains?.(active))) active.focus({ preventScroll: true });
   }
 
   // Works with any answer on the screen: figures, no connections, or an error.
@@ -258,11 +373,11 @@ window.Balances = (() => {
     const refresh = document.getElementById?.("balances-refresh");
     if (!refresh) return;
     refresh.onclick = async () => {
-      const asked = session;
+      const asked = session, before = saves;
       refresh.disabled = true;
       try {
         const { balances } = await api("/api/balances?refresh=true");
-        if (asked === session) draw(target, balances);
+        if (asked === session && before === saves) draw(target, balances);
       } catch {
         // what is on the screen stays
       } finally {
@@ -272,15 +387,21 @@ window.Balances = (() => {
   }
 
   async function render(target) {
-    const asked = session;
+    const asked = session, before = saves;
     bindRefresh(target);
     try {
       const { balances } = await api("/api/balances");
-      if (asked === session) draw(target, balances);
+      if (asked === session && before === saves) draw(target, balances);
     } catch {
-      if (asked !== session) return;
-      clear(target);
-      target.hidden = false;
+      if (asked !== session || before !== saves) return;
+      // What is typed stays, with the figures known before.
+      if ([...forms.values()].some((form) => form.kept())) draw(target, shown);
+      else {
+        forms = new Map();
+        shown = [];
+        target.hidden = false;
+        target.replaceChildren();
+      }
       target.append(el("p", tr("Не удалось получить балансы.", "Could not get the balances."), "muted"));
     }
   }
@@ -312,5 +433,5 @@ window.Balances = (() => {
     );
   }
 
-  return { render, clear, summary, warning, draw, describe };
+  return { render, clear, hasChanges, summary, warning, draw, describe };
 })();

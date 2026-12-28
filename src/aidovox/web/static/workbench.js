@@ -28,7 +28,7 @@ const messages = {
     workbench: "Рабочий стенд · текстовый прогон", logout: "Выйти", tasks: "Сценарии", history: "История прогонов", library: "Персональные данные",
     notice: "Стенд для разработки: провайдеры STT/LLM/TTS и SIP настраиваются через профили; PSTN-звонок — только по отдельному подтверждению. Палитра и тема переключаются в шапке.",
     theme: "Тема", themeSystem: "Системная", themeLight: "Светлая", themeDark: "Тёмная",
-    palette: "Палитра", paletteWarm: "Warm Paper", paletteCalm: "Calm Operations (A)", paletteNordic: "Nordic Frost (D)", appearance: "Оформление",
+    appearance: "Оформление",
     setupHelp: "Создайте первый аккаунт администратора. Одноразовый токен находится в журнале приложения.", setupConfirm: "Повторите пароль", setupPasswordMismatch: "Пароли не совпадают.",
     setup: "Создать администратора", login: "Войти", setupToken: "Токен первого запуска из локальной консоли", username: "Имя пользователя", password: "Пароль (от 12 символов)",
     activeRun: "Идёт текстовый прогон.", returnCall: "К управлению", createDemo: "Создать тестовый сценарий",
@@ -202,7 +202,7 @@ const messages = {
     workbench: "Workbench · text simulation", logout: "Sign out", tasks: "Scenarios", history: "Simulation history", library: "Personal data",
     notice: "Development workbench: STT/LLM/TTS and SIP providers are configured via profiles; PSTN calls run only with explicit approval. Palette and theme are switchable in the header.",
     theme: "Theme", themeSystem: "System", themeLight: "Light", themeDark: "Dark",
-    palette: "Palette", paletteWarm: "Warm Paper", paletteCalm: "Calm Operations (A)", paletteNordic: "Nordic Frost (D)", appearance: "Appearance",
+    appearance: "Appearance",
     setupHelp: "Create the first administrator account. Find the one-time token in the application log.", setupConfirm: "Confirm password", setupPasswordMismatch: "Passwords do not match.",
     setup: "Create administrator", login: "Sign in", setupToken: "First-run token from the local console", username: "Username", password: "Password (at least 12 characters)",
     activeRun: "A text simulation is running.", returnCall: "Open controls", createDemo: "Create test scenario",
@@ -365,7 +365,16 @@ let factDraft = null, deletingFact = null;
 let outputDraft = null, deletingOutput = null, inheritRetention = false;
 const busyButtons = new Set();
 const terminal = c => c && ["completed", "failed", "cancelled"].includes(c.state);
-const note = key => { $("message").dataset.i18n = key; $("message").textContent = t(key); };
+// What went well leaves by itself, the rest stays until it is closed or the next action.
+const DONE = new Set(["applied", "copied", "draftSaved", "externalConfirmed", "prefsSaved", "saved", "valid", "voiceProfileSaved"]);
+const note = key => { const text = t(key); if (DONE.has(key)) $("message").dataset.done = text; $("message").dataset.i18n = key; $("message").textContent = text; };
+// Polls run every second: a lost connection is told once, also after the message was closed, and
+// the message leaves when the connection is back.
+const offline = new Set();
+function connected(poll, ok) {
+  if (!ok) { if (!offline.size) note("lost"); offline.add(poll); }
+  else if (offline.delete(poll) && !offline.size && $("message").textContent === t("lost")) clearMessage();
+}
 const clearMessage = () => { delete $("message").dataset.i18n; $("message").textContent = ""; };
 
 function translate() {
@@ -490,6 +499,7 @@ function show(view) {
 async function showLogin() {
   administrator=false;
   sessionEpoch += 1;
+  offline.clear(); // the next account is told about its own connection
   window.Bridge?.leave();
   window.Workspace?.reset();
   Library.reset();
@@ -740,37 +750,6 @@ function reconcileParticipants() {
 function applyDraft(doc) {
   $("document").value = JSON.stringify(doc, null, 2);
   invalidateDraft(); drawEditor();
-}
-
-// In-app confirmation dialog instead of the browser's native confirm().
-function askConfirm(message, { title, ok, danger = false } = {}) {
-  return new Promise(resolve => {
-    const ru = language === "ru", previous = document.activeElement;
-    const backdrop = document.createElement("div"); backdrop.className = "modal-backdrop confirm-backdrop";
-    const dialog = document.createElement("div"); dialog.className = "modal confirm-modal";
-    dialog.setAttribute("role", "alertdialog"); dialog.setAttribute("aria-modal", "true");
-    const heading = document.createElement("h2"); heading.id = "confirm-title"; heading.textContent = title || (ru ? "Подтвердите действие" : "Please confirm");
-    const body = document.createElement("p"); body.className = "modal-body"; body.id = "confirm-text"; body.textContent = message;
-    dialog.setAttribute("aria-labelledby", heading.id); dialog.setAttribute("aria-describedby", body.id);
-    const actions = document.createElement("div"); actions.className = "actions";
-    const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = ru ? "Отмена" : "Cancel";
-    const accept = document.createElement("button"); accept.type = "button"; accept.className = danger ? "danger" : "primary";
-    accept.textContent = ok || (ru ? "Подтвердить" : "Confirm");
-    actions.append(cancel, accept); dialog.append(heading, body, actions); backdrop.append(dialog);
-    const onKey = event => {
-      if (event.key === "Escape") { event.preventDefault(); done(false); }
-      else if (event.key === "Tab") { event.preventDefault(); (document.activeElement === accept ? cancel : accept).focus(); }
-    };
-    function done(value) {
-      document.removeEventListener("keydown", onKey, true); backdrop.remove();
-      if (previous && previous.focus) previous.focus();
-      resolve(value);
-    }
-    cancel.onclick = () => done(false); accept.onclick = () => done(true);
-    backdrop.addEventListener("click", event => { if (event.target === backdrop) done(false); });
-    document.addEventListener("keydown", onKey, true);
-    document.body.append(backdrop); accept.focus();
-  });
 }
 
 function pickerControl(parent, id, labelText, tag = "select") {
@@ -1122,7 +1101,7 @@ function retryView(advice) {
 
 function summaryLine(parent, label, value) {
   const line = document.createElement("p"), strong = document.createElement("strong"), content = document.createElement("span");
-  strong.textContent = `${label}: `;
+  strong.textContent = parent.id === "draft-summary" ? label : `${label}: `; // there the value is on its own line
   content.textContent = Array.isArray(value) ? value.join(" · ") : String(value ?? "—");
   line.append(strong, content); parent.append(line);
 }
@@ -1547,11 +1526,11 @@ function drawOptions() {
   }
 }
 
-async function openCall(id) {
+async function openCall(id, wanted = () => true) {
   evidenceDraft = null; evidenceRequest = null; $("evidence-quote").value = "";
   for (const id of ["evidence-field", "evidence-event", "field-ref", "action-ref"]) $(id).dataset.optionsKey = "";
   const version = editVersion, next = await api(`/api/simulations/${id}`);
-  if (version !== editVersion) return;
+  if (version !== editVersion || !wanted()) return;
   call = next; lastEvent = 0; $("transcript").replaceChildren();
   drawOptions();
   show("call-panel"); drawCall();
@@ -1608,7 +1587,7 @@ function renderIntegrationChooser(parent) {
   const sip = document.createElement("button"); sip.textContent = t("integrationSip");
   const telnyx = document.createElement("button"); telnyx.textContent = t("integrationTelnyx");
   const cancel = document.createElement("button"); cancel.textContent = t("integrationCancel");
-  actions.append(sip, telnyx, cancel); card.append(actions);
+  actions.append(cancel, sip, telnyx); card.append(actions);
   sip.onclick = () => { integrationAdd = "sip"; loadTelephony(); };
   telnyx.onclick = () => { integrationAdd = "telnyx"; loadTelephony(); };
   cancel.onclick = () => { integrationAdd = null; loadTelephony(); };
@@ -1647,7 +1626,7 @@ function renderTelnyxPlan(box, plan, onApplied) {
   const cancel = document.createElement("button"); cancel.textContent = t("integrationCancel");
   const preview = document.createElement("button");
   preview.textContent = t("telnyxRefreshPlan");
-  actions.append(preview, apply, cancel); box.append(actions);
+  actions.append(cancel, preview, apply); box.append(actions);
   const markChanged = () => {
     apply.disabled = number.value !== plan.caller_id || profile.value !== plan.outbound_profile_id;
   };
@@ -1682,7 +1661,7 @@ function telnyxCard(report, open) {
   token.placeholder = t(report.configured ? "telnyxTokenStored" : "telnyxToken");
   const save = document.createElement("button"); save.className = "primary"; save.textContent = t("telnyxSave");
   const check = document.createElement("button"); check.textContent = t("telnyxCheck");
-  const actions = document.createElement("div"); actions.className = "actions"; actions.append(save, check);
+  const actions = document.createElement("div"); actions.className = "actions"; actions.append(check, save);
   body.append(voiceField("telnyxToken", token), actions);
 
   const list = document.createElement("div"); list.className = "telnyx-checks";
@@ -1760,8 +1739,8 @@ function sipCard(profile, registration, open) {
   const actions = document.createElement("div"); actions.className = "actions";
   const save = document.createElement("button"); save.className = "primary"; save.textContent = t("saveProfile");
   const check = document.createElement("button"); check.textContent = t("telephonyCheck");
-  actions.append(save, check);
-  if (configured) { const remove = document.createElement("button"); remove.className = "btn-compact danger"; remove.textContent = t("integrationRemove"); actions.append(remove);
+  actions.append(check, save);
+  if (configured) { const remove = document.createElement("button"); remove.className = "danger"; remove.textContent = t("integrationRemove"); actions.prepend(remove);
     remove.onclick = event => { event.preventDefault(); run(async () => {
       await api("/api/telephony/profile", null, "DELETE");
       integrationAdd = null; openIntegration = null; await loadTelephony();
@@ -1846,8 +1825,8 @@ async function renderSupervision() {
   const scenario = document.createElement("div"); scenario.className = "status-lines"; card.append(scenario);
   const scenarioLabel = document.createElement("p"); scenarioLabel.className = "muted"; scenarioLabel.textContent = t("supervisionScenario");
   const select = document.createElement("select"); select.className = "supervision-select";
-  const apply = document.createElement("button"); apply.className = "btn-compact"; apply.textContent = t("supervisionApply");
-  const latest = document.createElement("button"); latest.className = "btn-compact"; latest.textContent = t("supervisionLatest");
+  const apply = document.createElement("button"); apply.textContent = t("supervisionApply");
+  const latest = document.createElement("button"); latest.textContent = t("supervisionLatest");
   const current = document.createElement("p"); current.className = "muted";
   const actions = document.createElement("div"); actions.className = "actions"; actions.append(select, apply, latest);
   scenario.append(scenarioLabel, actions, current);
@@ -2079,47 +2058,26 @@ document.querySelectorAll("[data-theme-value]").forEach(button => button.addEven
   theme = button.dataset.themeValue; localStorage.setItem(THEME_KEY, theme); $("appearance-menu").open = false; applyTheme();
 }));
 applyTheme();
-const PALETTE_KEY = "aidovox_ui_palette";
-let palette = localStorage.getItem(PALETTE_KEY) || "warm";
-function applyPalette() {
-  const root = document.documentElement;
-  if (root && root.dataset) {
-    if (palette === "warm") delete root.dataset.palette; else root.dataset.palette = palette;
-  }
-  document.querySelectorAll("[data-palette-value]").forEach(button => {
-    button.setAttribute("aria-pressed", String(button.dataset.paletteValue === palette));
-  });
-}
-document.querySelectorAll("[data-palette-value]").forEach(button => button.addEventListener("click", () => {
-  palette = button.dataset.paletteValue; localStorage.setItem(PALETTE_KEY, palette); $("appearance-menu").open = false; applyPalette();
-}));
-applyPalette();
-if (typeof document.addEventListener === "function") {
-  document.addEventListener("click", event => {
-    document.querySelectorAll("details.menu[open]").forEach(menu => {
-      if (!menu.contains(event.target) || event.target.closest(".menu-pop button")) menu.open = false;
-    });
-  });
-}
 async function loadHistory() { await window.Calls.history(); }
 
 document.querySelectorAll("[data-home]").forEach(logo => logo.addEventListener("click", () => {
   if (currentAccount) document.querySelector('#rail [data-route="home"]')?.click();
 }));
-document.querySelectorAll("[data-route]").forEach(button => button.addEventListener("click", () => run(async () => {
+async function openRoute(name) {
   if (Library.hasChanges()) {note("unsaved");return}
   if (dirty) {
     if (!(await askConfirm(language==="ru"?"Несохранённые изменения сценария будут потеряны.":"Unsaved scenario changes will be lost.", { title: language==="ru"?"Выйти без сохранения?":"Discard changes?", ok: language==="ru"?"Выйти":"Discard", danger: true }))) return;
     dirty=false;editVersion++;
   }
-  if (await window.Workspace?.route(button.dataset.route)) return;
-  if (button.dataset.route === "tasks") await loadTasks();
-  else if (button.dataset.route === "library") await Library.open("people");
-  else if (button.dataset.route === "models") await loadModels();
-  else if (button.dataset.route === "status") await loadStatus();
-  else if (button.dataset.route === "telephony") await loadTelephony();
+  if (await window.Workspace?.route(name)) return;
+  if (name === "tasks") await loadTasks();
+  else if (name === "library") await Library.open("people");
+  else if (name === "models") await loadModels();
+  else if (name === "status") await loadStatus();
+  else if (name === "telephony") await loadTelephony();
   else await loadHistory();
-}, button)));
+}
+document.querySelectorAll("[data-route]").forEach(button => button.addEventListener("click", () => run(() => openRoute(button.dataset.route), button)));
 $("auth-form").addEventListener("submit", event => { event.preventDefault(); run(async () => {
   const form = event.target, username = form.elements.username.value, password = form.elements.password.value;
   if (setup) {
@@ -2139,7 +2097,7 @@ $("editor-mode").onclick = () => run(() => {
 }, $("editor-mode"));
 $("discard").onclick = () => { editTask(); note("draftSaved"); };
 $("back-editor").onclick = () => { $("confirm-check").checked = false; show("editor"); updateButtons(); };
-window.addEventListener("beforeunload", event => { if (dirty || Library.hasChanges() || window.Assistant?.hasChanges()) { event.preventDefault(); event.returnValue = ""; } });
+window.addEventListener("beforeunload", event => { if (dirty || Library.hasChanges() || window.Assistant?.hasChanges() || window.Balances?.hasChanges()) { event.preventDefault(); event.returnValue = ""; } });
 $("save").onclick = () => run(async () => {
   if (factDraft || outputDraft) { note(factDraft ? "factApplyFirst" : "outputApplyFirst"); return; }
   if (reconcileParticipants()) { drawEditor(); return; }
@@ -2266,18 +2224,30 @@ async function discoverActiveRun() {
   updateButtons();
 }
 
+let expiredDraft = false; // told once, not on every poll
 async function pollState() {
   updateClock();
   if (!csrf || polling) return;
   polling = true;
   try {
-    if (activeId) refreshActive(await api(`/api/simulations/${activeId}`));
+    // Only an answer tells that the connection is back.
+    const answered = () => { expiredDraft = false; connected("run", true); };
+    if (activeId) { refreshActive(await api(`/api/simulations/${activeId}`)); answered(); }
     else if (discoverySnapshotId && Date.now() >= nextDiscoveryAt && Date.now() < discoveryUntil) {
       nextDiscoveryAt = Date.now() + DISCOVERY_INTERVAL_MS;
       await discoverActiveRun();
+      answered();
     }
+    else if (!discoverySnapshotId || Date.now() >= discoveryUntil) offline.delete("run"); // nothing to ask about any more
   }
-  catch (error) { if (error.status === 401) { if (Library.hasChanges()) Library.expire(); else if(task && dirty) note("draftSession"); else await showLogin(); } else if (error.message !== "stale_session") note("lost"); }
+  catch (error) {
+    if (error.status === 401) {
+      if (Library.hasChanges()) Library.expire();
+      else if (!task || !dirty) await showLogin();
+      else if (!expiredDraft) { expiredDraft = true; note("draftSession"); }
+    }
+    else if (error.message !== "stale_session") connected("run", false);
+  }
   finally { polling = false; }
 }
 setInterval(pollState, 1000);

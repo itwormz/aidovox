@@ -88,6 +88,8 @@ class BalanceSettings(StrictModel):
     threshold: float | None = Field(default=None, ge=0, le=1_000_000)
     # Starts counting from now; null removes the virtual balance.
     virtual_amount: float | None = Field(default=None, gt=0, le=1_000_000)
+    # OpenRouter only; null deletes the saved key.
+    management_key: str | None = Field(default=None, min_length=8, max_length=500)
 
 
 @dataclass(frozen=True)
@@ -126,20 +128,30 @@ class BalanceService:
         self.clock = clock
         self._transport = transport
         self._cache: dict[str, tuple[float, list[BalanceView]]] = {}
+        self._saves: dict[str, int] = {}
 
     async def report(self, account_id: str, *, refresh: bool = False) -> list[BalanceView]:
         cached = self._cache.get(account_id)
         if cached and not refresh and self.clock() - cached[0] < CACHE_SECONDS:
             return cached[1]
+        saves = self._saves.get(account_id)
         views = await asyncio.gather(
             *(self._view(account_id, source) for source in self._sources(account_id))
         )
-        self._cache[account_id] = (self.clock(), list(views))
+        if saves == self._saves.get(account_id):  # otherwise it may hold the old settings
+            self._cache[account_id] = (self.clock(), list(views))
         return list(views)
 
+    def _changed(self, account_id: str) -> None:
+        self._saves[account_id] = self._saves.get(account_id, 0) + 1
+        self._cache.pop(account_id, None)
+
     async def update(self, account_id: str, source_id: str, settings: BalanceSettings) -> None:
-        """Save the given fields only."""
+        """Save the given fields only; nothing is saved when a provider refuses one of them."""
         source = self._source(account_id, source_id)
+        replace_key = "management_key" in settings.model_fields_set
+        if replace_key and source.provider != OPENROUTER:
+            raise BalanceError("management_key_not_supported")
         changes: dict[str, object] = {}
         saved = self._saved(account_id, source_id)
         if saved is None or saved["virtual_amount"] is None:
@@ -152,27 +164,51 @@ class BalanceService:
             if settings.virtual_amount is not None:
                 if source.provider != OPENROUTER:
                     raise BalanceError("virtual_not_supported")
-                key = await self._openrouter("/key", source.token)
-                usage = _number(key.get("usage"))
+                spent = await self._openrouter("/key", source.token)
+                usage = _number(spent.get("usage"))
                 if usage is None:
                     raise BalanceError("virtual_not_supported")
                 changes["virtual_usage"] = usage
                 changes["virtual_at"] = datetime.now(UTC).isoformat()
-        with self.db.transaction() as connection:
-            connection.execute(
-                "INSERT OR IGNORE INTO balance_settings(account_id, source) VALUES (?, ?)",
-                (account_id, source_id),
-            )
-            for column, value in changes.items():
+        key = (settings.management_key or "").strip()
+        if settings.management_key is not None and not key:  # only null deletes the saved one
+            raise BalanceError("management_key_rejected")
+        if key:
+            try:
+                await self._openrouter("/credits", key)  # refuse a key that cannot read it
+            except httpx.HTTPStatusError as error:
+                if error.response.status_code not in (401, 403):
+                    raise
+                raise BalanceError("management_key_rejected") from error
+        previous = self._management_key(account_id) if replace_key else None
+        stored = False
+        try:
+            with self.db.transaction() as connection:
                 connection.execute(
-                    f"UPDATE balance_settings SET {column} = ? WHERE account_id = ? AND source = ?",  # noqa: S608
-                    (value, account_id, source_id),
+                    "INSERT OR IGNORE INTO balance_settings(account_id, source) VALUES (?, ?)",
+                    (account_id, source_id),
                 )
-        self._cache.pop(account_id, None)
+                for column, value in changes.items():
+                    connection.execute(
+                        f"UPDATE balance_settings SET {column} = ?"  # noqa: S608
+                        " WHERE account_id = ? AND source = ?",
+                        (value, account_id, source_id),
+                    )
+                # Last, so that a failed write to the database leaves the key as it was.
+                if replace_key:
+                    stored = True
+                    self._store_management_key(account_id, key)
+        except Exception:
+            if stored:  # the commit failed, or the file did after it was replaced
+                self._store_management_key(account_id, previous or "")
+            raise
+        self._changed(account_id)
 
-    async def save_management_key(self, account_id: str, token: str) -> None:
-        """Keep the optional OpenRouter key that may read the whole account's credit."""
-        await self._openrouter("/credits", token)  # refuse a key that cannot do it
+    def _store_management_key(self, account_id: str, token: str) -> None:
+        """The optional OpenRouter key that may read the whole account's credit."""
+        if not token:
+            self._management_path(account_id).unlink(missing_ok=True)
+            return
         ensure_private_directory(self.directory)
         path = self._management_path(account_id)
         temporary = path.with_suffix(".tmp")
@@ -183,11 +219,6 @@ class BalanceService:
             os.close(descriptor)
         os.replace(temporary, path)
         ensure_private_file(path)
-        self._cache.pop(account_id, None)
-
-    def clear_management_key(self, account_id: str) -> None:
-        self._management_path(account_id).unlink(missing_ok=True)
-        self._cache.pop(account_id, None)
 
     def _management_path(self, account_id: str) -> Path:
         return self.directory / f"{account_id}.openrouter-management.token"

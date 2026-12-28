@@ -19,7 +19,9 @@ window.Calls = (() => {
   const NAMES = { ru: "Russian", en: "English", es: "Spanish", uk: "Ukrainian" };
   let items = [],
     current = null,
+    onWay = null, // what is loading for this screen: { key, again }; a language switch asks for it again
     filter = "all",
+    wanted = "", // what is searched for, in the history and in the list next to a call
     ticket = 0;
 
   const locale = () => (language === "ru" ? "ru-RU" : "en-GB");
@@ -68,15 +70,29 @@ window.Calls = (() => {
     ].sort((a, b) => b.at - a.at);
     return items;
   }
-  const openItem = (item) => (item.simulation ? openCall(item.id) : open(item.key));
+  // The last choice wins: the given check tells whether nothing else was chosen while this one loads.
+  async function choose(key, again, work) {
+    const mine = ++ticket,
+      from = screens,
+      account = currentAccount;
+    onWay = { key, again };
+    try {
+      return await work(() => mine === ticket && from === screens && account === currentAccount);
+    } finally {
+      if (mine === ticket) onWay = null;
+    }
+  }
+  function openItem(item, beside = false) {
+    if (!item.simulation) return open(item.key, beside);
+    return choose(item.key, () => openItem(item, beside), (wanted) => openCall(item.id, wanted));
+  }
 
   // History ------------------------------------------------------------------
-  function matches(item) {
+  function matches(item, words) {
     const tone = OUTCOME_TONES[item.outcome?.outcome];
     if (filter === "solved" && tone !== "ok") return false;
     if (filter === "open" && (!tone || tone === "ok")) return false;
-    const wanted = $("find-call").value.trim().toLowerCase();
-    return !wanted || [titleOf(item), about(item), item.phone].join(" ").toLowerCase().includes(wanted);
+    return !words || [titleOf(item), about(item), item.phone].join(" ").toLowerCase().includes(words);
   }
   function callRow(item) {
     const line = node("div", null, "call-row");
@@ -109,12 +125,13 @@ window.Calls = (() => {
     input.maxLength = 200;
     input.setAttribute("aria-label", tr("Название звонка", "Call name"));
     const save = node("button", tr("Сохранить", "Save"), "primary");
-    form.append(input, save, button(tr("Отмена", "Cancel"), done));
+    form.append(input, button(tr("Отмена", "Cancel"), done), save);
     form.onsubmit = (event) => {
       event.preventDefault();
       run(async () => {
         const { title } = await api(`${root}/history/${encodeURIComponent(item.key)}/title`, { title: input.value }, "PUT");
-        item.title = title || item.scenario;
+        // The list may have been loaded anew since this call was drawn.
+        for (const x of [item, ...items.filter((other) => other.key === item.key)]) x.title = title || item.scenario;
         done();
       }, save);
     };
@@ -124,7 +141,8 @@ window.Calls = (() => {
     setTimeout(() => input.select());
     return form;
   }
-  function drawHistory() {
+  // The filters and the calls by day, both for the history and for the list next to a call.
+  function fill(list, draw, rowOf) {
     const chips = node("div", null, "chips");
     for (const [name, text] of [
       ["all", tr("Все", "All")],
@@ -135,35 +153,89 @@ window.Calls = (() => {
         text,
         () => {
           filter = name;
-          drawHistory();
+          draw();
         },
         "chip",
       );
       chip.setAttribute("aria-pressed", String(filter === name));
       chips.append(chip);
     }
-    const list = $("history");
     list.replaceChildren(chips);
+    const words = wanted.trim().toLowerCase();
     let title = "",
       box;
-    for (const item of items.filter(matches)) {
+    for (const item of items.filter((x) => matches(x, words))) {
       if (day(item.at) !== title) {
         title = day(item.at);
         box = node("div", null, "call-list");
         list.append(node("h2", title, "day"), box);
       }
-      box.append(callRow(item));
+      box.append(rowOf(item));
     }
     if (!box) list.append(info(items.length ? tr("Ничего не найдено.", "Nothing found.") : t("noRuns")));
   }
-  async function history() {
-    const version = editVersion,
-      account = currentAccount;
-    await load();
-    if (version !== editVersion || account !== currentAccount) return;
-    show("history-panel");
-    drawHistory();
+  function drawHistory() {
+    wanted = $("find-call").value;
+    fill($("history"), drawHistory, callRow);
   }
+  // Next to an open call: two lines a call, the open one marked.
+  function sideRow(item) {
+    const line = button("", () => {
+      if (item.key !== current || onWay) return openItem(item, true);
+    }, "side-call");
+    const code = item.outcome?.outcome;
+    const result = item.simulation ? tr("Симуляция", "Simulation") : code ? outcomeText(code) : "";
+    const lineOf = (...parts) => {
+      const box = node("span", null, "side-line");
+      box.append(...parts);
+      return box;
+    };
+    line.title = titleOf(item);
+    line.append(
+      lineOf(node("strong", titleOf(item)), node("span", time(item.at), "call-time")),
+      lineOf(node("small", item.recipient || ""), node("small", result, "side-result tone-" + ((!item.simulation && OUTCOME_TONES[code]) || "none"))),
+    );
+    if (item.key === current) line.setAttribute("aria-current", "true");
+    return line;
+  }
+  // at: "same" keeps the place in the list, "chosen" also puts the keyboard on the open call, "top" shows the first found, "open" the open call.
+  function drawSide(side, at = "same") {
+    const [find, list] = side.children;
+    side.setAttribute("aria-label", t("callsHome"));
+    find.placeholder = tr("Поиск звонков", "Search calls");
+    find.setAttribute("aria-label", find.placeholder);
+    const place = list.scrollTop,
+      focused = document.activeElement,
+      inside = list.contains(focused),
+      chip = inside && focused.classList.contains("chip") && focused.textContent;
+    fill(list, () => drawSide(side, "top"), sideRow);
+    const open = list.querySelector("[aria-current]");
+    list.scrollTop = ["same", "chosen"].includes(at) ? place : at === "open" && open ? open.offsetTop - list.clientHeight / 2 : 0;
+    // The list is drawn anew; the keyboard stays where it was. A row is disabled while its call loads and loses the focus.
+    if (!chip && (inside || (at === "chosen" && focused === document.body))) open?.focus({ preventScroll: true });
+    else if (chip) [...list.querySelectorAll(".chip")].find((x) => x.textContent === chip)?.focus();
+  }
+  function sideList() {
+    const side = node("aside", null, "calls-side");
+    const find = node("input");
+    find.type = "search";
+    find.value = wanted;
+    find.oninput = () => {
+      wanted = find.value;
+      drawSide(side, "top");
+    };
+    side.append(find, node("div", null, "side-list"));
+    return side;
+  }
+  const history = () => choose(null, history, async (still) => {
+    const version = editVersion;
+    await load();
+    if (!still() || version !== editVersion) return;
+    const words = $("record-panel").hidden ? "" : wanted; // back from a call: the same list
+    show("history-panel");
+    $("find-call").value = words;
+    drawHistory();
+  });
 
   // One call -----------------------------------------------------------------
   function facts(pairs) {
@@ -197,10 +269,22 @@ window.Calls = (() => {
     return button(
       text,
       async () => {
+        const mine = ++ticket, // a call that is still loading does not take the place of the one in question
+          from = screens,
+          key = current;
+        onWay = null;
         if (!(await askConfirm(question, { ok: tr("Удалить", "Delete"), danger: true }))) return;
         before?.();
         await api("/api/artifacts/" + encodeURIComponent(id), undefined, "DELETE");
         await load();
+        if (mine !== ticket || from !== screens) {
+          // Something was chosen meanwhile. It stays, but does not show what is gone.
+          const split = $("record-panel").querySelector(".call-split");
+          if (!$("history-panel").hidden) drawHistory();
+          else if (split && current === key && (!onWay || onWay.key === key)) await (items.some((item) => item.key === key) ? open(key, true) : history());
+          else if (split) drawSide(split.firstChild);
+          return;
+        }
         if (items.some((item) => item.key === current)) await open(current);
         else await history();
       },
@@ -242,18 +326,25 @@ window.Calls = (() => {
   function leave() {
     screens += 1;
   }
-  async function open(key) {
-    const mine = ++ticket,
-      from = screens,
-      account = currentAccount;
+  const open = (key, beside = false) => choose(key, () => open(key, beside), (still) => draw(key, beside, still));
+  // After a language switch: the call that is open, or what is on its way.
+  const redraw = () => (onWay ? onWay.again() : open(current, true));
+  async function draw(key, beside, still) {
     await load();
     const item = items.find((x) => x.key === key && !x.simulation);
     if (!item) return false;
     const turns = item.transcript_id
       ? await api(`${root}/history/${encodeURIComponent(item.transcript_id)}?language=${language}`)
       : null;
-    if (mine !== ticket || from !== screens || account !== currentAccount) return true;
+    if (!still()) return true;
     current = key;
+    // Opened from the history or from the list next to a call, the list stays as it is.
+    const kept = $("record-panel").querySelector(".call-split");
+    if (!kept && $("history-panel").hidden) {
+      wanted = "";
+      filter = "all";
+    }
+    const side = kept?.firstChild || sideList();
     show("record-panel");
     const back = button("", history, "text-action back");
     back.append(icon("chevron-left"), tr("Все звонки", "All calls"));
@@ -261,7 +352,7 @@ window.Calls = (() => {
     const drawHead = () => {
       const name = node("div", null, "call-title");
       const heading = node("div", null, "call-heading");
-      heading.append(node("h1", titleOf(item)), renameButton(() => name.replaceChildren(renameForm(item, drawHead))));
+      heading.append(node("h1", titleOf(item)), renameButton(() => name.replaceChildren(renameForm(item, () => { drawHead(); drawSide(side); }))));
       const length = item.outcome?.seconds;
       name.append(
         heading,
@@ -273,9 +364,13 @@ window.Calls = (() => {
       if (item.task_id && item.scenario) head.append(button(tr("Позвонить ещё раз", "Call again"), () => again(item.task_id), "primary"));
     };
     drawHead();
-    const side = node("div", null, "call-side");
-    if (item.outcome) side.append(panel(tr("Итог", "Result"), facts(resultFacts(item.outcome)), ...window.Models.checks(item.outcome)));
-    if (item.audio) side.append(audioPanel(item));
+    const more = node("div", null, "call-side");
+    if (item.outcome) {
+      const result = panel(tr("Итог", "Result"), facts(resultFacts(item.outcome)), ...window.Models.checks(item.outcome));
+      result.classList.add("call-outcome");
+      more.append(result);
+    }
+    if (item.audio) more.append(audioPanel(item));
     const scenario =
       item.task_id && item.scenario
         ? [
@@ -290,7 +385,7 @@ window.Calls = (() => {
           ]
         : [];
     const spoken = Object.keys(NAMES).find((code) => NAMES[code] === item.outcome?.language);
-    side.append(
+    more.append(
       panel(
         tr("О звонке", "About the call"),
         facts([
@@ -308,11 +403,19 @@ window.Calls = (() => {
     const grid = node("div", null, "call-grid-page");
     grid.append(
       turns ? talkPanel(item, turns) : panel(tr("Разговор", "Conversation"), info(tr("Расшифровка не сохранена.", "No transcript was kept."))),
-      side,
+      more,
     );
     const top = [back, head];
     if (item.retry) top.push(info(retryText(item.retry)));
-    $("record-panel").replaceChildren(...top, grid);
+    const page = node("div", null, "call-page");
+    page.append(...top, grid);
+    if (kept) kept.lastChild.replaceWith(page);
+    else {
+      const split = node("div", null, "call-split");
+      split.append(side, page);
+      $("record-panel").replaceChildren(split);
+    }
+    drawSide(side, kept && beside ? "chosen" : "open");
     return true;
   }
   // A repeat opens a new review; the user still places the call.
@@ -409,12 +512,15 @@ window.Calls = (() => {
   async function home() {
     const mine = ++ticket,
       account = currentAccount;
+    onWay = { key: null, again: home };
     const [tasks, calls, report] = await Promise.all([
       api("/api/tasks"),
       load(),
       api("/api/readiness").catch(() => null),
       window.Workspace.lines(),
-    ]);
+    ]).finally(() => {
+      if (mine === ticket) onWay = null;
+    });
     if (mine !== ticket || account !== currentAccount) return;
     const box = $("home");
     const wanted = attention(calls, report);
@@ -497,14 +603,16 @@ window.Calls = (() => {
   function reset() {
     ticket += 1;
     items = [];
-    current = null;
+    current = onWay = null;
     filter = "all";
+    wanted = "";
     for (const id of ["home", "history", "record-panel"]) $(id).replaceChildren();
   }
   return {
     home,
     history,
     open,
+    redraw,
     leave,
     reset,
     drawHistory,

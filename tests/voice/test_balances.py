@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
+from contextlib import contextmanager
 
 import httpx
 import pytest
@@ -86,6 +88,10 @@ def report(service: BalanceService, refresh: bool = True):
     return asyncio.run(service.report("account", refresh=refresh))
 
 
+def save(service: BalanceService, **settings) -> None:
+    asyncio.run(service.update("account", "openrouter.ai", BalanceSettings(**settings)))
+
+
 def openrouter(*components: str) -> Voice:
     return Voice(*((component, "openrouter.ai", KEY) for component in components))
 
@@ -156,18 +162,108 @@ def test_virtual_balance_needs_a_provider_that_reports_spending(make):
 def test_management_key_is_optional_and_checked_before_saving(make):
     build, _ = make
     service = build(openrouter("llm"))
-    with pytest.raises(httpx.HTTPStatusError):
-        asyncio.run(service.save_management_key("account", "ordinary-key"))
+    with pytest.raises(BalanceError, match="management_key_rejected"):
+        save(service, management_key="ordinary-key")
     assert not report(service)[0].management_key
-    asyncio.run(service.save_management_key("account", MANAGER))
+    save(service, management_key=MANAGER)
     (view,) = report(service)
     assert view.management_key
     assert amounts(view) == {"account": 8}
     assert MANAGER not in view.model_dump_json()
     path = service._management_path("account")
     assert path.stat().st_mode & 0o077 == 0
-    service.clear_management_key("account")
+    save(service, management_key=None)
     assert not path.exists()
+
+
+def test_one_request_saves_everything_or_nothing(make):
+    build, _ = make
+    service = build(openrouter("llm"))
+    everything = {"virtual_amount": 8, "threshold": 2}
+    refused = BalanceSettings(**everything, management_key="ordinary-key")
+    with pytest.raises(BalanceError, match="management_key_rejected"):
+        asyncio.run(service.update("account", "openrouter.ai", refused))
+    (view,) = report(service)
+    assert (view.amounts, view.threshold, view.management_key) == ([], 1, False)
+
+    saved = BalanceSettings(**everything, management_key=MANAGER)
+    asyncio.run(service.update("account", "openrouter.ai", saved))
+    (view,) = report(service)
+    assert (amounts(view)["virtual"], view.threshold, view.management_key) == (8, 2, True)
+
+    asyncio.run(service.update("account", "openrouter.ai", BalanceSettings(management_key=None)))
+    (view,) = report(service)
+    assert (amounts(view), view.management_key) == ({"virtual": 8}, False)
+
+
+def test_a_failed_database_write_leaves_the_key_as_it_was(make):
+    build, _ = make
+    service = build(openrouter("llm"))
+    trigger = "CREATE TRIGGER broken BEFORE UPDATE ON balance_settings BEGIN {} END"
+    service.db.connection.execute(trigger.format("SELECT RAISE(ABORT, 'disk full');"))
+    with pytest.raises(sqlite3.Error):
+        save(service, threshold=2, management_key=MANAGER)
+    assert not service._management_path("account").exists()
+
+
+def test_a_failed_commit_brings_the_key_back(make):
+    build, _ = make
+    service = build(openrouter("llm"))
+    save(service, management_key=MANAGER)
+    whole = service.db.transaction
+
+    @contextmanager
+    def broken():
+        with whole() as connection:
+            yield connection
+            raise sqlite3.OperationalError("disk full")
+
+    service.db.transaction = broken
+    with pytest.raises(sqlite3.Error):
+        save(service, threshold=2, management_key=None)
+    service.db.transaction = whole
+    (view,) = report(service)
+    assert (view.threshold, view.management_key) == (1, True)
+
+
+def test_a_blank_key_is_refused_and_deletes_nothing(make):
+    build, _ = make
+    service = build(openrouter("llm"))
+    save(service, management_key=MANAGER)
+    with pytest.raises(BalanceError, match="management_key_rejected"):
+        save(service, management_key=" " * 8)
+    assert report(service)[0].management_key
+
+
+def test_a_busy_provider_does_not_make_the_key_wrong(make):
+    build, providers = make
+    providers.credits = httpx.Response(429)
+    with pytest.raises(httpx.HTTPStatusError):
+        save(build(openrouter("llm")), management_key=MANAGER)
+
+
+def test_a_report_started_before_a_save_is_not_cached(make):
+    build, _ = make
+    service = build(openrouter("llm"))
+    view = service._view
+
+    async def saved_meanwhile(account, source):
+        old = await view(account, source)
+        service._view = view
+        await service.update("account", source.id, BalanceSettings(threshold=7))
+        return old
+
+    service._view = saved_meanwhile
+    report(service)
+    assert report(service, refresh=False)[0].threshold == 7
+
+
+def test_only_openrouter_takes_a_management_key(make):
+    build, _ = make
+    service = build(Voice(("tts", "api.elevenlabs.io", "eleven")))
+    with pytest.raises(BalanceError, match="management_key_not_supported"):
+        settings = BalanceSettings(management_key=MANAGER)
+        asyncio.run(service.update("account", "api.elevenlabs.io", settings))
 
 
 def test_key_limit_is_shown_and_reports_are_cached(make):
@@ -214,7 +310,7 @@ def test_settings_stay_with_their_key_when_other_keys_come_and_go(make):
 def test_failed_account_credit_keeps_the_other_figures(make, reply, problem: str):
     build, providers = make
     service = build(openrouter("llm"))
-    asyncio.run(service.save_management_key("account", MANAGER))
+    save(service, management_key=MANAGER)
     providers.limit, providers.credits = 0.5, reply
     (view,) = report(service)
     assert amounts(view) == {"key_limit": 0.5}
@@ -240,7 +336,6 @@ def test_balance_routes_need_an_administrator_and_a_csrf_token(instance):
     assert client.put(path, json={"threshold": 1}).status_code == 404
     token = client.headers.pop("X-CSRF-Token")
     assert client.put(path, json={"threshold": 1}).status_code == 403
-    assert client.delete(path + "/management-key").status_code == 403
     client.headers["X-CSRF-Token"] = token
     client.cookies.clear()
     assert client.get("/api/balances").status_code == 401

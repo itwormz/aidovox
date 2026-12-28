@@ -55,6 +55,7 @@ window.Workspace = (() => {
     preferences: ["Настройки", "Settings"],
     about: ["О программе", "About"],
     peopleNav: ["Люди и данные", "People and data"],
+    peopleTab: ["Люди", "People"],
     debug: ["Журнал реплик", "Reply log"],
     freeze: ["Стоп-кадр", "Freeze view"],
     follow: ["К последней реплике", "Follow latest"],
@@ -108,8 +109,6 @@ window.Workspace = (() => {
     account: ["Аккаунт", "Account"],
     roleAdministrator: ["администратор", "administrator"],
     roleUser: ["пользователь", "user"],
-    quickSettings: ["Быстрые настройки", "Quick settings"],
-    allSettings: ["Все настройки", "All settings"],
     groupAssistant: ["Разговор", "Conversation"],
     groupConnections: ["Подключения", "Connections"],
     groupData: ["Данные", "Data"],
@@ -258,7 +257,7 @@ window.Workspace = (() => {
     if (!csrf) return;
     if (viewId === "home-panel") run(home);
     else if (viewId === "history-panel") window.Calls.drawHistory();
-    else if (viewId === "record-panel") run(() => window.Calls.open(window.Calls.current));
+    else if (viewId === "record-panel") run(window.Calls.redraw);
     else if (viewId === "assistant-panel" && !window.Assistant.hasChanges()) run(prompts);
   }
   // The assistant's instructions are written in the interface language.
@@ -271,7 +270,7 @@ window.Workspace = (() => {
     if (viewId === "setup-panel" && id !== "setup-panel") $("setup-panel").replaceChildren();
     viewId = id;
     if (id !== "monitor-panel") pinned = [];
-    for (const name of ["home", "queue", "record", "live", "storage", "assistant", "agents", "about", "monitor", "setup", "case", "balances"])
+    for (const name of ["home", "queue", "record", "live", "storage", "assistant", "agents", "about", "monitor", "setup", "case", "balances", "more"])
       $(name + "-panel").hidden = id !== name + "-panel";
     const settings = [
       "setup-panel",
@@ -283,9 +282,8 @@ window.Workspace = (() => {
       "about-panel",
       "balances-panel",
     ].includes(id);
-    if (settings && $("rail-settings").hidden) settingsFrom = from;
-    $("rail-settings").hidden = !settings;
-    $("rail-main").hidden = settings;
+    if (settings && !$("rail").classList.contains("in-settings")) settingsFrom = from === "#more" ? "" : from;
+    $("rail").classList.toggle("in-settings", settings);
     $("calls-heading").hidden = !["queue-panel", "history-panel"].includes(id);
     const section = settings
       ? id === "setup-panel"
@@ -299,16 +297,24 @@ window.Workspace = (() => {
             ? "status"
             : id === "home-panel"
               ? "home"
-              : "history";
+              : id === "more-panel"
+                ? "more"
+                : "history";
+    // On a phone the settings and the diagnostics are opened from "More", and a call covers the tabs.
+    const underMore = settings || section === "status";
+    $("screen-back").hidden = !underMore && id !== "live-panel";
+    const back = $("screen-back").lastElementChild;
+    back.dataset.i18n = underMore ? "more" : "homeTitle";
+    back.textContent = t(back.dataset.i18n);
     for (const n of document.querySelectorAll("#rail [data-route],#call-tabs button")) {
       const current = n.closest("#rail")
         ? section
         : id === "history-panel"
           ? "history"
           : tab;
-      if (n.dataset.route === current) {
+      if (n.dataset.route === current || (n.dataset.route === "more" && underMore)) {
         n.setAttribute("aria-current", "page");
-        // Narrow screens scroll the menu sideways; keep the open item in sight.
+        // A long menu or a row of tabs scrolls; keep the open item in sight.
         if (n.offsetParent) n.scrollIntoView({ block: "nearest", inline: "nearest" });
       } else n.removeAttribute("aria-current");
     }
@@ -403,12 +409,36 @@ window.Workspace = (() => {
     run(async () => {
       if (!(await restoreRoute(settingsFrom))) await home();
     }, $("settings-back"));
+  $("screen-back").onclick = () => document.querySelector(`#rail [data-route="${viewId === "live-panel" ? "home" : "more"}"]`).click();
+  // The menu of a phone: the diagnostics and what the side menu shows for the settings.
+  function drawMore() {
+    const items = [...document.querySelectorAll('#rail-main [data-route="status"], #rail-settings > :not(#settings-back)')];
+    $("more-list").replaceChildren(
+      ...items.map((item) => {
+        const copy = item.cloneNode(true);
+        copy.classList.remove("wide-only");
+        copy.removeAttribute("aria-current");
+        if (item.dataset.route) {
+          copy.disabled = false; // the page it leads to may still be loading
+          copy.append(icon("chevron-right"));
+          copy.onclick = () => run(() => openRoute(item.dataset.route), copy);
+        }
+        return copy;
+      }),
+    );
+  }
   async function route(name) {
     if (name === "settings") name = administrator ? "assistant" : "telephony";
+    // Only a narrow screen has the tab; a wide one shows the same items in the side menu.
+    if (name === "more" && !document.querySelector('#rail [data-route="more"]').offsetWidth) name = "home";
     if (name === "wizard") await wizard();
     else if (name === "home") await home();
     else if (name === "upcoming" || name === "drafts") await queue(name);
     else if (name === "monitor") show("monitor-panel");
+    else if (name === "more") {
+      drawMore();
+      show("more-panel");
+    }
     else if (name === "storage") await storage();
     else if (name === "assistant") await prompts();
     else if (name === "agents") await agents();
@@ -1042,8 +1072,8 @@ window.Workspace = (() => {
     show("live-panel");
     drawLive();
   }
-  function stateText(c) {
-    const alert = openAlert(c);
+  // The call's own screen shows the alert below the state, so there it is not repeated.
+  function stateText(c, alert = openAlert(c)) {
     return (
       (alert ? "⚠ " + alertText(alert.code) + " · " : "") +
       (c.paused
@@ -1082,6 +1112,8 @@ window.Workspace = (() => {
     ];
     hear.prepend(icon("headphones"));
     if (!c.takeover) speak.prepend(icon("mic"));
+    others[0].prepend(icon(c.paused ? "play" : "pause"));
+    others[1].prepend(icon("phone-off"));
     actions.append(hear, speak, ...others);
     return actions;
   }
@@ -1102,7 +1134,8 @@ window.Workspace = (() => {
     $("live-strip").hidden = true;
     if (!c) {
       $("live-strip").replaceChildren();
-      if (live && !$("live-header").querySelector("p")) {
+      const header = $("live-header");
+      if (live && (!header.firstChild || header.querySelector(".live-hero"))) {
         $("live-header").replaceChildren(
           info(
             tr("Звонок завершён", "Call ended") +
@@ -1118,7 +1151,7 @@ window.Workspace = (() => {
       return;
     }
     const alert = openAlert(c);
-    const state = stateText(c);
+    const state = live ? stateText(c, null) : stateText(c);
     const heading = c.title || tr("Телефонный звонок", "Phone call");
     if (!live) {
       $("live-strip").hidden = false;
@@ -1249,11 +1282,11 @@ window.Workspace = (() => {
     if (alert.note) box.append(node("p", alert.note));
     const actions = node("div", null, "actions");
     actions.append(
-      button(tr("Говорить самому", "Speak yourself"), () => takeOver(c), "primary"),
       button(tr("Понятно", "Got it"), () => {
         dismissedAlerts.set(c.key, alert.seq);
         drawLive();
       }),
+      button(tr("Говорить самому", "Speak yourself"), () => takeOver(c), "primary"),
     );
     box.append(actions);
     return box;
@@ -1267,6 +1300,8 @@ window.Workspace = (() => {
     announcedAlerts.set(c.key, alert.seq);
     if (c.takeover) return;
     const text = "⚠ " + alertText(alert.code);
+    // It may cover the strip that leads to the call, so it leads there itself.
+    if (viewId !== "live-panel") $("message").open = () => liveView(c.key);
     $("message").textContent = text + (c.title ? " · " + c.title : "");
     try {
       const audio = new AudioContext();
@@ -1351,6 +1386,7 @@ window.Workspace = (() => {
     loading = true;
     try {
       const data = await api(root);
+      connected("calls", true);
       active = data.calls;
       for (const c of active)
         if (c.hold_alert && !holdAlerted.has(c.key)) {
@@ -1362,7 +1398,8 @@ window.Workspace = (() => {
       drawDial(data.dial);
       drawLive();
     } catch (error) {
-      if (error.message !== "stale_session" && active.length) note("lost");
+      // An ended session is not a lost connection: the other poll tells about it.
+      if (error.message !== "stale_session" && error.status !== 401 && active.length) connected("calls", false);
     } finally {
       loading = false;
     }
@@ -1519,6 +1556,9 @@ window.Workspace = (() => {
   const icons = {
     card: '<rect width="20" height="14" x="2" y="5" rx="2" /><path d="M2 10h20" />',
     bitcoin: '<circle cx="12" cy="12" r="10" /><path d="M9.5 7.5h4a2.25 2.25 0 0 1 0 4.5h-4zM9.5 12h4.5a2.25 2.25 0 0 1 0 4.5H9.5zM11 5.5v2M13.5 5.5v2M11 16.5v2M13.5 16.5v2" />',
+    play: '<path d="M7 4v16l13-8z" />',
+    pause: '<path d="M8 5v14M16 5v14" />',
+    "phone-off": '<path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67M5.19 12.81A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91M22 2 2 22" />',
     phone:
       '<path d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384" />',
     files:
@@ -1870,14 +1910,14 @@ window.Workspace = (() => {
         if (r.reason) text.append(node("small", r.reason));
         card.append(
           text,
-          row(
-            button(tr("Проверить и позвонить", "Review and call"), () => {
-              location.hash = "#preflight-" + r.snapshot_id;
-            }, "primary"),
+          actions(
             button(tr("Отклонить", "Reject"), async () => {
               await api("/api/agents/dial-requests/" + r.request_id + "/reject", {});
               await agentRequests(true);
             }),
+            button(tr("Проверить и позвонить", "Review and call"), () => {
+              location.hash = "#preflight-" + r.snapshot_id;
+            }, "primary"),
           ),
         );
         return card;
@@ -1891,7 +1931,7 @@ window.Workspace = (() => {
     if (id === "home-panel" || id === "live-panel") return "home";
     if (id === "queue-panel") return tab;
     if (id === "setup-panel") return "wizard";
-    if (["storage-panel", "assistant-panel", "agents-panel", "about-panel", "monitor-panel", "balances-panel"].includes(id)) return id.replace("-panel", "");
+    if (["storage-panel", "assistant-panel", "agents-panel", "about-panel", "monitor-panel", "balances-panel", "more-panel"].includes(id)) return id.replace("-panel", "");
     return null;
   }
   return {

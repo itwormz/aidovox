@@ -136,7 +136,7 @@ window.Cases = (() => {
       const id = "case-q-" + question.key;
       const label = el(question.kind === "choice" ? "p" : "label", null, "case-ask");
       label.id = id + "-label";
-      label.append(el("span", question.ask), el("span", " *", "case-required"));
+      label.append(el("span", question.ask), el("span", "\u00a0*", "case-required"));
       const input = control(question);
       if (question.kind === "choice") input.setAttribute("aria-labelledby", label.id);
       else {
@@ -174,7 +174,7 @@ window.Cases = (() => {
     other.type = "button";
     other.onclick = () => render(panel, options);
     const actions = el("div", null, "actions");
-    actions.append(submit, other);
+    actions.append(other, submit);
     form.append(
       actions,
       el("p", tr("Черновик откроется в редакторе. Ничего не сохраняется и никуда не звонит, пока вы его не проверите.",

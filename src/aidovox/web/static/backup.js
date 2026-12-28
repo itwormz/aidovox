@@ -162,7 +162,7 @@ window.Backup = (() => {
     const actions = el("div", null, "actions");
     const apply = el("button", tr("Перезапустить и восстановить", "Restart and restore"), "danger");
     const cancel = el("button", tr("Отменить", "Cancel"));
-    actions.append(apply, cancel);
+    actions.append(cancel, apply);
     const state = status();
     box.append(actions, state);
     apply.onclick = async () => {

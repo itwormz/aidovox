@@ -238,7 +238,7 @@ const Library = (() => {
     const head = el("div", null, "section-head");
     const name = input(`library-section-${group.key}`, text("sectionName"), group.name, v => { group.name = v; }); name.placeholder = text("sectionName");
     const add = el("details", null, "menu"), summary = adder(el("summary"), "addValue"), kinds = el("div", null, "menu-pop");
-    summary.id = `library-add-value-${group.key}`; add.append(summary, kinds);
+    kinds.popover = "manual"; summary.id = `library-add-value-${group.key}`; add.append(summary, kinds);
     for (const item of typesOf()) kinds.append(button(typeLabel(item), `library-add-${group.key}-${item.key}`, () => {
       const key = `new-${++counter}`;
       draft.fields.push({ key, id: null, section: group.key, type: item.key, label: typeLabel(item), value: "", expires: null, reviewed: false });

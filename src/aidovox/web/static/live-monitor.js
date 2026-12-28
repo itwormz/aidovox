@@ -47,7 +47,9 @@ window.LiveMonitor = (() => {
     if (!canvas?.isConnected || document.hidden || !canvas.clientWidth) return;
     const ratio = window.devicePixelRatio || 1, width = canvas.clientWidth, height = canvas.clientHeight;
     if (canvas.width !== Math.round(width * ratio)) { canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio); }
-    const pen = canvas.getContext("2d"), css = getComputedStyle(canvas), color = (name) => css.getPropertyValue(name).trim();
+    const pen = canvas.getContext("2d"), css = getComputedStyle(canvas);
+    // The canvas takes no light-dark() pair, so let the page work out the colour.
+    const color = (name) => { canvas.style.color = `var(${name})`; return css.color; };
     pen.setTransform(ratio, 0, 0, ratio, 0, 0);
     pen.clearRect(0, 0, width, height);
     const now = Date.now(), x = (at) => width - ((now - at) / WINDOW) * width;

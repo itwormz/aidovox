@@ -22,6 +22,6 @@ window.dragRow = (event, title, row, spot, drop) => {
   };
   const handlers = { pointermove: e => { x = e.clientX; y = e.clientY; }, pointerup: () => end(true), pointercancel: () => end(false), keydown: e => { if (e.key === "Escape") end(false); } };
   for (const [name, handler] of Object.entries(handlers)) document.addEventListener(name, handler);
-  row.classList.add("dragging"); document.body.classList.add("sorting"); document.body.append(ghost);
+  row.classList.add("dragging"); document.body.classList.add("sorting"); ghost.popover = "manual"; document.body.append(ghost); ghost.showPopover();
   follow();
 };

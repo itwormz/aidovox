@@ -6,6 +6,47 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.12] - 2026-12-28
+
+### Changed
+
+- **Settings → Balances** has one **Save** and one **Discard** button for each account. Changes
+  are saved together or not at all.
+- New colors and the Golos Text font on every screen, light and dark: a dark blue menu, and the
+  assistant's words in a conversation stand out. The font is part of the app, nothing is loaded
+  from outside.
+- The menu has one **Settings** item, and the language, the theme and the account are under it. On a
+  phone the menu is at the bottom of the screen: Home, Calls, Scenarios, People and **More**, which
+  opens the diagnostics and every settings page.
+- During a call on a phone Listen, Speak yourself, Pause and End stay at the bottom of the screen in
+  place of the menu.
+- An open call has the list of calls next to it on a wide screen, with search and filters. The page of
+  a call starts with its result. Going back to the history keeps the search.
+- During a call the field for a hint is the first one next to the conversation, and the alert is
+  shown once.
+- The scenario summary is easier to read, and on a phone the buttons of the editor stand in two even
+  rows.
+- Messages appear at the top of the screen and no longer move the page. A message that something
+  went well leaves after five seconds, the others stay until you close them.
+- A question before an action starts on **Cancel** and is not closed by a click outside it.
+
+### Fixed
+
+- Saving a balance setting keeps the form open and what is typed for other accounts, and the
+  buttons stay in place when the form opens.
+- A refresh of the balances that ends after a save no longer brings the old settings back.
+- A management key is called wrong only when OpenRouter refuses it, not when it limits requests.
+- Buttons and lists in one row have the same height, and the main button is the last one for the
+  keyboard too. During a takeover the call buttons keep their places.
+- The icons of the call buttons line up with their labels, and an alert no longer touches the
+  buttons below it.
+- Hints inside empty fields are readable in the dark theme, and a field that cannot be changed
+  looks so.
+- A call that ends while an alert is shown no longer looks as if it goes on.
+- A blank management key sent through the API no longer deletes the saved one, and a failed save
+  leaves the saved key in place.
+- Menus and calendars close with Escape, and a menu near the edge of the screen is not cut off.
+
 ## [0.0.11] - 2026-12-27
 
 ### Added
@@ -374,7 +415,8 @@ The first public preview.
   amd64 and arm64, with Docker Compose files for CPU and CUDA hosts.
 - Russian and English interface with light and dark themes.
 
-[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.11...dev
+[Unreleased]: https://github.com/itwormz/aidovox/compare/v0.0.12...dev
+[0.0.12]: https://github.com/itwormz/aidovox/compare/v0.0.11...v0.0.12
 [0.0.11]: https://github.com/itwormz/aidovox/compare/v0.0.10...v0.0.11
 [0.0.10]: https://github.com/itwormz/aidovox/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/itwormz/aidovox/compare/v0.0.8...v0.0.9
