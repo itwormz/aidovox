@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const read = (name) => readFileSync(new URL("../../src/aidovox/web/static/" + name, import.meta.url), "utf8");
@@ -51,6 +51,7 @@ test("tokens get their values in one file, once, and every used one exists", () 
     const local = [...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]);
     assert.deepEqual(local.filter((name) => names.includes(name)), [], file);
     assert.deepEqual(css.match(/#[\da-f]{3,8}\b(?=[^{}]*[;}])|\b(?:rgb|hsl)a?\(/gi) ?? [], [], file);
+    assert.deepEqual(css.match(/(?:color|background|border|fill|stroke)[\w-]*\s*:[^;{}]*\b(?:white|black|red|green|blue|gr[ae]y)\b/gi) ?? [], [], file);
     for (const [, name] of css.matchAll(/var\((--[\w-]+)\)/g))
       assert.ok(names.includes(name) || local.includes(name) || scripts.includes(name), `${file} ${name}`);
   }
@@ -62,7 +63,16 @@ test("the font files are part of the app", () => {
   for (const file of files) assert.equal(readFileSync(new URL("../../src/aidovox/web/static/" + file, import.meta.url)).toString("latin1", 0, 4), "wOF2");
 });
 
-test("the logo is readable on the dark menu", () => {
-  const rule = read("workspace.css").match(/#rail button\.wordmark \{[^}]*\}/)[0];
-  assert.match(rule, /color: var\(--side-strong\)/);
+const rules = () => styles.flatMap((file) => [...bare(file).matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => [selector.trim(), body]));
+
+test("the logo and the focus ring are light on the dark menu", () => {
+  const logo = rules().filter(([selector, body]) => /#rail[^,]*\.wordmark/.test(selector) && /(^|[\s;])color:/.test(body));
+  assert.ok(logo.length);
+  for (const [selector, body] of logo) assert.match(body, /color: var\(--side-strong\)/, selector);
+  assert.ok(rules().some(([selector, body]) => selector === "#rail :focus-visible" && body.includes("outline-color: var(--side-strong)")));
+});
+
+test("scripts do not read a token as text: a canvas cannot draw a light-dark() pair", () => {
+  for (const file of readdirSync(new URL("../../src/aidovox/web/static/", import.meta.url)).filter((name) => name.endsWith(".js")))
+    assert.doesNotMatch(read(file), /getPropertyValue\(/, file);
 });

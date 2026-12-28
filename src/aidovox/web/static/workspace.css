@@ -144,6 +144,7 @@ header .menu[open] > summary {
   #rail :is(button, .rail-caption) { color: var(--side-text); }
   #rail button.rail-back { color: var(--side-strong); }
   #rail button:hover { background: var(--side-active); }
+  #rail :focus-visible { outline-color: var(--side-strong); }
   #rail button[aria-current] { background: var(--side-active); color: var(--side-strong); }
 }
 #message:empty {
@@ -2094,7 +2095,10 @@ button.ui-select.ui-invalid {
 .live-alert .actions {
   margin: 12px 0 0;
 }
-.live-hero .live-alert button.primary {
+.live-hero > .actions :focus-visible {
+  outline-color: var(--brand-text);
+}
+.live-hero button.primary {
   color: var(--accent-ink);
   background: var(--accent);
 }
@@ -2576,7 +2580,6 @@ body:has(#status-panel:not([hidden])) main { max-width: 1760px; }
 #workspace > #status-panel:not([hidden]) { gap: var(--s-3); }
 #workspace #status-panel > :is(.card, .dash-row, #diagnostics-tiles, #live-monitor) { margin: 0; }
 #workspace .live-card > :empty { display: none; }
-.live-head button svg { margin-right: 6px; vertical-align: -3px; }
 #workspace #status-panel :is(.live-card, .live-idle, .dash-row > .card) { margin: 0; }
 .dash-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s-1) var(--s-4); }
 
@@ -2811,8 +2814,8 @@ input, textarea, select { padding: 7px 10px; }
 #workspace .rule-head .rename { padding: 0; }
 :is(.rule-item, .rule-group).dragging { opacity: .35; }
 input.switch { width: 34px; height: 20px; margin: 0; justify-content: start; border: 0; border-radius: 999px; background: var(--border-strong); }
-input.switch::before, input.switch:checked::before { width: 16px; height: 16px; margin-left: 2px; border-radius: 50%; background: var(--surface); clip-path: none; transform: none; transition: margin .12s; }
-input.switch:checked::before { margin-left: 16px; }
+input.switch::before, input.switch:checked::before { width: 16px; height: 16px; margin-left: 2px; border-radius: 50%; background: var(--muted); clip-path: none; transform: none; transition: margin .12s; }
+input.switch:checked::before { margin-left: 16px; background: var(--surface); }
 @media (max-width: 720px) {
   #workspace #assistant-panel > .tabs { flex-wrap: nowrap; overflow-x: auto; }
   .rule-items { margin: 0 var(--s-2) var(--s-2) var(--s-4); }

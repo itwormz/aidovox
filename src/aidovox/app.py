@@ -272,7 +272,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.middleware("http")
     async def response_headers(request: Request, call_next):
         response = await call_next(request)
-        response.headers["Cache-Control"] = "no-store"
+        # Only the fonts are the same for everyone and never change under their name.
+        font = request.url.path.startswith("/assets/fonts/") and response.status_code in (200, 304)
+        response.headers["Cache-Control"] = "public, max-age=2592000" if font else "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         # Some browsers do not match WebSockets with 'self'; name this host explicitly.
         host = request.headers.get("host", "")
