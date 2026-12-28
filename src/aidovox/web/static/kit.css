@@ -61,11 +61,13 @@ dialog.modal::backdrop { background: var(--overlay); }
 }
 .toast:popover-open { display: flex; align-items: center; gap: var(--s-3); }
 .toast p { min-width: 0; margin: 0; overflow-wrap: anywhere; }
-.toast button { display: grid; flex: none; place-items: center; width: 30px; height: 30px; margin: 0; padding: 0; border: 0; background: none; color: var(--muted); }
-.toast button:hover { background: var(--surface-2); color: var(--text); }
+.toast .text-action { flex: none; min-height: 30px; margin: 0; padding: 0 var(--s-2); border: 0; border-radius: var(--radius-sm); }
+.toast button:last-child { display: grid; flex: none; place-items: center; width: 30px; height: 30px; margin: 0; padding: 0; border: 0; background: none; color: var(--muted); }
+.toast button:last-child:hover { background: var(--surface-2); color: var(--text); }
 @media (pointer: coarse) {
   .modal .actions button, .menu-pop button { min-height: 40px; }
-  .toast button { width: 40px; height: 40px; }
+  .toast button { min-height: 40px; }
+  .toast button:last-child { width: 40px; }
 }
 
 /* The row that follows the finger while it is moved. */

@@ -368,6 +368,13 @@ const terminal = c => c && ["completed", "failed", "cancelled"].includes(c.state
 // What went well leaves by itself, the rest stays until it is closed or the next action.
 const DONE = new Set(["applied", "copied", "draftSaved", "externalConfirmed", "prefsSaved", "saved", "valid", "voiceProfileSaved"]);
 const note = key => { if (DONE.has(key)) $("message").dataset.done = "1"; $("message").dataset.i18n = key; $("message").textContent = t(key); };
+// Polls run every second: a lost connection is told once, also after the message was closed, and
+// the message leaves when the connection is back.
+const offline = new Set();
+function connected(poll, ok) {
+  if (!ok) { if (!offline.size) note("lost"); offline.add(poll); }
+  else if (offline.delete(poll) && !offline.size && $("message").textContent === t("lost")) clearMessage();
+}
 const clearMessage = () => { delete $("message").dataset.i18n; $("message").textContent = ""; };
 
 function translate() {
@@ -2215,6 +2222,7 @@ async function discoverActiveRun() {
   updateButtons();
 }
 
+let expiredDraft = false; // told once, not on every poll
 async function pollState() {
   updateClock();
   if (!csrf || polling) return;
@@ -2225,8 +2233,16 @@ async function pollState() {
       nextDiscoveryAt = Date.now() + DISCOVERY_INTERVAL_MS;
       await discoverActiveRun();
     }
+    expiredDraft = false; connected("run", true);
   }
-  catch (error) { if (error.status === 401) { if (Library.hasChanges()) Library.expire(); else if(task && dirty) note("draftSession"); else await showLogin(); } else if (error.message !== "stale_session") note("lost"); }
+  catch (error) {
+    if (error.status === 401) {
+      if (Library.hasChanges()) Library.expire();
+      else if (!task || !dirty) await showLogin();
+      else if (!expiredDraft) { expiredDraft = true; note("draftSession"); }
+    }
+    else if (error.message !== "stale_session") connected("run", false);
+  }
   finally { polling = false; }
 }
 setInterval(pollState, 1000);

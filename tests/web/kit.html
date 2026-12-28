@@ -57,7 +57,7 @@
     <section class="card"><h2>Over the page</h2>
       <div class="kit-row">
         <button type="button" id="ask">Ask</button><button type="button" id="ask-danger">Ask before deleting</button><button type="button" id="ask-long">Ask at length</button>
-        <button type="button" id="say">Message</button><button type="button" id="say-done">Message that leaves</button>
+        <button type="button" id="say">Message</button><button type="button" id="say-open">Message that leads somewhere</button><button type="button" id="say-done">Message that leaves</button>
         <details class="menu" id="more"><summary>More</summary><div class="menu-pop" popover="manual"><button type="button">Copy</button><button type="button">Export with everything that belongs to it</button><button type="button" disabled>Unavailable</button></div></details>
       </div>
       <p class="muted" id="answer"></p>
@@ -71,6 +71,7 @@
     at("ask-danger").onclick = () => ask("The draft cannot be restored.", { title: "Delete the scenario?", ok: "Delete", danger: true });
     at("ask-long").onclick = () => ask("One more line of a long explanation.\n".repeat(40), { title: "A question with a title that takes more than one line on any screen", ok: "Go on" });
     at("say").onclick = () => say("Could not save: the server did not answer. Check the connection and try again.");
+    at("say-open").onclick = () => { at("message").open = () => { at("answer").textContent = "Opened"; }; say("The assistant asks you to step in · Move a visit to Friday"); };
     at("say-done").onclick = () => say("Saved.", true);
     for (const button of document.querySelectorAll("[data-set]")) button.onclick = () => {
       if (button.dataset.set) document.documentElement.dataset.theme = button.dataset.set; else delete document.documentElement.dataset.theme;

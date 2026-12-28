@@ -91,8 +91,13 @@
   document.addEventListener("click", (e) => {
     if (popover && !popover.own && e.target.closest(".menu-pop button") && popover.node.contains(e.target)) closePopover();
   });
+  // Leaving with Tab closes it too.
+  document.addEventListener("focusin", (e) => {
+    if (popover && !popover.node.contains(e.target) && !popover.anchor.contains(e.target)) closePopover();
+  });
   // Escape closes only what is on top: the list first, then the window under it.
   document.addEventListener("keydown", (e) => {
+    if (popover && !popover.anchor.isConnected) closePopover(); // its part of the page was drawn anew
     if (!popover) return;
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePopover(true); }
     else if (!popover.own && ["ArrowDown", "ArrowUp"].includes(e.key)) {
@@ -131,7 +136,7 @@
   });
 
   /* ---------- Message: #message holds the text for screen readers, this shows it ---------- */
-  const toast = document.createElement("div"), toastText = document.createElement("p"), toastClose = document.createElement("button");
+  const toast = document.createElement("div"), toastText = document.createElement("p"), toastOpen = document.createElement("button"), toastClose = document.createElement("button");
   let toastTimer = 0;
   // Moves a shown message out of a window that is closing.
   function placeToast(closing) {
@@ -145,23 +150,36 @@
     const later = () => { clearTimeout(toastTimer); if (toast.dataset.done) toastTimer = setTimeout(clear, 5000); };
     toast.className = "toast";
     toast.popover = "manual";
-    toastClose.type = "button";
+    toastOpen.type = toastClose.type = "button";
+    toastOpen.className = "text-action";
+    toastOpen.hidden = true;
     toastClose.append(icon("close"));
     toastClose.onclick = clear;
-    toast.append(toastText, toastClose);
+    toast.append(toastText, toastOpen, toastClose);
     toast.onpointerenter = () => clearTimeout(toastTimer);
     toast.onpointerleave = later;
     document.body.append(toast);
     const show = () => {
+      const shown = toast.matches(":popover-open"), home = layer();
       clearTimeout(toastTimer);
-      if (toast.isConnected && toast.matches(":popover-open")) toast.hidePopover();
-      toastText.textContent = source.textContent;
-      if (!source.textContent) return;
+      if (!source.textContent) {
+        if (shown) toast.hidePopover();
+        toastText.textContent = "";
+        return;
+      }
       toast.dataset.done = source.dataset.done || "";
+      const { open } = source; // where the message leads, if anywhere
       delete source.dataset.done; // the next text says for itself whether it may leave
+      delete source.open;
+      toastOpen.hidden = !open;
+      toastOpen.textContent = say("Открыть", "Open");
+      toastOpen.onclick = () => { clear(); open(); };
       toastClose.setAttribute("aria-label", say("Закрыть сообщение", "Close the message"));
-      layer().append(toast);
-      toast.showPopover();
+      // While a window is open #message is silent, so the copy inside the window speaks.
+      if (home === document.body) toastText.removeAttribute("role"); else toastText.setAttribute("role", "alert");
+      if (toast.parentElement !== home) home.append(toast); // moving it closes it
+      if (!toast.matches(":popover-open")) toast.showPopover();
+      if (toastText.textContent !== source.textContent) toastText.textContent = source.textContent;
       later();
     };
     new MutationObserver(show).observe(source, { childList: true, characterData: true, subtree: true });
