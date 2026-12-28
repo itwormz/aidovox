@@ -13,6 +13,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - New colors and the Golos Text font on every screen, light and dark: a dark blue menu, and the
   assistant's words in a conversation stand out. The font is part of the app, nothing is loaded
   from outside.
+- The menu has one **Settings** item, and the language, the theme and the account are under it. On a
+  phone the menu is at the bottom of the screen: Home, Calls, Scenarios, People and **More**, which
+  opens the diagnostics and every settings page.
+- During a call on a phone Listen, Speak yourself, Pause and End stay at the bottom of the screen in
+  place of the menu.
 - Messages appear at the top of the screen and no longer move the page. A message that something
   went well leaves after five seconds, the others stay until you close them.
 - A question before an action starts on **Cancel** and is not closed by a click outside it.
@@ -29,7 +34,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
   buttons below it.
 - Hints inside empty fields are readable in the dark theme, and a field that cannot be changed
   looks so.
-- The menus of the header end where the page column ends.
+- A call that ends while an alert is shown no longer looks as if it goes on.
 - Menus and calendars close with Escape, and a menu near the edge of the screen is not cut off.
 
 ## [0.0.11] - 2026-12-27

@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>AidoVox</title>
   <link rel="icon" type="image/svg+xml" href="/assets/aidovox.svg">
   <link rel="stylesheet" href="/assets/tokens.css">
@@ -63,17 +63,12 @@
           <button type="button" data-route="home" data-icon="house"><span data-i18n="homeTitle"></span></button>
           <button type="button" data-route="history" data-icon="phone"><span data-i18n="callsHome"></span></button>
           <button type="button" data-route="tasks" data-icon="files"><span data-i18n="tasks"></span></button>
-          <button type="button" data-route="library" data-icon="users"><span data-i18n="peopleNav"></span></button>
-          <button type="button" data-route="status" data-icon="activity"><span data-i18n="diagnostics"></span></button>
-          <div class="rail-foot">
-          <p class="rail-caption" data-i18n="quickSettings"></p>
-          <button type="button" data-route="telephony" data-icon="phone-outgoing"><span data-i18n="telephonyTitle"></span></button>
-          <button type="button" data-route="models" data-icon="cpu"><span data-i18n="models"></span></button>
-          <button type="button" data-route="balances" data-icon="dollar" data-admin><span data-i18n="balancesTitle"></span></button>
-          <button type="button" data-route="settings" data-icon="settings"><span data-i18n="allSettings"></span></button>
-          </div>
+          <button type="button" data-route="library" data-icon="users"><span class="wide-only" data-i18n="peopleNav"></span><span class="narrow-only" data-i18n="peopleTab"></span></button>
+          <button type="button" class="wide-only" data-route="status" data-icon="activity"><span data-i18n="diagnostics"></span></button>
+          <button type="button" class="narrow-only" data-route="more" data-icon="dots"><span data-i18n="more"></span></button>
+          <button type="button" class="wide-only rail-end" data-route="settings" data-icon="settings"><span data-i18n="preferences"></span></button>
         </div>
-        <div id="rail-settings" class="rail-group" hidden>
+        <div id="rail-settings" class="rail-group">
           <button type="button" id="settings-back" class="rail-back" data-icon="chevron-left"><span data-i18n="preferences"></span></button>
           <p class="rail-caption" data-admin data-i18n="groupAssistant"></p>
           <button type="button" data-route="assistant" data-icon="message" data-admin><span data-i18n="assistant"></span></button>
@@ -90,7 +85,8 @@
         </div>
       </nav>
       <div id="agent-requests" role="status" hidden></div><div id="dial-strip" role="status" hidden></div><div id="live-strip" hidden></div>
-      <section id="setup-panel" hidden></section><section id="assistant-panel" hidden></section><section id="agents-panel" hidden></section><section id="storage-panel" hidden></section><section id="about-panel" hidden></section><section id="balances-panel" hidden><div class="spread"><h1 data-i18n="balancesTitle"></h1><button id="balances-refresh" data-i18n="refresh"></button></div><p class="muted" data-i18n="balancesHelp"></p><div id="balances" hidden></div></section><section id="case-panel" hidden></section>
+      <button type="button" id="screen-back" class="text-action narrow-only" data-icon="chevron-left" hidden><span></span></button>
+      <section id="setup-panel" hidden></section><section id="assistant-panel" hidden></section><section id="agents-panel" hidden></section><section id="storage-panel" hidden></section><section id="about-panel" hidden></section><section id="more-panel" hidden><h1 data-i18n="more"></h1><div id="more-list"></div></section><section id="balances-panel" hidden><div class="spread"><h1 data-i18n="balancesTitle"></h1><button id="balances-refresh" data-i18n="refresh"></button></div><p class="muted" data-i18n="balancesHelp"></p><div id="balances" hidden></div></section><section id="case-panel" hidden></section>
       <div id="calls-heading" hidden>
         <div class="spread"><h1 data-i18n="callsHome"></h1><button id="new-call" class="primary" data-icon="plus"><span data-i18n="newCall"></span></button></div>
         <div class="spread tabs" id="call-tabs"><div><button data-route="history" data-i18n="callHistory"></button><button data-route="upcoming" data-i18n="upcoming"></button><button data-route="drafts" data-i18n="drafts"></button></div><input id="find-call" type="search"></div>
