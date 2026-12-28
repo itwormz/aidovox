@@ -13,6 +13,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - New colors and the Golos Text font on every screen, light and dark: a dark blue menu, and the
   assistant's words in a conversation stand out. The font is part of the app, nothing is loaded
   from outside.
+- Messages appear at the top of the screen and no longer move the page. A message that something
+  went well leaves after five seconds, the others stay until you close them.
+- A question before an action starts on **Cancel** and is not closed by a click outside it.
 
 ### Fixed
 
@@ -24,7 +27,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   keyboard too. During a takeover the call buttons keep their places.
 - The icons of the call buttons line up with their labels, and an alert no longer touches the
   buttons below it.
-- The menus of the header and the messages end where the page column ends.
+- The menus of the header end where the page column ends.
+- Menus and calendars close with Escape, and a menu near the edge of the screen is not cut off.
 
 ## [0.0.11] - 2026-12-27
 

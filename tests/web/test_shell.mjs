@@ -76,3 +76,23 @@ test("scripts do not read a token as text: a canvas cannot draw a light-dark() p
   for (const file of readdirSync(new URL("../../src/aidovox/web/static/", import.meta.url)).filter((name) => name.endsWith(".js")))
     assert.doesNotMatch(read(file), /getPropertyValue\(/, file);
 });
+
+test("windows, menus and messages use the browser's top layer, not a z-index", () => {
+  assert.doesNotMatch(bare("kit.css"), /z-index/);
+  for (const [selector, body] of rules())
+    if (/\.modal|\.menu|\.ui-popover|\.toast|\.drag-ghost/.test(selector)) assert.doesNotMatch(body, /z-index/, selector);
+  const menus = [...page.matchAll(/<div class="menu-pop"[^>]*>/g)].map(([tag]) => tag);
+  assert.ok(menus.length > 3);
+  for (const tag of menus) assert.match(tag, /popover="manual"/);
+  assert.equal(readdirSync(new URL("../../src/aidovox/web/static/", import.meta.url)).includes("kit.html"), false);
+});
+
+test("the kit page loads the same styles in the same order as the app", () => {
+  const kit = readFileSync(new URL("kit.html", import.meta.url), "utf8");
+  assert.deepEqual([...kit.matchAll(/static\/([\w-]+\.css)"/g)].map((m) => m[1]), styles);
+});
+
+test("a message that leaves by itself has a text", () => {
+  const list = read("workbench.js").match(/const DONE = new Set\(\[([^\]]+)\]\)/)[1];
+  for (const [, key] of list.matchAll(/"(\w+)"/g)) assert.match(scripts, new RegExp(`\\b${key}(:| =) ["\\[]`), key);
+});

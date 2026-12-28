@@ -1,0 +1,72 @@
+/* The kit: what opens over the page. Behaviour is in controls.js, every state in tests/web/kit.html.
+   Windows, menus, lists and messages open in the browser's top layer: the last one opened is on
+   top and nothing cuts it off, so none of them has a z-index. */
+
+/* A window. */
+dialog.modal {
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: var(--s-6);
+  overflow: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+}
+dialog.modal::backdrop { background: var(--overlay); }
+.modal h2 { margin: 0 0 var(--s-3); font-size: var(--text-lg); overflow-wrap: anywhere; }
+.modal p { margin: 0; color: var(--muted); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
+.modal .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-2); margin: var(--s-6) 0 0; }
+.modal .actions button { min-height: 34px; margin: 0; }
+
+/* A menu, a list, a calendar: next to its button, placed by controls.js. */
+.ui-popover {
+  position: fixed;
+  inset: auto;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 16px));
+  margin: 0;
+  padding: var(--s-1);
+  overflow: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+  outline: none;
+}
+.menu > summary { display: inline-flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); list-style: none; }
+.menu > summary::-webkit-details-marker { display: none; }
+.menu[open] > summary { border-color: var(--accent); color: var(--accent); }
+.menu-pop button { display: block; width: 100%; margin: 0; padding: var(--s-2) var(--s-3); border: 0; border-radius: var(--radius-sm); background: transparent; font-weight: 450; text-align: left; }
+.menu-pop button:hover { background: var(--surface-2); }
+.menu-pop button:focus-visible { outline-offset: -2px; }
+.menu-pop button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.menu-pop .menu-group { margin: 0; padding: var(--s-2) var(--s-3) var(--s-1); color: var(--muted); font-size: var(--text-xs); }
+
+/* A message: at the top, where it covers no form buttons. */
+.toast {
+  position: fixed;
+  inset: var(--s-5) 0 auto;
+  width: fit-content;
+  max-width: min(560px, calc(100vw - 32px));
+  margin: 0 auto;
+  padding: var(--s-2) var(--s-2) var(--s-2) var(--s-5);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+}
+.toast:popover-open { display: flex; align-items: center; gap: var(--s-3); }
+.toast p { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.toast button { display: grid; flex: none; place-items: center; width: 30px; height: 30px; margin: 0; padding: 0; border: 0; background: none; color: var(--muted); }
+.toast button:hover { background: var(--surface-2); color: var(--text); }
+@media (pointer: coarse) {
+  .modal .actions button, .menu-pop button { min-height: 40px; }
+  .toast button { width: 40px; height: 40px; }
+}
+
+/* The row that follows the finger while it is moved. */
+.drag-ghost { position: fixed; inset: 0 auto auto 0; max-width: 240px; margin: 0; padding: var(--s-1) var(--s-3); overflow: hidden; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); box-shadow: var(--shadow-pop); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }

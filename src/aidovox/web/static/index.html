@@ -7,6 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/assets/aidovox.svg">
   <link rel="stylesheet" href="/assets/tokens.css">
   <link rel="stylesheet" href="/assets/workbench.css">
+  <link rel="stylesheet" href="/assets/kit.css">
   <script src="/assets/controls.js" defer></script>
   <script src="/assets/task-editor.js" defer></script>
   <script src="/assets/sorting.js" defer></script>
@@ -32,18 +33,18 @@
   <header><button type="button" class="brand" data-home aria-label="AidoVox"><img src="/assets/aidovox.svg" width="24" height="24" alt="">AidoVox</button>
     <div class="account"><details id="language-menu" class="menu">
       <summary id="language-label"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.6 3 2.6 15 0 18"/><path d="M12 3c-2.6 3-2.6 15 0 18"/></svg><span id="language-code">RU</span><span class="sr-only" data-i18n="language"></span></summary>
-      <div class="menu-pop"><button type="button" data-language="ru">Русский</button><button type="button" data-language="en">English</button></div>
+      <div class="menu-pop" popover="manual"><button type="button" data-language="ru">Русский</button><button type="button" data-language="en">English</button></div>
     </details><details id="appearance-menu" class="menu">
       <summary id="appearance-label"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></svg><span class="sr-only" data-i18n="appearance"></span></summary>
-      <div class="menu-pop"><p class="menu-group" data-i18n="theme"></p><button type="button" data-theme-value="system" data-i18n="themeSystem"></button><button type="button" data-theme-value="light" data-i18n="themeLight"></button><button type="button" data-theme-value="dark" data-i18n="themeDark"></button></div>
+      <div class="menu-pop" popover="manual"><p class="menu-group" data-i18n="theme"></p><button type="button" data-theme-value="system" data-i18n="themeSystem"></button><button type="button" data-theme-value="light" data-i18n="themeLight"></button><button type="button" data-theme-value="dark" data-i18n="themeDark"></button></div>
     </details><details id="account-menu" class="menu" hidden>
       <summary id="account-label"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span class="sr-only" data-i18n="account"></span></summary>
-      <div class="menu-pop"><p class="account-name"><strong id="username"></strong><small id="user-role"></small></p><button type="button" id="logout" hidden data-i18n="logout"></button></div>
+      <div class="menu-pop" popover="manual"><p class="account-name"><strong id="username"></strong><small id="user-role"></small></p><button type="button" id="logout" hidden data-i18n="logout"></button></div>
     </details></div>
   </header>
   <main>
     
-    <p id="message" role="status" aria-live="polite"></p>
+    <p id="message" class="sr-only" role="status" aria-live="polite"></p>
     <section id="auth-panel" hidden>
       <h1 id="auth-title"></h1>
       <p id="setup-help" hidden data-i18n="setupHelp"></p>
@@ -109,7 +110,7 @@
       </section>
       <section id="library-panel" hidden></section>
       <section id="editor" hidden>
-        <div class="spread"><h1 id="task-title"></h1><details class="menu" id="task-menu"><summary data-i18n="more"></summary><div class="menu-pop"><button id="copy-task" data-i18n="copyTask"></button><button id="export-task" data-i18n="exportScenario"></button><button id="editor-mode" data-i18n="advancedEditor"></button></div></details></div>
+        <div class="spread"><h1 id="task-title"></h1><details class="menu" id="task-menu"><summary data-i18n="more"></summary><div class="menu-pop" popover="manual"><button id="copy-task" data-i18n="copyTask"></button><button id="export-task" data-i18n="exportScenario"></button><button id="editor-mode" data-i18n="advancedEditor"></button></div></details></div>
         <p class="muted" data-i18n="editorHelp"></p>
         <div class="editor-grid">
           <div><form id="scenario-form" novalidate></form>

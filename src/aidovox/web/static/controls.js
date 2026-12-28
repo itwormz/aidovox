@@ -1,4 +1,4 @@
-/* AidoVox custom controls.
+/* The kit of AidoVox: menus, lists, windows, messages and fields. Looks: kit.css, every state: tests/web/kit.html.
    Native <select>, file, date, time and audio elements stay in the DOM as the source of truth
    (value, events and existing code keep working); this module draws the visible control next to
    them and keeps both in sync. Form validation is shown inline instead of browser bubbles. */
@@ -15,6 +15,7 @@
     upload: "M12 3v12M7 8l5-5 5 5M5 21h14",
     left: "m15 18-6-6 6-6",
     right: "m9 18 6-6-6-6",
+    close: "M18 6 6 18M6 6l12 12",
   };
   function icon(name) {
     const svg = document.createElementNS(SVG, "svg");
@@ -31,41 +32,141 @@
     el.dispatchEvent(new Event("change", { bubbles: true }));
   };
 
-  /* ---------- Shared popover ---------- */
+  /* ---------- What opens next to its button: lists, calendars, menus ---------- */
   let popover = null;
+  // Everything outside an open window is inactive, so what belongs to the window opens in it.
+  const layer = (el) => el?.closest?.("dialog") || [...document.querySelectorAll("dialog[open]")].at(-1) || document.body;
   function closePopover(focusBack = false) {
     if (!popover) return;
-    const { node, anchor, onClose } = popover;
+    const { node, anchor, own, onClose } = popover;
+    focusBack ||= node.contains(document.activeElement);
     popover = null;
-    node.remove();
-    anchor.setAttribute("aria-expanded", "false");
+    if (own) { node.remove(); anchor.setAttribute("aria-expanded", "false"); }
+    else if (node.isConnected) node.hidePopover();
     onClose?.();
     if (focusBack) anchor.focus();
   }
   function placePopover() {
     if (!popover) return;
-    const { node, anchor } = popover;
+    const { node, anchor, own } = popover;
     const r = anchor.getBoundingClientRect();
+    if (!anchor.isConnected || !r.width) return closePopover();
     const below = innerHeight - r.bottom, above = r.top;
-    const height = Math.min(node.scrollHeight, 320);
+    const width = document.documentElement.getBoundingClientRect().width; // without the room for a scrollbar
+    node.style.left = node.style.top = "8px"; // measured with all the room it can have
     node.style.minWidth = Math.max(r.width, 180) + "px";
-    node.style.left = Math.max(8, Math.min(r.left, innerWidth - node.offsetWidth - 8)) + "px";
-    node.style.top = (below < height + 12 && above > below ? r.top - height - 6 : r.bottom + 6) + "px";
     node.style.maxHeight = Math.max(160, Math.min(320, Math.max(below, above) - 16)) + "px";
+    // Rounded up: half a pixel less room would wrap a line and change the height.
+    const height = node.offsetHeight, wide = Math.ceil(node.getBoundingClientRect().width);
+    const left = !own && anchor.closest(".account, .spread") ? r.right - wide : r.left;
+    node.style.left = Math.max(8, Math.min(left, width - wide - 8)) + "px";
+    node.style.top = Math.max(8, below < height + 12 && above > below ? r.top - height - 6 : r.bottom + 6) + "px";
   }
   function openPopover(anchor, node, onClose) {
     closePopover();
+    const own = !node.isConnected;
     node.classList.add("ui-popover");
-    document.body.append(node);
-    popover = { node, anchor, onClose };
-    anchor.setAttribute("aria-expanded", "true");
+    node.popover = "manual";
+    if (own) { layer(anchor).append(node); anchor.setAttribute("aria-expanded", "true"); }
+    node.showPopover();
+    popover = { node, anchor, own, onClose };
     placePopover();
   }
   document.addEventListener("pointerdown", (e) => {
     if (popover && !popover.node.contains(e.target) && !popover.anchor.contains(e.target)) closePopover();
+    // A menu opened a moment ago may not have told about it yet.
+    for (const menu of document.querySelectorAll("details.menu[open]")) if (!menu.contains(e.target)) menu.open = false;
   }, true);
-  addEventListener("resize", () => closePopover());
+  addEventListener("resize", placePopover);
   addEventListener("scroll", (e) => { if (popover && !popover.node.contains(e.target)) placePopover(); }, true);
+
+  /* A menu is <details class="menu"><summary>…</summary><div class="menu-pop" popover="manual">…</div></details>. */
+  document.addEventListener("toggle", (e) => {
+    const menu = e.target;
+    if (!menu.matches("details.menu")) return;
+    const node = menu.querySelector(".menu-pop");
+    if (!menu.open) { if (popover?.node === node) closePopover(); }
+    else if (popover?.node !== node) openPopover(menu.querySelector("summary"), node, () => { menu.open = false; });
+  }, true);
+  document.addEventListener("click", (e) => {
+    if (popover && !popover.own && e.target.closest(".menu-pop button") && popover.node.contains(e.target)) closePopover();
+  });
+  // Escape closes only what is on top: the list first, then the window under it.
+  document.addEventListener("keydown", (e) => {
+    if (!popover) return;
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePopover(true); }
+    else if (!popover.own && ["ArrowDown", "ArrowUp"].includes(e.key)) {
+      const items = [...popover.node.querySelectorAll("button:not([hidden], :disabled)")], at = items.indexOf(document.activeElement);
+      e.preventDefault();
+      items.at(e.key === "ArrowDown" ? (at + 1) % items.length : at < 0 ? -1 : at - 1)?.focus();
+    }
+  }, true);
+
+  /* ---------- Window: the only way to ask before an action ---------- */
+  window.askConfirm = (message, { title, ok, danger = false } = {}) => new Promise((resolve) => {
+    // A menu closes when its item is chosen, so the focus returns to its button.
+    const from = document.activeElement?.closest?.("details.menu")?.querySelector("summary") || document.activeElement;
+    const make = (tag, text, cls = "") => Object.assign(document.createElement(tag), { textContent: text, className: cls });
+    const dialog = make("dialog", "", "modal"), actions = make("div", "", "actions");
+    const heading = make("h2", title || say("Подтвердите действие", "Please confirm")), body = make("p", message);
+    const cancel = make("button", say("Отмена", "Cancel")), accept = make("button", ok || say("Подтвердить", "Confirm"), danger ? "danger" : "primary");
+    cancel.type = accept.type = "button";
+    dialog.setAttribute("role", "alertdialog");
+    dialog.setAttribute("aria-label", heading.textContent);
+    dialog.setAttribute("aria-description", message);
+    actions.append(cancel, accept);
+    dialog.append(heading, body, actions);
+    cancel.onclick = () => dialog.close();
+    accept.onclick = () => dialog.close("ok");
+    dialog.addEventListener("close", () => {
+      placeToast(dialog);
+      dialog.remove();
+      from?.focus?.();
+      resolve(dialog.returnValue === "ok");
+    }, { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+    cancel.focus();
+    dialog.scrollTop = 0; // a long text is read from its beginning
+  });
+
+  /* ---------- Message: #message holds the text for screen readers, this shows it ---------- */
+  const toast = document.createElement("div"), toastText = document.createElement("p"), toastClose = document.createElement("button");
+  let toastTimer = 0;
+  // Moves a shown message out of a window that is closing.
+  function placeToast(closing) {
+    if (!closing.contains(toast)) return;
+    const shown = toast.matches(":popover-open");
+    document.body.append(toast);
+    if (shown) toast.showPopover();
+  }
+  function watchMessages(source) {
+    const clear = () => { delete source.dataset.i18n; source.textContent = ""; };
+    const later = () => { clearTimeout(toastTimer); if (toast.dataset.done) toastTimer = setTimeout(clear, 5000); };
+    toast.className = "toast";
+    toast.popover = "manual";
+    toastClose.type = "button";
+    toastClose.append(icon("close"));
+    toastClose.onclick = clear;
+    toast.append(toastText, toastClose);
+    toast.onpointerenter = () => clearTimeout(toastTimer);
+    toast.onpointerleave = later;
+    document.body.append(toast);
+    const show = () => {
+      clearTimeout(toastTimer);
+      if (toast.isConnected && toast.matches(":popover-open")) toast.hidePopover();
+      toastText.textContent = source.textContent;
+      if (!source.textContent) return;
+      toast.dataset.done = source.dataset.done || "";
+      delete source.dataset.done; // the next text says for itself whether it may leave
+      toastClose.setAttribute("aria-label", say("Закрыть сообщение", "Close the message"));
+      layer().append(toast);
+      toast.showPopover();
+      later();
+    };
+    new MutationObserver(show).observe(source, { childList: true, characterData: true, subtree: true });
+    show();
+  }
 
   /* ---------- Select ---------- */
   const selects = new WeakMap();
@@ -172,7 +273,7 @@
       else if (e.key === "Home") { e.preventDefault(); active = -1; move(1); }
       else if (e.key === "End") { e.preventDefault(); active = items.length; move(-1); }
       else if (e.key === "Enter" || (e.key === " " && !search)) { e.preventDefault(); if (active >= 0) choose(active); }
-      else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); closePopover(true); }
+      else if (e.key === "Tab") { e.preventDefault(); closePopover(true); }
       else if (e.key.length === 1 && !search) {
         typed = (Date.now() - typedAt > 700 ? "" : typed) + e.key.toLowerCase();
         typedAt = Date.now();
@@ -467,6 +568,8 @@
     pick("form").forEach((f) => { f.noValidate = true; });
   }
   function start() {
+    const message = document.getElementById("message");
+    if (message) watchMessages(message);
     enhance(document.body);
     new MutationObserver((records) => {
       for (const r of records) {
