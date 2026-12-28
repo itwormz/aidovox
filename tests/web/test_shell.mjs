@@ -113,3 +113,23 @@ test("what stands outside the page keeps its looks, and a recording button stays
   assert.match(kit[".badge"], /border: 0/);
   assert.match(kit["button:is(.recording, .recording:hover)"], /background: var\(--danger\)/);
 });
+
+test("a phone has five tabs, and More leads to everything else of the side menu", () => {
+  const main = page.slice(page.indexOf('id="rail-main"'), page.indexOf('id="rail-settings"'));
+  const buttons = [...main.matchAll(/<button[^>]*>/g)].map(([tag]) => ({ route: values(tag, "data-route")[0], wide: tag.includes("wide-only") }));
+  assert.deepEqual(buttons.filter((b) => !b.wide).map((b) => b.route), ["home", "history", "tasks", "library", "more"]);
+  assert.deepEqual(buttons.filter((b) => b.wide).map((b) => b.route), ["status", "settings"]);
+  assert.match(scripts, /'#rail-main \[data-route="status"\], #rail-settings > :not\(#settings-back\)'/);
+});
+
+test("what stays at the bottom of a narrow screen stands above the tabs", () => {
+  for (const selector of ["#workspace #editor > .actions:has(#save)", ".save-bar", ".controls > .actions"])
+    assert.ok(rules().some(([name, body]) => name === selector && /bottom: calc\(var\(--bar\)/.test(body)), selector);
+});
+
+test("More and its back link keep working while a page loads, after a language switch and on a wide screen", () => {
+  assert.match(scripts, /copy\.disabled = false/);
+  assert.match(scripts, /back\.dataset\.i18n = underMore \? "more" : "homeTitle"/);
+  assert.match(scripts, /settingsFrom = from === "#more" \? "" : from/);
+  assert.match(scripts, /name === "more" && [^\n]*offsetWidth\) name = "home"/);
+});

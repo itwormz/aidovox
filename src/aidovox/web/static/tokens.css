@@ -103,6 +103,7 @@
   --radius: 12px;
   --radius-sm: 8px;
   --rail: 236px;
+  --bar: 58px; /* the tabs of a phone, the account under the side menu */
   --content: 1040px;
 }
 :root[data-theme="light"] {

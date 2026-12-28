@@ -55,10 +55,9 @@ body:has(#workspace:not([hidden])) main {
 }
 #rail {
   position: fixed;
-  inset: 0 auto 0 0;
+  inset: 0 auto var(--bar) 0;
   width: var(--rail);
   background: var(--side);
-  border-right: 1px solid var(--border);
   padding: 20px 12px 16px;
   display: flex;
   flex-flow: column nowrap;
@@ -74,27 +73,24 @@ body:has(#workspace:not([hidden])) main {
   align-items: center;
   font-weight: 550;
 }
-.rail-group:not([hidden]) {
+.rail-group {
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: 2px;
 }
-.rail-foot {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+#rail .rail-end {
   margin-top: auto;
 }
 .rail-caption {
   margin: 0;
   padding: 16px 12px 4px;
-  color: var(--muted);
+  color: var(--side-text);
   font-size: 12px;
 }
 #rail button {
   border: 0;
-  color: var(--muted);
+  color: var(--side-text);
   background: transparent;
   padding: 9px 12px;
   text-align: left;
@@ -107,14 +103,17 @@ body:has(#workspace:not([hidden])) main {
   display: none;
 }
 #rail button:hover {
-  background: var(--surface-2);
+  background: var(--side-active);
 }
 #rail button[aria-current] {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--side-active);
+  color: var(--side-strong);
+}
+#rail :focus-visible {
+  outline-color: var(--side-strong);
 }
 #rail button.rail-back {
-  color: var(--text);
+  color: var(--side-strong);
   font-size: 15px;
   font-weight: 650;
 }
@@ -140,12 +139,40 @@ header .menu[open] > summary {
   background: var(--surface-2);
   color: var(--text);
 }
+/* Signed in, the header belongs to the menu: under it on a wide screen, above the page on a narrow one. */
+body:has(#workspace:not([hidden])) header {
+  background: var(--side);
+}
+body:has(#workspace:not([hidden])) header :is(.brand, .menu[open] > summary, .menu > summary:hover) {
+  color: var(--side-strong);
+}
+body:has(#workspace:not([hidden])) header .menu > summary:not(:hover) {
+  color: var(--side-text);
+}
+body:has(#workspace:not([hidden])) header .menu:is([open], :hover) > summary {
+  background: var(--side-active);
+}
+body:has(#workspace:not([hidden])) header :focus-visible {
+  outline-color: var(--side-strong);
+}
 @media not all and (max-width: 970px) {
-  #rail :is(button, .rail-caption) { color: var(--side-text); }
-  #rail button.rail-back { color: var(--side-strong); }
-  #rail button:hover { background: var(--side-active); }
-  #rail :focus-visible { outline-color: var(--side-strong); }
-  #rail button[aria-current] { background: var(--side-active); color: var(--side-strong); }
+  .narrow-only,
+  #rail:not(.in-settings) #rail-settings,
+  #rail.in-settings #rail-main {
+    display: none !important;
+  }
+  body:has(#workspace:not([hidden])) header {
+    position: fixed;
+    inset: auto auto 0 0;
+    width: var(--rail);
+    height: var(--bar);
+    padding: 0 12px;
+    box-shadow: inset 0 1px var(--side-active);
+  }
+  body:has(#workspace:not([hidden])) .account {
+    gap: var(--s-1);
+    margin: 0;
+  }
 }
 .spread {
   display: flex;
@@ -452,50 +479,43 @@ audio {
 @media (max-width: 970px) {
   body:has(#workspace:not([hidden])) main {
     margin: 0;
-    padding: 0 20px 36px;
+    padding: 0 max(20px, env(safe-area-inset-right)) calc(var(--bar) + 24px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
   }
   body:has(#workspace:not([hidden])) header .brand {
     display: flex;
   }
   header {
     background: var(--surface);
-    padding: 12px 20px;
+    padding: 10px max(20px, env(safe-area-inset-right)) 10px max(20px, env(safe-area-inset-left));
+    padding-top: max(10px, env(safe-area-inset-top));
+  }
+  .wide-only,
+  #rail .wordmark,
+  #rail #rail-settings {
+    display: none !important;
   }
   #rail {
-    position: static;
+    inset: auto 0 0;
     width: auto;
-    flex-flow: row wrap;
-    border: 0;
-    background: none;
-    margin: 8px 0 20px;
-    padding: 0;
+    height: calc(var(--bar) + env(safe-area-inset-bottom));
+    padding: 4px max(4px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(4px, env(safe-area-inset-left));
   }
-  .rail-group:not([hidden]) {
-    flex-flow: row nowrap;
+  #rail #rail-main {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 4px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  #rail-main:not([hidden]) {
-    justify-content: space-between;
-  }
-  .rail-foot {
-    margin: 0;
-  }
-  #rail .rail-caption,
-  #rail .rail-foot button:not([data-route="settings"]) {
-    display: none;
-  }
-  .rail-group button {
-    white-space: nowrap;
+    width: 100%;
+    max-width: 560px;
+    margin: 0 auto 4px;
   }
   #rail button {
-    padding: 10px 8px;
-    gap: 6px;
-    font-size: 14px;
-  }
-  .wordmark {
-    display: none;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    padding: 4px 0;
+    font-size: var(--text-xs);
+    line-height: 1.2;
+    text-align: center;
   }
   h1 {
     font-size: 27px;
@@ -506,10 +526,10 @@ audio {
 }
 @media (max-width: 720px) {
   body:has(#workspace:not([hidden])) main {
-    padding: 0 14px 32px;
+    padding-inline: var(--s-4);
   }
   header {
-    padding: 11px 14px;
+    padding-inline: var(--s-4);
     gap: 8px;
   }
   header .brand {
@@ -517,40 +537,6 @@ audio {
   }
   .account {
     gap: 8px;
-  }
-  #rail-main:not([hidden]) {
-    display: grid;
-    grid-template-columns: repeat(6, 1fr);
-    gap: 1px;
-  }
-  #rail-main button {
-    justify-content: center;
-    text-align: center;
-    flex-direction: column;
-    padding: 8px 1px;
-    font-size: 11px;
-    gap: 4px;
-    white-space: normal;
-  }
-  #rail-main button[data-route="library"] span {
-    font-size: 0;
-  }
-  #rail-main button[data-route="library"] span:before {
-    content: "Люди";
-    font-size: 11px;
-  }
-  html[lang="en"] #rail-main button[data-route="library"] span:before {
-    content: "People";
-  }
-  #rail-main button[data-route="settings"] span {
-    font-size: 0;
-  }
-  #rail-main button[data-route="settings"] span:before {
-    content: "Настройки";
-    font-size: 11px;
-  }
-  html[lang="en"] #rail-main button[data-route="settings"] span:before {
-    content: "Settings";
   }
   .tabs button {
     font-size: 13px;
@@ -984,7 +970,7 @@ html {
 
 /* 1. Page skeleton: one column, one width, one vertical rhythm. */
 body:has(#workspace:not([hidden])) main {
-  padding-top: var(--s-5);
+  padding-top: var(--s-6);
 }
 #workspace:not([hidden]) {
   display: flex;
@@ -1038,20 +1024,6 @@ body:has(#workspace:not([hidden])) main {
   max-width: 72ch;
 }
 
-/* The menus of the header end where the column does. */
-@media not all and (max-width: 970px) {
-  body:has(#workspace:not([hidden])) header {
-    max-width: 1320px;
-    margin-left: var(--rail);
-    padding: 16px clamp(24px, 4vw, 70px) 0;
-  }
-  body:has(#workspace:not([hidden])) .account {
-    width: 100%;
-    max-width: var(--content);
-    justify-content: flex-end;
-    margin-left: 0;
-  }
-}
 
 /* 2. Cards: one padding, children stacked with one gap. */
 #workspace :is(.card, .pane):not(:is(#queue, #tasks) > *) {
@@ -1181,7 +1153,6 @@ body:has(#workspace:not([hidden])) main {
   overflow-x: auto;
   scrollbar-width: none;
 }
-.rail-group::-webkit-scrollbar,
 #call-tabs > div::-webkit-scrollbar,
 .segmented::-webkit-scrollbar {
   display: none;
@@ -1205,7 +1176,7 @@ body:has(#workspace:not([hidden])) main {
   display: none;
 }
 
-/* 9. Logo in the rail keeps the wordmark look; hidden in the compact rail. */
+/* 9. Logo in the rail keeps the wordmark look. */
 #rail button.wordmark {
   padding: 0 10px 18px;
   color: var(--side-strong);
@@ -1221,9 +1192,6 @@ body:has(#workspace:not([hidden])) main {
 }
 
 @media (max-width: 970px) {
-  #rail button.wordmark {
-    display: none;
-  }
   #workspace:not([hidden]) {
     gap: var(--s-4);
   }
@@ -1906,7 +1874,6 @@ body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }
   .type-row .type-info { grid-column: 1 / -1; }
   .type-row .icon-button { justify-self: end; grid-column: 2; }
   .type-row .type-info + .icon-button { grid-row: 2; }
-  .save-bar { bottom: calc(76px + env(safe-area-inset-bottom)); }
 }
 
 /* What a scenario may tell: sections and the values inside them. */
@@ -2169,7 +2136,7 @@ body { font-size: 14px; line-height: 1.45; }
 #workspace h1 { min-height: 34px; letter-spacing: -0.4px; }
 #workspace :is(.spread, .page-head):has(> h1) { min-height: 34px; }
 #new-call, #home-new-call { padding: 6px 14px; }
-#rail button { padding: 7px 10px; }
+@media not all and (max-width: 970px) { #rail button { padding: 7px 10px; } }
 #queue > .queue-row, #tasks > .card, #phone-lines > .spread { padding: 9px 14px; }
 #task-list > details, #monitor-panel > details, .editor-summary, #preflight-panel, #result-panel { padding: 10px 16px; margin-top: 0; border-radius: var(--radius); }
 #scenario-form > details.form-section { margin-bottom: var(--s-2); }
@@ -2236,4 +2203,32 @@ body { font-size: 14px; line-height: 1.45; }
   #workspace .rule-line .rule-hint { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
   .rule-editor { padding-left: var(--s-3); }
   #workspace .rules-source { height: 34vh; }
+}
+
+/* The phone: what stays at the bottom stands above the tabs, a call puts its buttons in their place. */
+#screen-back { align-self: flex-start; display: inline-flex; align-items: center; gap: var(--s-1); width: auto; margin-bottom: calc(-1 * var(--s-2)); }
+#more-list { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+#more-list button { display: flex; align-items: center; gap: var(--s-3); min-height: 46px; margin: 0; padding: var(--s-2) var(--s-4); border: 0; border-radius: 0; background: none; text-align: left; }
+#more-list button + button { border-top: 1px solid var(--border); }
+#more-list button:hover { background: var(--surface-2); }
+#more-list button:focus-visible { outline-offset: -3px; }
+#more-list button > span { flex: 1; }
+#more-list svg { flex: none; color: var(--muted); }
+#more-list .rail-caption { padding: var(--s-4) var(--s-4) var(--s-1); border-top: 1px solid var(--border); background: var(--surface-2); color: var(--muted); }
+@media (max-width: 970px) {
+  #workspace #editor > .actions:has(#save) { bottom: calc(var(--bar) + env(safe-area-inset-bottom)); }
+  .save-bar { bottom: calc(var(--bar) + var(--s-3) + env(safe-area-inset-bottom)); }
+  .live-hero { z-index: 3; margin: 0; }
+  #workspace:has(#live-panel:not([hidden]) .live-hero) #rail { visibility: hidden; }
+  #workspace #live-header .live-hero > .actions {
+    position: fixed;
+    inset: auto 0 0;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--s-2);
+    margin: 0;
+    padding: var(--s-2) max(var(--s-3), env(safe-area-inset-right)) calc(var(--s-2) + env(safe-area-inset-bottom)) max(var(--s-3), env(safe-area-inset-left));
+    background: var(--side);
+  }
+  #workspace .live-hero > .actions > button { flex-direction: column; justify-content: center; gap: 2px; min-height: 54px; padding: var(--s-1); font-size: var(--text-xs); line-height: 1.2; white-space: normal; }
 }

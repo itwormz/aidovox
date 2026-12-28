@@ -128,9 +128,10 @@ nav [data-route][aria-current="page"] { border-color: var(--accent); background:
   .editor-grid > * { width: 100%; }
   .editor-summary { position: static; }
   .controls { position: static; }
-  .controls > .actions { position: fixed; bottom: 0; left: 0; right: 0; z-index: 2; margin: 0;
+  .controls > .actions { position: fixed; bottom: calc(var(--bar) + env(safe-area-inset-bottom)); left: 0; right: 0; z-index: 2; margin: 0;
     padding: .7rem; background: var(--surface); border-top: 1px solid var(--border-strong); }
   .controls form, .controls section { position: static; }
+  #call-panel { padding-bottom: 64px; }
   #transcript { max-height: 280px; }
 }
 
