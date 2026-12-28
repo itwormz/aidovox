@@ -36,9 +36,10 @@ function page(health = { ok: true }, names = [], extra = {}) {
 }
 const empty = { component: "decision", state: "draft", active: false, model_id: "", base_url: null };
 
+// `buttons`: turn on, turn off. On the page the main one stands last.
 function form(card) {
   const [service] = all(card, "select"), [address, model, token] = all(card, "input");
-  return { card, service, address, model, token, buttons: all(card, "button").filter((button) => !["Listen", "Female", "Male"].includes(button.textContent)) };
+  return { card, service, address, model, token, buttons: all(card, "button").filter((button) => !["Listen", "Female", "Male"].includes(button.textContent)).reverse() };
 }
 
 test("a local model is saved, checked and turned on without a key", async () => {

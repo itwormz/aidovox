@@ -95,7 +95,7 @@
       </div>
       <section id="home-panel" hidden><div class="spread"><div><h1 data-i18n="homeTitle"></h1><p id="home-date" class="muted"></p></div><button id="home-new-call" class="primary" data-icon="plus"><span data-i18n="newCall"></span></button></div><div id="home"></div></section>
       <section id="queue-panel" hidden><div id="queue"></div></section>
-      <section id="live-panel" hidden><div id="live-header"></div><div class="editor-grid"><div class="card" id="live-text"></div><div class="card"><div id="live-policy"></div><div id="live-translate" hidden></div><div id="live-keypad" hidden></div><label for="live-tip" data-i18n="coaching"></label><textarea id="live-tip" rows="3"></textarea><div class="actions"><button id="send-tip" class="primary" data-i18n="sendCoach"></button><button data-route="monitor" data-i18n="debug"></button></div></div></div></section>
+      <section id="live-panel" hidden><div id="live-header"></div><div class="editor-grid"><div class="card" id="live-text"></div><div class="card"><div id="live-policy"></div><div id="live-translate" hidden></div><div id="live-keypad" hidden></div><label for="live-tip" data-i18n="coaching"></label><textarea id="live-tip" rows="3"></textarea><div class="actions"><button data-route="monitor" data-i18n="debug"></button><button id="send-tip" class="primary" data-i18n="sendCoach"></button></div></div></div></section>
       <section id="monitor-panel" hidden>
         <div class="spread"><h1 data-i18n="debug"></h1><div class="actions"><select id="session-selector" aria-label="Session"></select><button id="freeze" data-i18n="freeze"></button></div></div>
         <p id="call-metrics-status" class="muted" role="status"></p>
@@ -116,7 +116,7 @@
           </div>
           <aside class="editor-summary"><h2 data-i18n="scenarioSummary"></h2><div id="draft-summary"></div></aside>
         </div>
-        <div class="actions"><p id="draft-status" class="muted" role="status"></p><button id="discard" data-i18n="discardChanges" disabled></button><button id="save" class="primary" data-i18n="save"></button><button id="validate" data-i18n="validate"></button><button id="preflight" data-i18n="preflight" disabled></button></div>
+        <div class="actions"><p id="draft-status" class="muted" role="status"></p><button id="discard" data-i18n="discardChanges" disabled></button><button id="validate" data-i18n="validate"></button><button id="preflight" data-i18n="preflight" disabled></button><button id="save" class="primary" data-i18n="save"></button></div>
         <ul id="issues" aria-live="polite"></ul>
       </section>
       <section id="preflight-panel" hidden>
@@ -125,9 +125,9 @@
         <h3 data-i18n="authorityReview"></h3><div id="preflight-actions"></div><p class="notice" data-i18n="runtimeWarning"></p>
         <details><summary data-i18n="details"></summary><pre id="preflight-details"></pre></details>
         <label class="check"><input id="confirm-check" type="checkbox"><span data-i18n="confirmText"></span></label>
-        <div class="actions"><button id="dial-now" class="primary" disabled hidden data-i18n="dialNow"></button><button id="start" disabled data-i18n="start"></button>
-        <button id="confirm-external" class="primary" hidden disabled data-i18n="confirmExternal"></button>
-        <button id="use-scenario" data-i18n="useScenario"></button><button id="back-editor" data-i18n="backEditor"></button></div>
+        <div class="actions"><button id="start" disabled data-i18n="start"></button>
+        <button id="use-scenario" data-i18n="useScenario"></button><button id="back-editor" data-i18n="backEditor"></button>
+        <button id="dial-now" class="primary" disabled hidden data-i18n="dialNow"></button><button id="confirm-external" class="primary" hidden disabled data-i18n="confirmExternal"></button></div>
       </section>
       <section id="call-panel" hidden>
         <h1 data-i18n="simulation"></h1><div class="call-grid">

@@ -1249,11 +1249,11 @@ window.Workspace = (() => {
     if (alert.note) box.append(node("p", alert.note));
     const actions = node("div", null, "actions");
     actions.append(
-      button(tr("Говорить самому", "Speak yourself"), () => takeOver(c), "primary"),
       button(tr("Понятно", "Got it"), () => {
         dismissedAlerts.set(c.key, alert.seq);
         drawLive();
       }),
+      button(tr("Говорить самому", "Speak yourself"), () => takeOver(c), "primary"),
     );
     box.append(actions);
     return box;
@@ -1870,14 +1870,14 @@ window.Workspace = (() => {
         if (r.reason) text.append(node("small", r.reason));
         card.append(
           text,
-          row(
-            button(tr("Проверить и позвонить", "Review and call"), () => {
-              location.hash = "#preflight-" + r.snapshot_id;
-            }, "primary"),
+          actions(
             button(tr("Отклонить", "Reject"), async () => {
               await api("/api/agents/dial-requests/" + r.request_id + "/reject", {});
               await agentRequests(true);
             }),
+            button(tr("Проверить и позвонить", "Review and call"), () => {
+              location.hash = "#preflight-" + r.snapshot_id;
+            }, "primary"),
           ),
         );
         return card;

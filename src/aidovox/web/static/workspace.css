@@ -1255,6 +1255,24 @@ body:has(#workspace:not([hidden])) main {
   max-width: 72ch;
 }
 
+/* The menus of the header and the messages end where the column does. */
+#message {
+  max-width: var(--content);
+}
+@media not all and (max-width: 970px) {
+  body:has(#workspace:not([hidden])) header {
+    max-width: 1320px;
+    margin-left: var(--rail);
+    padding: 16px clamp(24px, 4vw, 70px) 0;
+  }
+  body:has(#workspace:not([hidden])) .account {
+    width: 100%;
+    max-width: var(--content);
+    justify-content: flex-end;
+    margin-left: 0;
+  }
+}
+
 /* 2. Cards: one padding, children stacked with one gap. */
 #workspace :is(.card, .pane):not(:is(#queue, #tasks) > *) {
   padding: var(--s-5);
@@ -2343,6 +2361,7 @@ button.ui-select.ui-invalid {
   gap: var(--s-2) var(--s-5);
 }
 #workspace .home-states > .home-state {
+  min-height: 24px;
   display: inline-flex;
   align-items: center;
   gap: var(--s-2);
@@ -2832,7 +2851,9 @@ input, textarea, select { padding: 7px 10px; }
 #workspace .call-open, #workspace .home-row { padding-block: 7px; }
 /* Buttons under a form or a card: on the right, the main one last. */
 #workspace .actions { justify-content: flex-end; }
-#workspace .actions > .primary { order: 1; }
+/* One row, one height: buttons, lists and fields that stand side by side. */
+#workspace :is(.actions, .rename) > button:not(.icon-button), #workspace .spread > .text-action { min-height: 34px; }
+#workspace :is(.actions, .rename) > :is(input, button.ui-select) { height: 34px; min-height: 0; }
 #workspace :is(.card, .pane, .section-fields, form) > * + .actions { margin-top: var(--s-3); }
 #workspace .section-fields { align-items: start; }
 #workspace .section-fields > .actions { grid-column: 1 / -1; }
@@ -2842,6 +2863,9 @@ input, textarea, select { padding: 7px 10px; }
   button, input:not([type="checkbox"], [type="radio"]), select, .menu > summary { min-height: 40px; }
   label:has(> :is([type="checkbox"], [type="radio"])) { min-height: 40px; align-content: center; }
   #workspace button.ui-select { height: 40px; }
+  #workspace .home-states > .home-state { min-height: 40px; }
+  #workspace :is(.actions, .rename) > button:not(.icon-button), #workspace .spread > .text-action { min-height: 40px; }
+  #workspace :is(.actions, .rename) > :is(input, button.ui-select) { height: 40px; }
   #workspace .icon-button { width: 38px; height: 38px; }
 }
 /* The bridge to models on this computer: one row above the model cards. */

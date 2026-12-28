@@ -17,6 +17,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
   buttons stay in place when the form opens.
 - A refresh of the balances that ends after a save no longer brings the old settings back.
 - A management key is called wrong only when OpenRouter refuses it, not when it limits requests.
+- Buttons and lists in one row have the same height, and the main button is the last one for the
+  keyboard too. During a takeover the call buttons keep their places.
+- The menus of the header and the messages end where the page column ends.
 
 ## [0.0.11] - 2026-12-27
 
