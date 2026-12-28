@@ -366,7 +366,7 @@ audio {
   padding: 28px 32px;
   border-radius: 20px;
   isolation: isolate;
-  margin: 25px 0;
+  margin: 0;
   overflow-wrap: anywhere;
 }
 .live-hero h2 {
@@ -560,7 +560,6 @@ audio {
   }
   .live-hero {
     padding: 18px;
-    margin: 18px 0;
   }
   .live-hero h2 {
     font-size: 21px;
@@ -1457,7 +1456,7 @@ summary::-webkit-details-marker {
 }
 .case-form {
   display: grid;
-  gap: 18px;
+  gap: var(--s-5);
   max-width: 720px;
 }
 .case-question {
@@ -1672,8 +1671,7 @@ summary::-webkit-details-marker {
 }
 #home > *,
 .home-columns > *,
-.call-grid-page > *,
-.call-side > * { margin: 0 !important; }
+.call-grid-page > * { margin: 0 !important; }
 .home-columns {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1707,18 +1705,16 @@ summary::-webkit-details-marker {
   align-items: center;
   gap: var(--s-3);
 }
-.call-title { flex: 1 1 320px; min-width: 0; }
+.call-title { flex: 1 1 200px; min-width: 0; }
 .call-heading { display: flex; align-items: center; gap: var(--s-1); }
 #workspace .call-heading h1 { min-height: 0; }
 .call-title > p { margin: 2px 0 0; }
 .call-grid-page {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-4);
-  align-items: start;
 }
 .call-grid-page .chat { max-height: none; }
-.call-side { display: grid; gap: var(--s-4); }
 .facts {
   display: grid;
   grid-template-columns: minmax(0, auto) minmax(0, 1fr);
@@ -1734,8 +1730,7 @@ summary::-webkit-details-marker {
 .criteria .tone-warn { color: var(--warning); }
 #workspace .danger-link { color: var(--danger); }
 @media (max-width: 1000px) {
-  .home-columns,
-  .call-grid-page { grid-template-columns: minmax(0, 1fr); }
+  .home-columns { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 720px) {
   #workspace .call-open { flex-wrap: wrap; row-gap: 4px; }
@@ -2218,7 +2213,7 @@ body { font-size: 14px; line-height: 1.45; }
 @media (max-width: 970px) {
   #workspace #editor > .actions:has(#save) { bottom: calc(var(--bar) + env(safe-area-inset-bottom)); }
   .save-bar { bottom: calc(var(--bar) + var(--s-3) + env(safe-area-inset-bottom)); }
-  .live-hero { z-index: 3; margin: 0; }
+  .live-hero { z-index: 3; }
   #workspace:has(#live-panel:not([hidden]) .live-hero) #rail { visibility: hidden; }
   #workspace #live-header .live-hero > .actions {
     position: fixed;
@@ -2231,4 +2226,51 @@ body { font-size: 14px; line-height: 1.45; }
     background: var(--side);
   }
   #workspace .live-hero > .actions > button { flex-direction: column; justify-content: center; gap: 2px; min-height: 54px; padding: var(--s-1); font-size: var(--text-xs); line-height: 1.2; white-space: normal; }
+}
+
+/* The calls next to the open one. */
+.call-split { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: var(--s-6); align-items: start; }
+.call-split > * { margin: 0; }
+.call-page { display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; }
+.call-page > * { margin-block: 0; }
+.calls-side { position: sticky; top: var(--s-5); display: flex; flex-direction: column; gap: var(--s-3); max-height: calc(100vh - 2 * var(--s-5)); }
+.calls-side > input { flex: none; margin: 0; }
+.side-list { position: relative; overflow-y: auto; min-height: 0; scrollbar-width: thin; }
+.side-list .call-list { overflow: visible; border: 0; background: none; }
+#workspace .side-list .day { margin-top: var(--s-3); padding-left: var(--s-3); }
+#workspace .side-call { display: grid; gap: 0; width: 100%; margin: 0; padding: var(--s-2) var(--s-3); border: 0; background: none; font-weight: 400; text-align: left; }
+#workspace .side-call:hover { background: var(--surface-2); }
+#workspace .side-call[aria-current] { background: var(--accent-soft); }
+.side-call:focus-visible { outline-offset: -3px; }
+.side-line { display: flex; align-items: baseline; gap: var(--s-2); min-width: 0; }
+.side-line > * { overflow: hidden; margin: 0; text-overflow: ellipsis; white-space: nowrap; }
+.side-line > :first-child { flex: 1; min-width: 60px; }
+.side-call strong { font-weight: 600; }
+.side-call small { color: var(--muted); font-size: var(--text-sm); }
+.side-call .side-result { font-weight: 500; }
+.side-result.tone-ok { color: var(--success); }
+.side-result.tone-warn { color: var(--warning); }
+.side-result.tone-bad { color: var(--danger); }
+#workspace > #record-panel:has(.call-split) { max-width: none; }
+/* The result first, then what was said, the recording and the details. */
+.call-side { display: contents; }
+.call-side > * { margin: 0 !important; }
+.call-side > .call-outcome { order: -1; }
+@media not all and (max-width: 1120px) {
+  #workspace .call-split .back { display: none; }
+}
+@media (max-width: 1120px) {
+  .call-split { grid-template-columns: minmax(0, 1fr); }
+  .calls-side { display: none; }
+}
+
+/* Scenario: the summary reads as names and values, the buttons of a phone stand in two even rows. */
+#workspace .editor-summary h2 { margin-bottom: var(--s-3); }
+.editor-summary p { margin: 0 0 var(--s-3); }
+#workspace .editor-summary p strong { color: var(--muted); font-size: var(--text-xs); font-weight: 400; }
+#workspace #case-panel :is(.case-form, .case-question, .case-options) > * { margin: 0; }
+@media (max-width: 720px) {
+  #workspace #editor > .spread { flex-wrap: nowrap; align-items: flex-start; }
+  #workspace #editor > .spread > h1 { min-width: 0; }
+  #workspace #editor > .actions:has(#save) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; padding: var(--s-3) 0; border-top: 1px solid var(--border); }
 }

@@ -18,6 +18,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
   opens the diagnostics and every settings page.
 - During a call on a phone Listen, Speak yourself, Pause and End stay at the bottom of the screen in
   place of the menu.
+- An open call has the list of calls next to it on a wide screen, with search and filters. The page of
+  a call starts with its result. Going back to the history keeps the search.
+- During a call the field for a hint is the first one next to the conversation, and the alert is
+  shown once.
+- The scenario summary is easier to read, and on a phone the buttons of the editor stand in two even
+  rows.
 - Messages appear at the top of the screen and no longer move the page. A message that something
   went well leaves after five seconds, the others stay until you close them.
 - A question before an action starts on **Cancel** and is not closed by a click outside it.

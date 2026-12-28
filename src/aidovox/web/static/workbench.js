@@ -1100,7 +1100,7 @@ function retryView(advice) {
 
 function summaryLine(parent, label, value) {
   const line = document.createElement("p"), strong = document.createElement("strong"), content = document.createElement("span");
-  strong.textContent = `${label}: `;
+  strong.textContent = parent.id === "draft-summary" ? label : `${label}: `; // there the value is on its own line
   content.textContent = Array.isArray(value) ? value.join(" · ") : String(value ?? "—");
   line.append(strong, content); parent.append(line);
 }
@@ -1525,11 +1525,11 @@ function drawOptions() {
   }
 }
 
-async function openCall(id) {
+async function openCall(id, wanted = () => true) {
   evidenceDraft = null; evidenceRequest = null; $("evidence-quote").value = "";
   for (const id of ["evidence-field", "evidence-event", "field-ref", "action-ref"]) $(id).dataset.optionsKey = "";
   const version = editVersion, next = await api(`/api/simulations/${id}`);
-  if (version !== editVersion) return;
+  if (version !== editVersion || !wanted()) return;
   call = next; lastEvent = 0; $("transcript").replaceChildren();
   drawOptions();
   show("call-panel"); drawCall();
