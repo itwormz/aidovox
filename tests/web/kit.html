@@ -1,0 +1,82 @@
+<!doctype html>
+<!-- The kit on one page, for development only: open this file in a browser, no server needed.
+     A new element appears here first, in every state, with short and long text. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AidoVox kit</title>
+  <link rel="stylesheet" href="../../src/aidovox/web/static/tokens.css">
+  <link rel="stylesheet" href="../../src/aidovox/web/static/workbench.css">
+  <link rel="stylesheet" href="../../src/aidovox/web/static/kit.css">
+  <link rel="stylesheet" href="../../src/aidovox/web/static/workspace.css">
+  <script src="../../src/aidovox/web/static/controls.js" defer></script>
+  <style>
+    #workspace { display: grid; gap: var(--s-4); max-width: var(--content); margin: 0 auto; padding: var(--s-6) var(--s-4); }
+    #workspace > .card { margin: 0; }
+    .kit-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
+    .kit-row > * { margin: 0; }
+  </style>
+</head>
+<body>
+  <p id="message" class="sr-only" role="status" aria-live="polite"></p>
+  <div id="workspace">
+    <div class="spread">
+      <h1>Kit</h1>
+      <details class="menu" id="theme"><summary>Theme</summary><div class="menu-pop" popover="manual">
+        <p class="menu-group">Colors</p>
+        <button type="button" data-set="light">Light</button><button type="button" data-set="dark">Dark</button><button type="button" data-set="" aria-pressed="true">System</button>
+      </div></details>
+    </div>
+
+    <section class="card"><h2>Buttons</h2>
+      <div class="actions"><button type="button" class="danger">Delete</button><button type="button" disabled>Unavailable</button><button type="button">Cancel</button><button type="button" class="primary">Save</button></div>
+      <div class="actions"><button type="button">A label that says rather a lot about what happens next</button><button type="button" class="primary" disabled>Saving</button></div>
+      <div class="kit-row"><button type="button" class="text-action">Text action</button><button type="button" class="chip" aria-pressed="true">Chosen</button><button type="button" class="chip" aria-pressed="false">Other</button></div>
+    </section>
+
+    <section class="card"><h2>Fields</h2>
+      <label><span>Text</span><input value="Example Clinic"></label>
+      <label><span>Placeholder</span><input placeholder="name@example.com"></label>
+      <label><span>Unavailable</span><input value="Cannot be changed" disabled></label>
+      <label><span>List</span><select id="list"><option>Short</option><option>An option with a name so long that it does not fit into a narrow phone screen</option><option disabled>Unavailable</option></select></label>
+      <label><span>List with a search</span><select data-search="Find"><option>One</option><option>Two</option><option>Three</option></select></label>
+      <label><span>Date</span><input type="date" value="2026-01-15"></label>
+      <label><span>Time</span><input type="time" value="09:30"></label>
+      <label><span>File</span><input type="file"></label>
+      <label><span>Several lines</span><textarea rows="3">Ask for a free slot on Friday morning.</textarea></label>
+      <div class="kit-row"><input type="checkbox" checked aria-label="Checked"><input type="checkbox" aria-label="Not checked"><input type="checkbox" disabled aria-label="Unavailable"><input type="checkbox" class="switch" checked aria-label="On"><input type="checkbox" class="switch" aria-label="Off"></div>
+      <form class="actions"><input required aria-label="Required"><button class="primary">Check</button></form>
+    </section>
+
+    <section class="card"><h2>States</h2>
+      <div class="kit-row"><span class="badge">Neutral</span><span class="badge ok">Resolved</span><span class="badge warn">Partly</span><span class="badge bad">Failed</span><span class="badge info">New</span></div>
+      <div class="kit-row"><span class="pill">Neutral</span><span class="pill ok">Ready</span><span class="pill warn">Check</span><span class="pill bad">Error</span><span class="pill info">Info</span></div>
+    </section>
+
+    <section class="card"><h2>Over the page</h2>
+      <div class="kit-row">
+        <button type="button" id="ask">Ask</button><button type="button" id="ask-danger">Ask before deleting</button><button type="button" id="ask-long">Ask at length</button>
+        <button type="button" id="say">Message</button><button type="button" id="say-open">Message that leads somewhere</button><button type="button" id="say-done">Message that leaves</button>
+        <details class="menu" id="more"><summary>More</summary><div class="menu-pop" popover="manual"><button type="button">Copy</button><button type="button">Export with everything that belongs to it</button><button type="button" disabled>Unavailable</button></div></details>
+      </div>
+      <p class="muted" id="answer"></p>
+    </section>
+  </div>
+  <script>
+    const at = (id) => document.getElementById(id);
+    const say = (text, done) => { if (done) at("message").dataset.done = "1"; at("message").textContent = text; };
+    const ask = async (...args) => { at("answer").textContent = `Answer: ${await askConfirm(...args)}`; };
+    at("ask").onclick = () => ask("The current changes will be replaced.");
+    at("ask-danger").onclick = () => ask("The draft cannot be restored.", { title: "Delete the scenario?", ok: "Delete", danger: true });
+    at("ask-long").onclick = () => ask("One more line of a long explanation.\n".repeat(40), { title: "A question with a title that takes more than one line on any screen", ok: "Go on" });
+    at("say").onclick = () => say("Could not save: the server did not answer. Check the connection and try again.");
+    at("say-open").onclick = () => { at("message").open = () => { at("answer").textContent = "Opened"; }; say("The assistant asks you to step in · Move a visit to Friday"); };
+    at("say-done").onclick = () => say("Saved.", true);
+    for (const button of document.querySelectorAll("[data-set]")) button.onclick = () => {
+      if (button.dataset.set) document.documentElement.dataset.theme = button.dataset.set; else delete document.documentElement.dataset.theme;
+      document.querySelectorAll("[data-set]").forEach((other) => other.setAttribute("aria-pressed", String(other === button)));
+    };
+  </script>
+</body>
+</html>

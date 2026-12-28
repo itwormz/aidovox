@@ -147,19 +147,6 @@ header .menu[open] > summary {
   #rail :focus-visible { outline-color: var(--side-strong); }
   #rail button[aria-current] { background: var(--side-active); color: var(--side-strong); }
 }
-#message:empty {
-  display: none;
-}
-#message:not(:empty) {
-  position: sticky;
-  top: 8px;
-  z-index: 5;
-  padding: 12px 16px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  color: var(--text);
-  border-radius: 10px;
-}
 button {
   font-weight: 550;
   font-size: 14px;
@@ -1042,34 +1029,6 @@ pre.snippet {
     white-space: normal;
   }
 }
-/* In-app confirmation dialog (replaces native confirm). */
-.confirm-backdrop {
-  z-index: 100;
-  background: var(--overlay);
-  backdrop-filter: blur(2px);
-}
-.confirm-modal {
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  padding: 22px;
-  box-shadow: var(--shadow-pop);
-}
-.confirm-modal h2 {
-  font-size: 18px;
-}
-.confirm-modal .modal-body {
-  margin: 0;
-  color: var(--muted);
-  white-space: pre-line;
-  line-height: 1.5;
-}
-.confirm-modal .actions {
-  display: flex;
-  gap: 8px;
-}
-.confirm-modal .actions button {
-  margin: 0;
-}
 /* Logo returns to the calls home. */
 button.brand,
 button.wordmark {
@@ -1167,10 +1126,7 @@ body:has(#workspace:not([hidden])) main {
   max-width: 72ch;
 }
 
-/* The menus of the header and the messages end where the column does. */
-#message {
-  max-width: var(--content);
-}
+/* The menus of the header end where the column does. */
 @media not all and (max-width: 970px) {
   body:has(#workspace:not([hidden])) header {
     max-width: 1320px;
@@ -1555,19 +1511,6 @@ button.ui-select[data-for="session-selector"] {
 }
 
 /* Popover (listbox, calendar). */
-.ui-popover {
-  position: fixed;
-  z-index: 300;
-  max-width: min(420px, calc(100vw - 16px));
-  overflow: auto;
-  padding: 4px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow-pop);
-  outline: none;
-}
 .ui-search { position: sticky; top: -4px; z-index: 1; margin: -4px -4px 4px; padding: 6px; background: var(--surface); }
 .ui-search input { width: 100%; margin: 0; }
 .ui-option {
@@ -2401,7 +2344,6 @@ button.ui-select.ui-invalid {
 }
 :is(.value-row, .data-section).dragging { opacity: .35; }
 .drop-line { height: 2px; margin: -1px 0; border-radius: 2px; background: var(--accent); }
-.drag-ghost { position: fixed; top: 0; left: 0; z-index: 50; max-width: 240px; padding: 5px 12px; overflow: hidden; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--surface); box-shadow: var(--shadow-pop); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }
 #workspace .add-line { display: inline-flex; align-items: center; gap: var(--s-1); width: auto; margin: 0; padding: 5px 8px 5px 4px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--accent); font-size: var(--text-sm); font-weight: 550; cursor: pointer; list-style: none; }
 #workspace .add-line { gap: var(--s-1) !important; }
@@ -2419,9 +2361,6 @@ body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }
 .field-error { color: var(--danger); }
 #workspace [aria-invalid="true"] { border-color: var(--danger); }
 #workspace .data-section > .menu { width: fit-content; margin: 0; }
-.data-section > .menu > .menu-pop { right: auto; left: 0; min-width: 210px; max-height: 320px; overflow: auto; box-shadow: var(--shadow-pop); }
-#workspace .menu-pop button { margin: 0; padding: 6px 10px; font-weight: 450; }
-#workspace .menu-group { margin: 0; padding: 6px 10px 2px; }
 .type-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(120px, .8fr) auto 30px;

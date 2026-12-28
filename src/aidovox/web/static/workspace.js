@@ -1267,6 +1267,8 @@ window.Workspace = (() => {
     announcedAlerts.set(c.key, alert.seq);
     if (c.takeover) return;
     const text = "⚠ " + alertText(alert.code);
+    // It may cover the strip that leads to the call, so it leads there itself.
+    if (viewId !== "live-panel") $("message").open = () => liveView(c.key);
     $("message").textContent = text + (c.title ? " · " + c.title : "");
     try {
       const audio = new AudioContext();
@@ -1351,6 +1353,7 @@ window.Workspace = (() => {
     loading = true;
     try {
       const data = await api(root);
+      connected("calls", true);
       active = data.calls;
       for (const c of active)
         if (c.hold_alert && !holdAlerted.has(c.key)) {
@@ -1362,7 +1365,7 @@ window.Workspace = (() => {
       drawDial(data.dial);
       drawLive();
     } catch (error) {
-      if (error.message !== "stale_session" && active.length) note("lost");
+      if (error.message !== "stale_session" && active.length) connected("calls", false);
     } finally {
       loading = false;
     }

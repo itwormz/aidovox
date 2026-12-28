@@ -1119,3 +1119,18 @@ test("a call that may be repeated offers a new review with the suggested time", 
   assert.equal(view.className, "retry-offer");
   assert.equal(view.children.at(-1).textContent, "↻ Call again");
 });
+
+test("a lost connection is told once and the message leaves when it is back", () => {
+  const ui = workbench(), text = () => ui.element("message").textContent;
+  ui.execute("connected('calls', false)");
+  const lost = text();
+  assert.ok(lost);
+  ui.execute("clearMessage(); connected('calls', false); connected('run', false)");
+  assert.equal(text(), "");
+  ui.execute("note('lost'); connected('calls', true)");
+  assert.equal(text(), lost);
+  ui.execute("connected('run', true)");
+  assert.equal(text(), "");
+  ui.execute("connected('run', false); note('unsaved'); connected('run', true)");
+  assert.notEqual(text(), "");
+});

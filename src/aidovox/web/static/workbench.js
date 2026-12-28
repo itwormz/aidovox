@@ -365,7 +365,16 @@ let factDraft = null, deletingFact = null;
 let outputDraft = null, deletingOutput = null, inheritRetention = false;
 const busyButtons = new Set();
 const terminal = c => c && ["completed", "failed", "cancelled"].includes(c.state);
-const note = key => { $("message").dataset.i18n = key; $("message").textContent = t(key); };
+// What went well leaves by itself, the rest stays until it is closed or the next action.
+const DONE = new Set(["applied", "copied", "draftSaved", "externalConfirmed", "prefsSaved", "saved", "valid", "voiceProfileSaved"]);
+const note = key => { if (DONE.has(key)) $("message").dataset.done = "1"; $("message").dataset.i18n = key; $("message").textContent = t(key); };
+// Polls run every second: a lost connection is told once, also after the message was closed, and
+// the message leaves when the connection is back.
+const offline = new Set();
+function connected(poll, ok) {
+  if (!ok) { if (!offline.size) note("lost"); offline.add(poll); }
+  else if (offline.delete(poll) && !offline.size && $("message").textContent === t("lost")) clearMessage();
+}
 const clearMessage = () => { delete $("message").dataset.i18n; $("message").textContent = ""; };
 
 function translate() {
@@ -740,37 +749,6 @@ function reconcileParticipants() {
 function applyDraft(doc) {
   $("document").value = JSON.stringify(doc, null, 2);
   invalidateDraft(); drawEditor();
-}
-
-// In-app confirmation dialog instead of the browser's native confirm().
-function askConfirm(message, { title, ok, danger = false } = {}) {
-  return new Promise(resolve => {
-    const ru = language === "ru", previous = document.activeElement;
-    const backdrop = document.createElement("div"); backdrop.className = "modal-backdrop confirm-backdrop";
-    const dialog = document.createElement("div"); dialog.className = "modal confirm-modal";
-    dialog.setAttribute("role", "alertdialog"); dialog.setAttribute("aria-modal", "true");
-    const heading = document.createElement("h2"); heading.id = "confirm-title"; heading.textContent = title || (ru ? "Подтвердите действие" : "Please confirm");
-    const body = document.createElement("p"); body.className = "modal-body"; body.id = "confirm-text"; body.textContent = message;
-    dialog.setAttribute("aria-labelledby", heading.id); dialog.setAttribute("aria-describedby", body.id);
-    const actions = document.createElement("div"); actions.className = "actions";
-    const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = ru ? "Отмена" : "Cancel";
-    const accept = document.createElement("button"); accept.type = "button"; accept.className = danger ? "danger" : "primary";
-    accept.textContent = ok || (ru ? "Подтвердить" : "Confirm");
-    actions.append(cancel, accept); dialog.append(heading, body, actions); backdrop.append(dialog);
-    const onKey = event => {
-      if (event.key === "Escape") { event.preventDefault(); done(false); }
-      else if (event.key === "Tab") { event.preventDefault(); (document.activeElement === accept ? cancel : accept).focus(); }
-    };
-    function done(value) {
-      document.removeEventListener("keydown", onKey, true); backdrop.remove();
-      if (previous && previous.focus) previous.focus();
-      resolve(value);
-    }
-    cancel.onclick = () => done(false); accept.onclick = () => done(true);
-    backdrop.addEventListener("click", event => { if (event.target === backdrop) done(false); });
-    document.addEventListener("keydown", onKey, true);
-    document.body.append(backdrop); accept.focus();
-  });
 }
 
 function pickerControl(parent, id, labelText, tag = "select") {
@@ -2079,13 +2057,6 @@ document.querySelectorAll("[data-theme-value]").forEach(button => button.addEven
   theme = button.dataset.themeValue; localStorage.setItem(THEME_KEY, theme); $("appearance-menu").open = false; applyTheme();
 }));
 applyTheme();
-if (typeof document.addEventListener === "function") {
-  document.addEventListener("click", event => {
-    document.querySelectorAll("details.menu[open]").forEach(menu => {
-      if (!menu.contains(event.target) || event.target.closest(".menu-pop button")) menu.open = false;
-    });
-  });
-}
 async function loadHistory() { await window.Calls.history(); }
 
 document.querySelectorAll("[data-home]").forEach(logo => logo.addEventListener("click", () => {
@@ -2251,6 +2222,7 @@ async function discoverActiveRun() {
   updateButtons();
 }
 
+let expiredDraft = false; // told once, not on every poll
 async function pollState() {
   updateClock();
   if (!csrf || polling) return;
@@ -2261,8 +2233,16 @@ async function pollState() {
       nextDiscoveryAt = Date.now() + DISCOVERY_INTERVAL_MS;
       await discoverActiveRun();
     }
+    expiredDraft = false; connected("run", true);
   }
-  catch (error) { if (error.status === 401) { if (Library.hasChanges()) Library.expire(); else if(task && dirty) note("draftSession"); else await showLogin(); } else if (error.message !== "stale_session") note("lost"); }
+  catch (error) {
+    if (error.status === 401) {
+      if (Library.hasChanges()) Library.expire();
+      else if (!task || !dirty) await showLogin();
+      else if (!expiredDraft) { expiredDraft = true; note("draftSession"); }
+    }
+    else if (error.message !== "stale_session") connected("run", false);
+  }
   finally { polling = false; }
 }
 setInterval(pollState, 1000);
